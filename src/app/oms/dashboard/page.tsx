@@ -35,7 +35,6 @@ import {
   getRecentOrders,
   readOrdersForRevenue,
 } from '@/lib/mock-db/orders'
-import { readProducts } from '@/lib/mock-db/products'
 import {
   buildBuckets,
   granularityLabel,
@@ -51,12 +50,12 @@ import {
   REVENUE_COLORS,
   summarizeRevenue,
 } from '@/lib/dashboard-revenue'
-import { getLowStockThreshold } from '@/lib/mock-db/settings'
+import { readLowStockCells } from '@/lib/mock-db/low-stock'
+import type { LowStockCell } from '@/lib/low-stock'
 import { formatRupiah } from '@/lib/format'
 import { getAdminIdentity } from '@/lib/oms-guard'
 import { maskOrdersForRole } from '@/lib/oms-pii'
 import type { OrderPaymentStatus, BestSellingProduct } from '@/types/order'
-import type { StoredProduct } from '@/types/product'
 
 // Dashboard membaca data asli & bergantung pada query params → jangan di-cache.
 export const dynamic = 'force-dynamic'
@@ -112,7 +111,7 @@ export default async function DashboardPage({
 
   // Satu putaran fetch paralel. readOrdersForRevenue dipanggil dua kali (periode aktif &
   // pembanding) karena delta pertumbuhan harus dihitung dari rentang yang sama panjangnya.
-  const [currentRows, previousRows, bestSellers, recentOrdersFull, products, lowStockThreshold, identity] =
+  const [currentRows, previousRows, bestSellers, recentOrdersFull, lowStock, identity] =
     await Promise.all([
     readOrdersForRevenue(period.fromIso, period.toIso),
     readOrdersForRevenue(comparison.fromIso, comparison.toIso),
@@ -123,10 +122,10 @@ export default async function DashboardPage({
       limit: WIDGET_ROWS,
     }),
     getRecentOrders(WIDGET_ROWS),
-    // Masih dibutuhkan widget "Stok Rendah" (bukan lagi untuk kartu Produk Aktif yang sudah dihapus).
-    readProducts(),
-    // Ambang "stok menipis" kini diatur admin di /oms/dashboard/pengaturan, bukan konstanta kode.
-    getLowStockThreshold(),
+    // Widget "Stok Rendah": sel produk/varian × gudang di bawah persen ambang dari stok terakhir
+    // diisi (persennya diatur admin di /oms/dashboard/pengaturan). Fungsi yang sama dipakai
+    // halaman Produk lewat GET /api/warehouses/stock/low.
+    readLowStockCells(),
     getAdminIdentity(),
   ])
 
@@ -141,11 +140,8 @@ export default async function DashboardPage({
   // tampil sebagai nol di sumbu-X, bukan hilang dan membuat tren terlihat rapat.
   const buckets = bucketRevenue(currentRows, buildBuckets(period), period.granularity)
 
-  const activeProducts = products.filter((p) => !p.archived)
-  const lowStockProducts = activeProducts
-    .filter((p) => p.stock < lowStockThreshold)
-    .sort((a, b) => a.stock - b.stock)
-    .slice(0, WIDGET_ROWS)
+  // Sudah terurut paling kritis dulu (persen sisa terkecil).
+  const lowStockCells = lowStock.cells.slice(0, WIDGET_ROWS)
 
   const aov = averageOrderValue(totals)
   const previousAov = averageOrderValue(previousTotals)
@@ -390,24 +386,28 @@ export default async function DashboardPage({
               <div>
                 <h3 className="text-lg font-bold text-gray-900">Stok Rendah</h3>
                 <p className="mt-0.5 text-xs text-gray-400">
-                  Stok efektif &lt; {lowStockThreshold}, semua gudang
+                  Per gudang, sisa &lt; {lowStock.percent}% dari stok terakhir diisi
                 </p>
               </div>
-              {lowStockProducts.length > 0 && (
+              {lowStock.cells.length > 0 && (
                 <span className="flex-none rounded-full bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-600">
-                  {lowStockProducts.length} Peringatan
+                  {lowStock.cells.length} Peringatan
                 </span>
               )}
             </div>
             <div className="space-y-5 px-6 py-5">
-              {lowStockProducts.length === 0 ? (
+              {lowStockCells.length === 0 ? (
                 <p className="flex flex-col items-center gap-2 py-6 text-center text-sm text-gray-400">
                   <PackageSearch className="h-6 w-6 text-gray-300" />
-                  Semua produk aktif stoknya masih di atas {lowStockThreshold}.
+                  Semua stok gudang masih di atas {lowStock.percent}% dari stok terakhir diisi.
                 </p>
               ) : (
-                lowStockProducts.map((item) => (
-                  <LowStockRow key={item.id} item={item} threshold={lowStockThreshold} />
+                lowStockCells.map((cell) => (
+                  <LowStockRow
+                    key={`${cell.productId}|${cell.variantId ?? ''}|${cell.warehouseId}`}
+                    cell={cell}
+                    percent={lowStock.percent}
+                  />
                 ))
               )}
               <Link
@@ -573,30 +573,36 @@ function BestSellerRow({ product, rank }: { product: BestSellingProduct; rank: n
 // Baris stok rendah. Bar diukur relatif terhadap ambang peringatan (setelan admin), bukan
 // terhadap kapasitas maksimum — produk tidak punya kolom kapasitas, dan mengarang angka pembagi
 // akan membuat bar-nya berbohong.
-function LowStockRow({ item, threshold }: { item: StoredProduct; threshold: number }) {
-  const ratio = Math.min(item.stock / threshold, 1)
-  const isOut = item.stock === 0
-  const barColor = isOut ? 'bg-rose-500' : ratio < 0.4 ? 'bg-amber-400' : 'bg-brand-primary'
-  const textColor = isOut ? 'text-rose-600' : ratio < 0.4 ? 'text-amber-600' : 'text-brand-primary'
+// Satu sel stok menipis: produk (varian) di satu gudang. Batang = sisa stok terhadap stok
+// terakhir diisi (100%); merah bila habis, kuning bila sudah di bawah separuh ambang.
+function LowStockRow({ cell, percent }: { cell: LowStockCell; percent: number }) {
+  const isOut = cell.stok === 0
+  const critical = cell.percentLeft < percent / 2
+  const barColor = isOut ? 'bg-rose-500' : critical ? 'bg-amber-400' : 'bg-brand-primary'
+  const textColor = isOut ? 'text-rose-600' : critical ? 'text-amber-600' : 'text-brand-primary'
+  const name = cell.variantName ? `${cell.productName} — ${cell.variantName}` : cell.productName
 
   return (
     <div>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <p className="truncate text-xs text-gray-400">SKU: {item.sku}</p>
-          <p className="truncate text-sm font-semibold text-gray-900" title={item.name}>
-            {item.name}
+          <p className="truncate text-xs text-gray-400">
+            SKU: {cell.sku} · {cell.warehouseName}
+          </p>
+          <p className="truncate text-sm font-semibold text-gray-900" title={name}>
+            {name}
           </p>
         </div>
-        <span className={`flex-none text-sm font-bold ${textColor}`}>
-          {isOut ? 'Habis' : `${item.stock} pcs`}
+        <span className={`flex-none text-right text-sm font-bold ${textColor}`}>
+          {isOut ? 'Habis' : `${cell.stok}/${cell.baseline} pcs`}
+          <span className="block text-xs font-medium text-gray-400">{cell.percentLeft}%</span>
         </span>
       </div>
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-gray-100">
         <div
           className={`h-full rounded-full ${barColor}`}
           // Minimal 4% agar stok 0/1 tetap terlihat sebagai batang, bukan hilang sama sekali.
-          style={{ width: `${Math.max(ratio * 100, 4)}%` }}
+          style={{ width: `${Math.max(cell.percentLeft, 4)}%` }}
         />
       </div>
     </div>

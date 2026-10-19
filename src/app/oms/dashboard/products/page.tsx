@@ -35,13 +35,13 @@ import {
   isLowPrice,
   suggestMinOrderQty,
   LOW_PRICE_THRESHOLD,
-  DEFAULT_LOW_STOCK_THRESHOLD,
   ACCEPTED_IMAGE_ACCEPT,
   NAME_MAX,
   DESC_MAX,
 } from '@/lib/product-validation'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import type { ProductCategory, StoredProduct } from '@/types/product'
+import { DEFAULT_LOW_STOCK_PERCENT, type LowStockCell } from '@/lib/low-stock'
 
 // === Tipe Data ===
 
@@ -77,10 +77,9 @@ type EditForm = {
   images: string[] // galeri foto (maks 9); images[0] = foto utama
 }
 
-// Ambang "stok menipis" diatur admin di /oms/dashboard/pengaturan (store_settings) dan diambil
-// lewat GET /api/settings/low-stock-threshold. DEFAULT_LOW_STOCK_THRESHOLD hanya nilai awal
-// sebelum hasil fetch tiba — angka final dipakai bersama widget "Stok Rendah" di Dashboard supaya
-// jumlah peringatan di kedua halaman selalu cocok.
+// Ambang "stok menipis" = persen dari stok terakhir diisi, per gudang (setelan admin di
+// /oms/dashboard/pengaturan). Sel-sel menipisnya diambil dari GET /api/warehouses/stock/low —
+// fungsi yang sama dengan widget "Stok Rendah" di Dashboard, supaya jumlahnya selalu cocok.
 const MAX_IMAGES = 9 // maksimal foto per produk (sesuai slider detail produk)
 const PAGE_SIZE = 10 // baris per halaman (sama dengan halaman Pesanan)
 
@@ -224,25 +223,29 @@ function ProductsContent() {
   }, [])
   useEffect(() => loadSummaries(), [loadSummaries])
 
-  // Ambang "stok menipis" dari setelan admin (store_settings). Nilai awal = konstanta bawaan
-  // supaya tabel tetap punya angka yang masuk akal pada render pertama, sebelum fetch selesai.
-  const [lowStockThreshold, setLowStockThreshold] = useState(DEFAULT_LOW_STOCK_THRESHOLD)
-  useEffect(() => {
-    let active = true
-    fetch('/api/settings/low-stock-threshold', { cache: 'no-store' })
+  // Stok menipis = PERSEN dari stok terakhir diisi, dihitung per gudang (setelan admin di
+  // Pengaturan). Server yang menghitung sel-selnya (GET /api/warehouses/stock/low, fungsi yang sama
+  // dengan widget Dashboard); di sini cukup dikelompokkan per produk. Sebelum fetch selesai /
+  // bila gagal: tak ada produk yang ditandai menipis — status habis tetap jalan dari stok.
+  const [lowStockPercent, setLowStockPercent] = useState(DEFAULT_LOW_STOCK_PERCENT)
+  const [lowCellsByProduct, setLowCellsByProduct] = useState<Map<string, LowStockCell[]>>(new Map())
+  const loadLowStock = useCallback(() => {
+    fetch('/api/warehouses/stock/low', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { lowStockThreshold?: number } | null) => {
-        if (active && typeof data?.lowStockThreshold === 'number') {
-          setLowStockThreshold(data.lowStockThreshold)
+      .then((data: { percent?: number; cells?: LowStockCell[] } | null) => {
+        if (!data) return
+        if (typeof data.percent === 'number') setLowStockPercent(data.percent)
+        const byProduct = new Map<string, LowStockCell[]>()
+        for (const cell of data.cells ?? []) {
+          byProduct.set(cell.productId, [...(byProduct.get(cell.productId) ?? []), cell])
         }
+        setLowCellsByProduct(byProduct)
       })
       .catch(() => {
-        // Gagal memuat setelan → tetap pakai nilai bawaan; peringatan stok tak boleh ikut mati.
+        // Gagal memuat → tak ada yang ditandai menipis; status habis tetap tampil dari stok.
       })
-    return () => {
-      active = false
-    }
   }, [])
+  useEffect(() => loadLowStock(), [loadLowStock])
 
   // Data terjual per produk (peta productId → unit terjual) + rentang waktu terpilih
   const [soldCounts, setSoldCounts] = useState<Record<string, number>>({})
@@ -384,11 +387,13 @@ function ProductsContent() {
   const matchesStock = useCallback(
     (p: Product, value: StockFilter) => {
       const s = stockOf(p)
+      // Menipis = belum habis total, tapi minimal satu gudang (atau varian di satu gudang) sudah di
+      // bawah ambang persen. Habis didahulukan supaya satu produk tak terhitung di dua kartu.
       if (value === 'habis') return s === 0
-      if (value === 'menipis') return s > 0 && s < lowStockThreshold
-      return s >= lowStockThreshold // 'tersedia'
+      const low = s > 0 && lowCellsByProduct.has(p.id)
+      return value === 'menipis' ? low : s > 0 && !low // 'tersedia'
     },
-    [stockOf, lowStockThreshold],
+    [stockOf, lowCellsByProduct],
   )
 
   // Hasil SEMUA filter KECUALI status stok.
@@ -888,7 +893,7 @@ function ProductsContent() {
                 {STOCK_FILTERS.map((f) => (
                   <option key={f.value} value={f.value}>
                     {f.label}
-                    {f.value === 'menipis' ? ` (< ${lowStockThreshold})` : ''}
+                    {f.value === 'menipis' ? ` (< ${lowStockPercent}% per gudang)` : ''}
                   </option>
                 ))}
               </select>
@@ -1230,7 +1235,7 @@ function ProductsContent() {
                         {/* Produk bervarian → total stok semua varian */}
                         <StockBadge
                           stock={summaries[product.id]?.totalStock ?? product.stock}
-                          threshold={lowStockThreshold}
+                          lowCells={lowCellsByProduct.get(product.id)}
                         />
                         {product.stock === 0 && !product.archived && (
                           <button
@@ -1595,7 +1600,10 @@ function ProductsContent() {
           productId={variantTarget.id}
           productName={variantTarget.name}
           onClose={() => setVariantTarget(null)}
-          onChanged={loadSummaries}
+          onChanged={() => {
+            loadSummaries()
+            loadLowStock()
+          }}
         />
       )}
 
@@ -1703,12 +1711,24 @@ function SummaryCard({
 }
 
 // Badge sisa stok dengan indikator warna: hijau (aman), kuning (menipis), merah (habis)
-function StockBadge({ stock, threshold }: { stock: number; threshold: number }) {
+// Kuning bila minimal satu gudang menipis — title-nya menyebut gudang mana dan sisa persennya,
+// supaya tim gudang tahu ke mana harus mengisi tanpa membuka halaman Kelola Stok.
+function StockBadge({ stock, lowCells }: { stock: number; lowCells?: LowStockCell[] }) {
   if (stock === 0) {
     return <span className="inline-flex rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">Habis (0)</span>
   }
-  if (stock < threshold) {
-    return <span className="inline-flex rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-600">{stock} pcs</span>
+  if (lowCells && lowCells.length > 0) {
+    const detail = lowCells
+      .map((c) => `${c.warehouseName}${c.variantName ? ` (${c.variantName})` : ''}: ${c.stok}/${c.baseline} pcs, ${c.percentLeft}%`)
+      .join('\n')
+    return (
+      <span
+        className="inline-flex rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-600"
+        title={`Menipis di:\n${detail}`}
+      >
+        {stock} pcs
+      </span>
+    )
   }
   return <span className="inline-flex rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700">{stock} pcs</span>
 }
