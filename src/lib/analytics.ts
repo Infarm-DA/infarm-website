@@ -40,12 +40,48 @@ function toItem(p: AnalyticsProduct, quantity: number) {
   }
 }
 
+// === Menunggu skrip tujuan siap ===
+//
+// GA4 dan Meta Pixel dimuat `afterInteractive`: skripnya baru jalan SETELAH hidrasi. Komponen yang
+// mengirim event saat mount (ProductAnalytics → view_item) berjalan PADA hidrasi — lebih dulu. Dulu
+// event seperti itu langsung dibuang karena gtag/fbq belum ada. Akibatnya terukur di production
+// 19 Okt 2026: pengunjung yang MENDARAT LANGSUNG di halaman produk — persis pola pengunjung dari
+// iklan — tak pernah menghasilkan view_item (GA4) maupun ViewContent (Meta); hanya navigasi dari
+// halaman lain yang tercatat.
+//
+// Kini event yang tiba sebelum skripnya siap ditunda dan dicoba ulang sampai READY_WAIT_MS. Bila
+// skrip tak kunjung ada (area /oms & /maintenance yang sengaja tak memuatnya, dev tanpa ID, atau
+// pemblokir iklan), event dibuang diam-diam seperti sebelumnya. Tiap tujuan menunggu SENDIRI:
+// Meta yang diblokir tak menahan GA4.
+const READY_POLL_MS = 200
+const READY_WAIT_MS = 10_000
+
+export function whenReady(isReady: () => boolean, run: () => void, waitedMs = 0): void {
+  if (isReady()) {
+    run()
+    return
+  }
+  if (waitedMs >= READY_WAIT_MS) return
+  setTimeout(() => whenReady(isReady, run, waitedMs + READY_POLL_MS), READY_POLL_MS)
+}
+
 // Kirim event ke SEMUA tujuan (client-only). Tiap tujuan memeriksa sendiri apakah skripnya ada,
 // jadi GA4 tanpa Meta (atau sebaliknya) tetap jalan — pemblokir iklan sering menahan salah satunya saja.
 function sendEvent(name: string, params: Record<string, unknown>): void {
   if (typeof window === 'undefined') return
-  if (typeof window.gtag === 'function') window.gtag('event', name, params)
-  sendMetaEvent(toMetaEvent(name, params))
+  // Pemeriksaan `typeof window` diulang di dalam: percobaan ulang berjalan lewat setTimeout, dan
+  // saat itu `window` belum tentu masih ada (lingkungan uji tanpa browser).
+  whenReady(
+    () => typeof window !== 'undefined' && typeof window.gtag === 'function',
+    () => window.gtag!('event', name, params),
+  )
+  const metaEvent = toMetaEvent(name, params)
+  if (metaEvent) {
+    whenReady(
+      () => typeof window !== 'undefined' && typeof window.fbq === 'function',
+      () => sendMetaEvent(metaEvent),
+    )
+  }
 }
 
 // view_item — produk dilihat (dipanggil saat halaman detail mount).

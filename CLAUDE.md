@@ -194,6 +194,10 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
   bila `NEXT_PUBLIC_META_PIXEL_ID` terisi DAN berbentuk angka (`isValidMetaPixelId`, karena nilainya
   masuk ke `<script>` inline); pengecualian path sama dengan GA (`/oms`, `/maintenance`). Gate juga
   mengirim `PageView` tiap pathname berubah — snippet Meta hanya mengirimnya sekali saat load.
+  ⚠️ Event yang dikirim saat mount/hidrasi tiba SEBELUM gtag/fbq ada (keduanya `afterInteractive`):
+  `sendEvent` menahannya lewat `whenReady` (coba ulang tiap 200 ms, maks. 10 dtk, per tujuan). Jangan
+  kembali ke "kirim kalau ada, buang kalau tidak" — itu membuat view_item/ViewContent hilang untuk
+  pengunjung yang mendarat langsung di halaman produk (terukur di production 19 Okt 2026).
   Event TIDAK dipanggil langsung dari komponen: `sendEvent` di `lib/analytics.ts` menyebarkan payload
   GA4 ke gtag DAN ke Meta lewat penerjemah murni `lib/meta-pixel.ts` (`view_item`→ViewContent,
   `add_to_cart`→AddToCart, `begin_checkout`→InitiateCheckout, `add_shipping_info`→AddPaymentInfo,

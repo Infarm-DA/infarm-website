@@ -62,6 +62,17 @@ test('beranda: init + PageView dari snippet', async ({ page }) => {
   expect(q.map((c) => c[1])).toContain('PageView')
 })
 
+test('MENDARAT LANGSUNG di halaman produk (pengunjung dari iklan): ViewContent tetap terkirim', async ({ page }) => {
+  // Regresi production 19 Okt 2026: view_item dikirim saat hidrasi, sebelum snippet pixel
+  // (afterInteractive) jalan, lalu dibuang. Uji navigasi dari beranda di bawah tak menangkapnya
+  // karena saat itu fbq sudah ada. Yang ini memuat halaman produk sebagai halaman PERTAMA.
+  const href = (await page.locator('a[href^="/produk/"]').first().getAttribute('href'))!
+  await page.goto(href)
+  await expect
+    .poll(async () => ((await fbqQueue(page)) ?? []).map((c) => c[1]), { timeout: 10_000 })
+    .toContain('ViewContent')
+})
+
 test('navigasi client ke produk: PageView kedua + ViewContent dengan eventID', async ({ page }) => {
   const href = (await page.locator('a[href^="/produk/"]').first().getAttribute('href'))!
   await page.locator(`a[href="${href}"]`).first().click()
