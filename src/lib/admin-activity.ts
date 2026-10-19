@@ -64,6 +64,7 @@ export type AdminActivityAction =
   | 'warehouse.toggle'
   | 'warehouse.set_default'
   | 'stock.update'
+  | 'stock.import'
   // Pengaturan
   | 'setting.update'
 
