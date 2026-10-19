@@ -128,6 +128,9 @@ type OrderRow = {
   // Penanda GA4 pembeli (migration 20260923120000 & 20260924120000) — optional, alasan sama.
   ga_client_id?: string | null
   ga_session_id?: string | null
+  // Penanda Meta Pixel pembeli (migration 20261015120000) — optional, alasan sama.
+  meta_fbp?: string | null
+  meta_fbc?: string | null
   // Estimasi lama pengiriman dari Mengantar (migration 20260924130000) — optional, alasan sama.
   estimasi_kirim?: string | null
   // Kolom baru (migration 20260827120000). Optional di tipe ini supaya kode tetap jalan bila
@@ -350,6 +353,8 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
   if (row.id_transaksi) order.transactionId = row.id_transaksi
   if (row.ga_client_id) order.gaClientId = row.ga_client_id
   if (row.ga_session_id) order.gaSessionId = row.ga_session_id
+  if (row.meta_fbp) order.metaFbp = row.meta_fbp
+  if (row.meta_fbc) order.metaFbc = row.meta_fbc
   if (row.estimasi_kirim) order.deliveryEstimate = row.estimasi_kirim
   if (row.invoice_url) order.invoiceUrl = row.invoice_url
   if (row.invoice_expires_at) order.invoiceExpiresAt = row.invoice_expires_at
@@ -1082,7 +1087,8 @@ export async function getOrderUuidByInvoice(invoice: string): Promise<string | n
 // Menyimpan pesanan baru + item + kurangi stok, ATOMIK lewat Postgres RPC
 // create_order_with_items (lihat supabase/migrations). Mengembalikan Order tersimpan.
 // Melempar OrderStockError bila stok salah satu produk tidak cukup (transaksi di-rollback DB).
-// Menitipkan penanda GA4 (client_id & session_id) ke pesanan yang BARU tersimpan.
+// Menitipkan penanda analitik — GA4 (client_id & session_id) dan Meta Pixel (_fbp & _fbc) — ke
+// pesanan yang BARU tersimpan.
 //
 // UPDATE terpisah, bukan parameter RPC create_order_with_items. Menambah parameter ke RPC berarti
 // overload baru, dan overload RPC di project ini punya riwayat panjang (20260922110000) untuk
@@ -1095,16 +1101,18 @@ export async function getOrderUuidByInvoice(invoice: string): Promise<string | n
 // Sengaja mengembalikan boolean dan TIDAK melempar: pemanggilnya ada di jalur checkout, tepat
 // setelah pesanan berhasil dibuat. Tak ada kegagalan analitik yang boleh membatalkan pesanan yang
 // stoknya sudah dipotong.
-export async function attachGaIdentifiers(
+export async function attachAnalyticsIdentifiers(
   invoice: string,
-  ids: { clientId?: string; sessionId?: string },
+  ids: { clientId?: string; sessionId?: string; metaFbp?: string; metaFbc?: string },
 ): Promise<boolean> {
   // `session_id` bisa terbaca tanpa `client_id` (mis. cookie `_ga` diblokir tapi `_ga_<id>`
-  // tidak), jadi keduanya opsional dan yang kosong tidak ikut ditulis — jangan menimpa nilai yang
-  // sudah ada dengan null.
+  // tidak), dan `_fbc` hanya ada bila pembeli datang dari iklan — jadi semuanya opsional dan yang
+  // kosong tidak ikut ditulis: jangan menimpa nilai yang sudah ada dengan null.
   const patch: Record<string, string> = {}
   if (ids.clientId) patch.ga_client_id = ids.clientId
   if (ids.sessionId) patch.ga_session_id = ids.sessionId
+  if (ids.metaFbp) patch.meta_fbp = ids.metaFbp
+  if (ids.metaFbc) patch.meta_fbc = ids.metaFbc
   if (Object.keys(patch).length === 0) return true
 
   const supabase = createAdminClient()
@@ -1112,7 +1120,7 @@ export async function attachGaIdentifiers(
 
   if (error) {
     // Termasuk kasus "kolomnya belum ada" (migration belum di-apply). Dicatat, tidak dilempar.
-    console.error(`[orders] gagal menyimpan penanda GA4 untuk ${invoice}:`, error.message)
+    console.error(`[orders] gagal menyimpan penanda analitik untuk ${invoice}:`, error.message)
     return false
   }
   return true
@@ -1120,7 +1128,7 @@ export async function attachGaIdentifiers(
 
 // Menyimpan estimasi lama pengiriman dari Mengantar ("2-4 hari") ke pesanan yang BARU tersimpan.
 //
-// UPDATE terpisah, bukan parameter RPC — alasan sama dengan attachGaIdentifiers di atas: ini bukan
+// UPDATE terpisah, bukan parameter RPC — alasan sama dengan attachAnalyticsIdentifiers di atas: ini bukan
 // uang, tak perlu atomik, dan menambah parameter berarti overload RPC baru. Kegagalan di sini
 // paling buruk membuat halaman sukses jatuh ke perkiraan lama 2–4 hari.
 //
