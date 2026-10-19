@@ -184,6 +184,17 @@ adalah prefiks dua href lainnya, jadi `startsWith` akan menyalakan ketiganya sek
   lama → `setWarehouseStock` per entri → selaraskan kolom lama bila varian → catat `stock_mutations`
   (satu insert) → `revalidateTag('products','max')` + `revalidatePath`. Respons memuat `previous[]`
   (nilai lama dari server) supaya UI bisa menawarkan undo tanpa menebak.
+- **Impor CSV (sejak 19 Okt 2026, permintaan tim gudang)** — tombol "Unduh template" &
+  "Unggah CSV" di baris kontrol (komponen `StockCsvImport`).
+  - `GET /api/warehouses/stock/template` (`requireAdmin`): CSV `;` + BOM **kosong** — header
+    `sku;nama_produk;varian;gudang;stok_akhir;jumlah_masuk` + satu baris contoh ber-SKU `CONTOH-…`
+    yang selalu dilewati saat impor. Kolom opsional `stok_sekarang` tetap dibaca bila ada.
+  - `POST /api/warehouses/stock/import` (`requireStockEditor`): `{ csv, dryRun }`. Per baris isi
+    SALAH SATU `stok_akhir` (setel) atau `jumlah_masuk` (tambah, lewat `adjustWarehouseStock` atomik).
+  - Rencana disusun ulang dari stok TERKINI pada pratinjau maupun simpan (`planStockImport`,
+    `src/lib/stock-csv.ts`). Satu galat saja → simpan ditolak `422`, tak ada impor setengah jalan.
+  - Setiap sel tercatat di `stock_mutations` (`manual_update`); ringkasannya di `admin_activity_log`
+    (`stock.import`). Pengisian naik lewat impor juga menjadi patokan 100% ambang stok menipis.
 
 #### Mode edit eksplisit (menggantikan autosave) — enam lapis anti human error
 
