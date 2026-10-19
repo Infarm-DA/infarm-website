@@ -7,7 +7,7 @@
 // sebagai barang berbeda — funnel view_item → purchase terputus tepat di tengah, dan tak ada
 // satu pun pesan galat yang muncul.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   trackAddShippingInfo,
   trackBeginCheckout,
@@ -155,6 +155,59 @@ describe('trackSearch', () => {
     trackSearch('durian', [])
     expect(calls).toHaveLength(1)
     expect(calls[0].params).toMatchObject({ search_term: 'durian', results_count: 0, items: [] })
+  })
+})
+
+describe('event yang tiba SEBELUM skrip GA/Meta siap', () => {
+  // Kasus production 19 Okt 2026: halaman produk mengirim view_item saat hidrasi, sedangkan GA &
+  // Meta dimuat afterInteractive — sesudahnya. Event itu dulu dibuang, sehingga pengunjung yang
+  // mendarat langsung di halaman produk (pengunjung dari iklan) tak pernah tercatat melihat produk.
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('ditunda lalu terkirim ke KEDUA tujuan begitu skripnya muncul', () => {
+    vi.useFakeTimers()
+    const w: { gtag?: unknown; fbq?: unknown } = {}
+    ;(globalThis as { window?: unknown }).window = w
+
+    trackViewItem(sprayer) // gtag & fbq belum ada
+
+    const gaCalls: unknown[][] = []
+    const fbqCalls: unknown[][] = []
+    vi.advanceTimersByTime(600) // skrip selesai dimuat setelah hidrasi
+    w.gtag = (...args: unknown[]) => gaCalls.push(args)
+    w.fbq = (...args: unknown[]) => fbqCalls.push(args)
+    vi.advanceTimersByTime(400)
+
+    expect(gaCalls).toHaveLength(1)
+    expect(gaCalls[0][1]).toBe('view_item')
+    expect(fbqCalls).toHaveLength(1)
+    expect(fbqCalls[0][1]).toBe('ViewContent')
+  })
+
+  it('tiap tujuan menunggu sendiri: Meta yang diblokir tak menahan GA4', () => {
+    vi.useFakeTimers()
+    const gaCalls: unknown[][] = []
+    ;(globalThis as { window?: unknown }).window = { gtag: (...args: unknown[]) => gaCalls.push(args) }
+
+    trackViewItem(sprayer)
+    expect(gaCalls).toHaveLength(1) // langsung, tanpa menunggu fbq
+  })
+
+  it('skrip yang tak pernah datang (OMS, pemblokir): berhenti mencoba, tidak mengirim, tidak melempar', () => {
+    vi.useFakeTimers()
+    const w: { gtag?: unknown } = {}
+    ;(globalThis as { window?: unknown }).window = w
+    trackViewItem(sprayer)
+
+    vi.advanceTimersByTime(10_000) // batas tunggu habis
+    const gaCalls: unknown[][] = []
+    w.gtag = (...args: unknown[]) => gaCalls.push(args)
+    vi.advanceTimersByTime(5_000)
+
+    expect(gaCalls).toHaveLength(0) // terlambat → dibuang, bukan dikirim belakangan tanpa batas
+    expect(vi.getTimerCount()).toBe(0) // tak ada timer yang tertinggal berputar
   })
 })
 
