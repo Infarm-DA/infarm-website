@@ -6,7 +6,8 @@
 // menjadi notifikasi: ia sudah punya tempatnya di daftar Pesanan dan widget "Pesanan Terbaru" di
 // dashboard, dan kalau kabar normal ikut berbunyi, admin belajar mengabaikan lonceng — termasuk
 // saat isinya penjemputan kurir yang gagal dihapus. Yang tersisa di sini semuanya berarti ADA
-// YANG HARUS DITINDAK: pesanan bermasalah (uang/kurir), stok habis, ulasan yang belum ditanggapi.
+// YANG HARUS DITINDAK: pesanan bermasalah (uang/kurir), stok habis & menipis, ulasan yang belum
+// ditanggapi.
 //
 // Kenapa computed, bukan tabel persisten:
 //   1. Nol titik tulis baru. Tabel persisten harus diisi di SETIAP tempat yang mengubah stok
@@ -36,8 +37,9 @@ import {
   filterByGroup,
   type NotificationGroup,
 } from '@/lib/notification-groups'
+import { readLowStockCells } from '@/lib/mock-db/low-stock'
 
-export type NotificationType = 'stok_habis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
+export type NotificationType = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
 
 export type OmsNotification = {
   // id stabil lintas request (`issue:<jenis>:<invoice>` / `stock:<productId>` / `review:<id>`)
@@ -104,22 +106,75 @@ async function readStockOutTimestamps(): Promise<Record<string, string>> {
   return out
 }
 
+// Kapan tiap sel stok (produk/varian × gudang) terakhir berubah — waktu notifikasi "stok menipis".
+// Sel menipis karena stoknya TURUN, jadi perubahan terakhirnya adalah saat ia melewati ambang
+// (atau sesudahnya). Kunci = productId|variantId|warehouseId, sama dengan stockCellKey.
+async function readLatestCellChanges(productIds: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  if (productIds.length === 0) return out
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('stock_mutations')
+    .select('product_id, variant_id, warehouse_id, created_at')
+    .in('product_id', productIds)
+    .order('created_at', { ascending: false })
+    .limit(SOURCE_LIMIT * 5)
+  if (error || !data) return out
+  for (const row of data as {
+    product_id: string
+    variant_id: string | null
+    warehouse_id: string | null
+    created_at: string
+  }[]) {
+    const key = `${row.product_id}|${row.variant_id ?? ''}|${row.warehouse_id ?? ''}`
+    if (!out[key]) out[key] = row.created_at
+  }
+  return out
+}
+
 async function buildStockNotifications(): Promise<OmsNotification[]> {
   // readProducts() sudah menimpa `stock` dengan stok efektif seluruh gudang, jadi angka di sini
   // sama persis dengan yang dilihat pembeli dan yang dipakai halaman Produk.
-  const [products, stockOutAt] = await Promise.all([readProducts(), readStockOutTimestamps()])
+  const [products, stockOutAt, lowStock] = await Promise.all([
+    readProducts(),
+    readStockOutTimestamps(),
+    // Ambang persen per gudang — fungsi yang SAMA dengan widget "Stok Rendah" di Dashboard dan
+    // halaman Produk, supaya lonceng tak pernah berbeda pendapat dengan keduanya.
+    readLowStockCells(),
+  ])
 
-  return products
-    .filter((p) => !p.archived && p.stock === 0)
-    .map((p) => ({
-      id: `stock:${p.id}`,
-      type: 'stok_habis' as const,
-      title: `${p.name} kehabisan stok`,
-      message: `SKU ${p.sku} — stok 0 di seluruh gudang`,
-      href: '/oms/dashboard/products?stok=habis',
-      createdAt: stockOutAt[p.id] ?? null,
+  const habis = products.filter((p) => !p.archived && p.stock === 0)
+  const habisIds = new Set(habis.map((p) => p.id))
+
+  const habisNotifs: OmsNotification[] = habis.map((p) => ({
+    id: `stock:${p.id}`,
+    type: 'stok_habis' as const,
+    title: `${p.name} kehabisan stok`,
+    message: `SKU ${p.sku} — stok 0 di seluruh gudang`,
+    href: '/oms/dashboard/products?stok=habis',
+    createdAt: stockOutAt[p.id] ?? null,
+    unread: false,
+  }))
+
+  // Produk yang sudah habis total cukup diwakili notifikasi "kehabisan stok" di atas.
+  const lowCells = lowStock.cells.filter((c) => !habisIds.has(c.productId))
+  const changedAt = await readLatestCellChanges([...new Set(lowCells.map((c) => c.productId))])
+
+  const lowNotifs: OmsNotification[] = lowCells.map((c) => {
+    const name = c.variantName ? `${c.productName} (${c.variantName})` : c.productName
+    return {
+      id: `stock-low:${c.productId}:${c.variantId ?? ''}:${c.warehouseId}`,
+      type: 'stok_menipis' as const,
+      title:
+        c.stok === 0 ? `${name} habis di ${c.warehouseName}` : `${name} menipis di ${c.warehouseName}`,
+      message: `SKU ${c.sku} — sisa ${c.stok} dari ${c.baseline} pcs (${c.percentLeft}%, ambang ${lowStock.percent}%)`,
+      href: `/oms/dashboard/gudang/stok?search=${encodeURIComponent(c.sku)}`,
+      createdAt: changedAt[`${c.productId}|${c.variantId ?? ''}|${c.warehouseId}`] ?? null,
       unread: false,
-    }))
+    }
+  })
+
+  return [...habisNotifs, ...lowNotifs]
 }
 
 // === Sumber 3: ulasan yang belum ditanggapi admin (menutup SEC-042) ===
