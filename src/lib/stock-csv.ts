@@ -3,12 +3,13 @@
 // Permintaan tim gudang 19 Okt 2026: pembaruan stok sekali unggah, bukan diketik satu per satu.
 //
 // === Bentuk file ===
-//   sku;nama_produk;varian;gudang;stok_akhir;jumlah_masuk
+//   sku;gudang;stok_akhir;jumlah_masuk
 // Satu baris = satu produk (atau varian) di satu gudang. Per baris isi SALAH SATU:
 //   stok_akhir   → stok disetel ke angka ini (hasil hitung fisik / stock opname)
 //   jumlah_masuk → angka ini DITAMBAHKAN ke stok saat disimpan (penerimaan barang)
-// Keduanya kosong → baris dilewati. nama_produk & varian hanya bantuan membaca; yang menentukan
-// sasaran adalah sku + gudang. Kolom opsional stok_sekarang (bila ada) dipakai untuk peringatan.
+// Keduanya kosong → baris dilewati. Sasaran ditentukan sku + gudang saja — nama produk sengaja
+// tak dimuat (keputusan pemilik 19 Okt 2026: tim gudang bekerja dengan SKU). Kolom lain di file
+// (nama_produk, varian, catatan, …) diabaikan; stok_sekarang bila ada dipakai untuk peringatan.
 //
 // Template sengaja KOSONG (keputusan pemilik 19 Okt 2026): header + satu baris contoh ber-SKU
 // CONTOH-… yang selalu diabaikan saat diunggah, jadi tak masalah bila lupa dihapus.
@@ -19,7 +20,7 @@
 import { validateStock } from '@/lib/product-validation'
 
 // Kolom template, berurutan.
-export const STOCK_CSV_COLUMNS = ['sku', 'nama_produk', 'varian', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const
+export const STOCK_CSV_COLUMNS = ['sku', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const
 
 // Kolom yang dikenali saat membaca: kolom template + stok_sekarang (opsional, untuk peringatan).
 type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_sekarang'
@@ -60,11 +61,12 @@ function csvCell(value: string | number): string {
   return /[;",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-// Template kosong: header + satu baris contoh. Gudang contoh = gudang aktif pertama, supaya tim
-// gudang melihat ejaan nama gudang yang benar. Daftar SKU ada di halaman Kelola Stok Gudang.
+// Template kosong: header + satu baris contoh (SKU CONTOH-001 — selalu dilewati, boleh dihapus).
+// Gudang contoh = gudang aktif pertama, supaya tim gudang melihat ejaan nama gudang yang benar.
+// Daftar SKU ada di halaman Kelola Stok Gudang.
 export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses'>): string {
   const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
-  const example = [`${EXAMPLE_SKU_PREFIX}001`, 'Baris contoh - boleh dihapus (tidak ikut disimpan)', '', gudang, 50, '']
+  const example = [`${EXAMPLE_SKU_PREFIX}001`, gudang, 50, '']
   const lines = [STOCK_CSV_COLUMNS.join(';'), example.map(csvCell).join(';')]
   return `\uFEFF${lines.join('\r\n')}\r\n`
 }

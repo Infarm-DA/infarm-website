@@ -59,8 +59,8 @@ describe('buildStockTemplateCsv', () => {
     expect(out.startsWith('﻿')).toBe(true)
     const lines = out.replace('﻿', '').trim().split('\r\n')
     expect(lines).toEqual([
-      'sku;nama_produk;varian;gudang;stok_akhir;jumlah_masuk',
-      'CONTOH-001;Baris contoh - boleh dihapus (tidak ikut disimpan);;Gudang Utama;50;',
+      'sku;gudang;stok_akhir;jumlah_masuk',
+      'CONTOH-001;Gudang Utama;50;',
     ])
     expect(out).not.toContain('INF-HD-001')
   })
@@ -73,7 +73,7 @@ describe('buildStockTemplateCsv', () => {
   })
 
   it('baris contoh tetap dilewati di samping baris isian sungguhan', () => {
-    const text = `${buildStockTemplateCsv(catalog)}INF-HD-001;;;Gudang Utama;20;\r\n`
+    const text = `${buildStockTemplateCsv(catalog)}INF-HD-001;Gudang Utama;20;\r\n`
     const plan = planStockImport(text, catalog)
     expect(plan.errors).toEqual([])
     expect(plan.changes.map((c) => [c.sku, c.stokAfter])).toEqual([['INF-HD-001', 20]])
