@@ -20,8 +20,9 @@ const daftar: { id: string; type: NotificationTypeKey }[] = [
 ]
 
 describe('groupOfType', () => {
-  it('stok habis dan stok hadiah sama-sama masuk tab Stok', () => {
+  it('stok habis, stok menipis, dan stok hadiah sama-sama masuk tab Stok', () => {
     expect(groupOfType('stok_habis')).toBe('stok')
+    expect(groupOfType('stok_menipis')).toBe('stok')
     expect(groupOfType('stok_hadiah')).toBe('stok')
   })
 
