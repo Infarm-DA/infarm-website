@@ -186,8 +186,9 @@ adalah prefiks dua href lainnya, jadi `startsWith` akan menyalakan ketiganya sek
   (nilai lama dari server) supaya UI bisa menawarkan undo tanpa menebak.
 - **Impor CSV (sejak 19 Okt 2026, permintaan tim gudang)** — tombol "Unduh template" &
   "Unggah CSV" di baris kontrol (komponen `StockCsvImport`).
-  - `GET /api/warehouses/stock/template` (`requireAdmin`): CSV `;` + BOM berisi semua
-    produk/varian × gudang aktif dengan `stok_sekarang`; produk arsip tak ikut.
+  - `GET /api/warehouses/stock/template` (`requireAdmin`): CSV `;` + BOM **kosong** — header
+    `sku;nama_produk;varian;gudang;stok_akhir;jumlah_masuk` + satu baris contoh ber-SKU `CONTOH-…`
+    yang selalu dilewati saat impor. Kolom opsional `stok_sekarang` tetap dibaca bila ada.
   - `POST /api/warehouses/stock/import` (`requireStockEditor`): `{ csv, dryRun }`. Per baris isi
     SALAH SATU `stok_akhir` (setel) atau `jumlah_masuk` (tambah, lewat `adjustWarehouseStock` atomik).
   - Rencana disusun ulang dari stok TERKINI pada pratinjau maupun simpan (`planStockImport`,

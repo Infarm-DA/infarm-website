@@ -3,27 +3,29 @@
 // Permintaan tim gudang 19 Okt 2026: pembaruan stok sekali unggah, bukan diketik satu per satu.
 //
 // === Bentuk file ===
-//   sku;nama_produk;varian;gudang;stok_sekarang;stok_akhir;jumlah_masuk
+//   sku;nama_produk;varian;gudang;stok_akhir;jumlah_masuk
 // Satu baris = satu produk (atau varian) di satu gudang. Per baris isi SALAH SATU:
 //   stok_akhir   → stok disetel ke angka ini (hasil hitung fisik / stock opname)
 //   jumlah_masuk → angka ini DITAMBAHKAN ke stok saat disimpan (penerimaan barang)
-// Keduanya kosong → baris dilewati. nama_produk, varian & stok_sekarang hanya bantuan membaca;
-// yang menentukan sasaran adalah sku + gudang.
+// Keduanya kosong → baris dilewati. nama_produk & varian hanya bantuan membaca; yang menentukan
+// sasaran adalah sku + gudang. Kolom opsional stok_sekarang (bila ada) dipakai untuk peringatan.
+//
+// Template sengaja KOSONG (keputusan pemilik 19 Okt 2026): header + satu baris contoh ber-SKU
+// CONTOH-… yang selalu diabaikan saat diunggah, jadi tak masalah bila lupa dihapus.
 //
 // Pemisah `;` + BOM UTF-8: Excel berbahasa Indonesia memakai `;` sebagai pemisah daftar dan baru
 // membaca huruf non-ASCII dengan benar bila ada BOM. Saat membaca, `;`, `,` dan tab dikenali.
 
 import { validateStock } from '@/lib/product-validation'
 
-export const STOCK_CSV_COLUMNS = [
-  'sku',
-  'nama_produk',
-  'varian',
-  'gudang',
-  'stok_sekarang',
-  'stok_akhir',
-  'jumlah_masuk',
-] as const
+// Kolom template, berurutan.
+export const STOCK_CSV_COLUMNS = ['sku', 'nama_produk', 'varian', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const
+
+// Kolom yang dikenali saat membaca: kolom template + stok_sekarang (opsional, untuk peringatan).
+type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_sekarang'
+
+// Baris contoh di template. SKU berawalan ini SELALU dilewati saat impor.
+export const EXAMPLE_SKU_PREFIX = 'CONTOH-'
 
 // Pagar ukuran: satu unggahan = paling banyak sekian perubahan (katalog × gudang masih jauh di bawah).
 export const MAX_IMPORT_CHANGES = 2000
@@ -58,27 +60,13 @@ function csvCell(value: string | number): string {
   return /[;",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-// Template berisi SEMUA sel stok aktif dengan stok saat ini, kolom isian dibiarkan kosong.
-// Produk yang diarsipkan tidak ikut (tak dijual, hanya menambah baris untuk dilewati).
-export function buildStockTemplateCsv(catalog: StockCatalog): string {
-  const lines = [STOCK_CSV_COLUMNS.join(';')]
-  const items = catalog.items
-    .filter((i) => !i.archived)
-    .sort(
-      (a, b) =>
-        a.productName.localeCompare(b.productName, 'id') ||
-        (a.variantName ?? '').localeCompare(b.variantName ?? '', 'id'),
-    )
-  for (const item of items) {
-    for (const w of catalog.warehouses) {
-      lines.push(
-        [item.sku, item.productName, item.variantName ?? '', w.nama, item.cells[w.id] ?? 0, '', '']
-          .map(csvCell)
-          .join(';'),
-      )
-    }
-  }
-  return `﻿${lines.join('\r\n')}\r\n`
+// Template kosong: header + satu baris contoh. Gudang contoh = gudang aktif pertama, supaya tim
+// gudang melihat ejaan nama gudang yang benar. Daftar SKU ada di halaman Kelola Stok Gudang.
+export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses'>): string {
+  const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
+  const example = [`${EXAMPLE_SKU_PREFIX}001`, 'Baris contoh - boleh dihapus (tidak ikut disimpan)', '', gudang, 50, '']
+  const lines = [STOCK_CSV_COLUMNS.join(';'), example.map(csvCell).join(';')]
+  return `\uFEFF${lines.join('\r\n')}\r\n`
 }
 
 // "stok_gudang_20261019.csv" — tanggal WIB, pola sama dengan ekspor pesanan.
@@ -189,7 +177,7 @@ export function planStockImport(text: string, catalog: StockCatalog): ImportPlan
   }
 
   const header = rows[0].map(norm)
-  const col = (name: (typeof STOCK_CSV_COLUMNS)[number]) => header.indexOf(name)
+  const col = (name: KnownColumn) => header.indexOf(name)
   const missing = (['sku', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const).filter((c) => col(c) < 0)
   if (missing.length > 0) {
     plan.errors.push({
@@ -206,9 +194,15 @@ export function planStockImport(text: string, catalog: StockCatalog): ImportPlan
   for (let r = 1; r < rows.length; r++) {
     const line = r + 1
     const cells = rows[r]
-    const get = (name: (typeof STOCK_CSV_COLUMNS)[number]) => (col(name) >= 0 ? cells[col(name)] : undefined)
+    const get = (name: KnownColumn) => (col(name) >= 0 ? cells[col(name)] : undefined)
 
     if (cells.every((c) => c.trim() === '')) continue // baris kosong di akhir file
+
+    // Baris contoh dari template — selalu dilewati, diisi atau tidak.
+    if (norm(get('sku')).startsWith(EXAMPLE_SKU_PREFIX.toLowerCase())) {
+      plan.skipped++
+      continue
+    }
 
     const akhir = parseWhole(get('stok_akhir'))
     const masuk = parseWhole(get('jumlah_masuk'))
