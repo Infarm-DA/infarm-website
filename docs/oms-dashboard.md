@@ -149,14 +149,16 @@ sejak 2026-10-13).
   + tautan ke `/oms/dashboard/gudang`. Sumber kebenarannya tabel `warehouses`. Menyalinnya ke
   `store_settings` = dua sumber kebenaran, kesalahan yang sama seperti env `WAREHOUSE_MODE` yang
   sudah dibuang. **Jangan jadikan field yang bisa diedit di sini.**
-- **`LOW_STOCK_THRESHOLD` SUDAH DIGANTI `DEFAULT_LOW_STOCK_THRESHOLD`** (`product-validation.ts`).
-  Konstanta itu kini hanya **nilai cadangan**; angka sebenarnya dibaca `getLowStockThreshold()`
-  (server) atau `GET /api/settings/low-stock-threshold` (client, `requireAdmin`).
-  Pemakainya: Dashboard (widget Stok Rendah, `await` di `Promise.all`), halaman Produk (state hasil
-  fetch, nilai awal = konstanta bawaan), dan notifikasi stok. **Kalau menambah tempat baru yang
-  membandingkan stok, ambil dari sini — jangan hardcode 10 lagi.**
-  Minimal 1 (stok 0 selalu "habis"), maksimal `MAX_LOW_STOCK_THRESHOLD` (1.000) — ambang setinggi
-  stok maksimum akan menandai seluruh katalog "menipis" dan peringatannya kehilangan arti.
+- **Ambang stok menipis = PERSEN per gudang (sejak 19 Okt 2026)**, bukan lagi jumlah pcs
+  (`low_stock_threshold` & `DEFAULT_LOW_STOCK_THRESHOLD` sudah dibuang). Setting
+  `store_settings.low_stock_percent` (1–99, bawaan 20) lewat `getLowStockPercent()` /
+  `GET|PATCH /api/settings/low-stock-percent`. Patokan 100% = stok sesudah pengisian terakhir per
+  produk/varian × gudang (view `stock_restock_baseline`, migration `20261019120000`; hanya
+  `manual_update`/`product_form` yang NAIK — pembatalan & koreksi turun bukan pengisian).
+  Aturannya di `src/lib/low-stock.ts`; daftar selnya dari SATU fungsi `readLowStockCells()`
+  (`src/lib/mock-db/low-stock.ts`) yang dipakai widget Stok Rendah di Dashboard dan
+  `GET /api/warehouses/stock/low` (halaman Produk). **Tempat baru yang menandai stok menipis wajib
+  memakai fungsi itu juga.** Sel tanpa patokan (belum pernah diisi lewat OMS) hanya ditandai habis.
 
 ## Dashboard OMS (`/oms/dashboard`) — Revenue Dashboard
 
@@ -344,9 +346,9 @@ berlaku untuk tempat lain**. `REVENUE_COLORS`: `#35577E` (lunas) · `#8FB4DE` (p
     constraint, jadi tak ada ejaan bebas yang perlu di-`ilike`).
   - Tanggal pakai `<input type="date">` native + pintasan (hari ini/7/30 hari/bulan ini) — **tanpa
     library date-picker**.
-  - Ambang "Stok Menipis" = setelan admin (`GET /api/settings/low-stock-threshold`, state di
-    komponen dengan nilai awal `DEFAULT_LOW_STOCK_THRESHOLD`), satu angka dengan kartu ringkasan
-    di atas tabel dan widget Stok Rendah di Dashboard.
+  - "Stok Menipis" = produk yang belum habis total tapi minimal satu gudangnya di bawah ambang
+    persen (`GET /api/warehouses/stock/low`, dikelompokkan per produk); badge kuningnya punya
+    `title` berisi gudang & sisa persennya. Sumbernya sama dengan widget Stok Rendah di Dashboard.
   - **Kartu ringkasan (Total Produk / Stok Menipis / Stok Habis) = PINTASAN filter status stok.**
     Dirender sebagai `<button>` ber-`aria-pressed`, memanggil `toggleStockFilter()` yang menulis
     param `stok` lewat `updateFilters` — **sumber state yang sama persis dengan dropdown "Status
