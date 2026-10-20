@@ -970,8 +970,8 @@ XENDIT_SECRET_KEY                # server-only, WAJIB agar pembayaran bisa dibua
                                  # lingkungan adalah KUNCINYA, beda dari Mengantar yang punya host
                                  # sandbox tersendiri.
 XENDIT_ALLOWED_CHANNELS          # server-only, OPSIONAL. Daftar kanal yang boleh tampil di halaman
-                                 # pembayaran Xendit, dipisah koma (mis. QRIS,SHOPEEPAY,GOPAY,OVO,
-                                 # DANA,CARDS — kode kanal UNVERIFIED, cocokkan dengan dashboard).
+                                 # pembayaran Xendit, dipisah koma (nilai untuk metode bayar sekarang: QRIS,SHOPEEPAY,GOPAY,OVO,
+                                 # DANA,CARDS — kode dari docs.xendit.co/docs/available-payment-channels).
                                  # KOSONG = tidak dikirim =
                                  # semua kanal yang aktif di akun tampil. ⚠️ Kanal yang disebut di
                                  # sini tapi belum diaktifkan di akun membuat Xendit menolak SELURUH
