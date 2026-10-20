@@ -970,13 +970,21 @@ XENDIT_SECRET_KEY                # server-only, WAJIB agar pembayaran bisa dibua
                                  # lingkungan adalah KUNCINYA, beda dari Mengantar yang punya host
                                  # sandbox tersendiri.
 XENDIT_ALLOWED_CHANNELS          # server-only, OPSIONAL. Daftar kanal yang boleh tampil di halaman
-                                 # pembayaran Xendit, dipisah koma (mis. BCA_VIRTUAL_ACCOUNT,QRIS,
-                                 # DANA,OVO,SHOPEEPAY,BRI_DIRECT_DEBIT). KOSONG = tidak dikirim =
+                                 # pembayaran Xendit, dipisah koma (mis. QRIS,SHOPEEPAY,GOPAY,OVO,
+                                 # DANA,CARDS — kode kanal UNVERIFIED, cocokkan dengan dashboard).
+                                 # KOSONG = tidak dikirim =
                                  # semua kanal yang aktif di akun tampil. ⚠️ Kanal yang disebut di
                                  # sini tapi belum diaktifkan di akun membuat Xendit menolak SELURUH
                                  # sesi (INVALID_PAYMENT_CHANNEL) — checkout mati total. Isi hanya
                                  # setelah daftar kanal aktif di dashboard dipastikan.
 ```
+
+> **Metode bayar yang dipakai (keputusan pemilik 2026-10-20, menggantikan kesepakatan 2026-09-28):**
+> e-wallet **ShopeePay, GoPay, OVO, DANA**; **QRIS**; **kartu kredit**. Virtual Account (transfer
+> bank) dan direct debit **TIDAK** dipakai. Yang tampil ke pembeli diatur dengan menyalakan/mematikan
+> kanal di dashboard Xendit (kode tak mengirim daftar kanal selama `XENDIT_ALLOWED_CHANNELS` kosong).
+> Akibatnya semua metode bisa direfund ke sumber lewat OMS — kecuali QRIS yang lewat 7 hari (lihat
+> docs/checkout-flow.md); jalur transfer manual tetap ada untuk kasus itu.
 
 > **Xendit memakai Payments API v3 (Payment Sessions + Refunds) sejak 2026-09-28.** Invoice API v2
 > dan eWallets API dilepas karena digolongkan legacy oleh Xendit (biaya USD 250/bulan mulai
