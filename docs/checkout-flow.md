@@ -779,7 +779,7 @@ validasi server di `src/lib/*-validation.ts`, UI lewat API Routes (BUKAN server 
   - `deal_price` NULL = paket lama; **tidak** diisi oleh migration (menuliskan hasil pembagian
     proporsional ke DB berisiko meleset dari perhitungan kode). Terisi sendiri saat paket disimpan
     ulang lewat OMS.
-  - Form OMS jadi dua kolom: **Produk Utama** (kiri) dan **Produk yang Dicombokan** (kanan), tiap
+  - Form OMS jadi dua kolom: **Produk Utama** (kiri) dan **Pasangan Produk** (kanan), tiap
     baris punya qty + harga di paket + subtotal; ringkasan bawah menampilkan harga gabungan satuan
     (dicoret), harga combo hasil penjumlahan, lalu hemat.
 

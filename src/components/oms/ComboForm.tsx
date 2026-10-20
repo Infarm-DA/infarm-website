@@ -99,7 +99,7 @@ export default function ComboForm({
         : null
   const utamaError = !primary ? 'Pilih satu produk utama' : null
   const companionError =
-    companions.length < 1 ? 'Tambahkan minimal satu produk yang dicombokan' : null
+    companions.length < 1 ? 'Tambahkan minimal satu pasangan produk' : null
   const priceError = !priceFilled
     ? items.length > 0
       ? 'Isi harga paket untuk semua produk'
@@ -333,12 +333,12 @@ export default function ComboForm({
               )}
             </section>
 
-            {/* Kanan: Produk yang Dicombokan */}
+            {/* Kanan: Pasangan Produk */}
             <section
               id="combo-companions"
               className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm"
             >
-              <h3 className="text-base font-bold text-gray-900">Produk yang Dicombokan</h3>
+              <h3 className="text-base font-bold text-gray-900">Pasangan Produk</h3>
               <p className="mt-1 text-xs text-gray-500">
                 Produk pasangan. Bintang di tiap baris menukar posisinya dengan produk utama.
               </p>
@@ -348,7 +348,7 @@ export default function ComboForm({
                   inputRef={comboSearchRef}
                   products={products}
                   excludeIds={selectedIds}
-                  placeholder="Cari produk untuk dicombokan…"
+                  placeholder="Cari pasangan produk…"
                   onPick={(p) => addProduct(p, false)}
                 />
               </div>
