@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { aggregateStockRows, productStockFrom } from '@/lib/warehouse'
+import { aggregateStockRows, productStockFrom, zeroInactiveWarehouseRows } from '@/lib/warehouse'
 
 const UTAMA = 'gudang-utama'
 const JAKARTA = 'gudang-jakarta'
@@ -40,5 +40,35 @@ describe('aggregateStockRows + productStockFrom', () => {
     const maps = aggregateStockRows([...polybag, ...benih], JAKARTA)
     expect(productStockFrom(maps, 'polybag')).toBe(0)
     expect(productStockFrom(maps, 'benih')).toBe(3)
+  })
+})
+
+describe('zeroInactiveWarehouseRows (gudang nonaktif tak dihitung)', () => {
+  // Kasus nyata 20 Okt 2026: Gudang Jakarta dinonaktifkan tapi masih menyimpan 780 Paket Cabe.
+  const cabe = [
+    { productId: 'cabe', variantId: null, warehouseId: UTAMA, stok: 69 },
+    { productId: 'cabe', variantId: null, warehouseId: JAKARTA, stok: 780 },
+  ]
+
+  it('stok gudang nonaktif tidak ikut dijumlahkan', () => {
+    const maps = aggregateStockRows(zeroInactiveWarehouseRows(cabe, new Set([JAKARTA])))
+    expect(productStockFrom(maps, 'cabe')).toBe(69)
+  })
+
+  it('produk yang stoknya hanya di gudang nonaktif terbaca 0, bukan "tanpa baris"', () => {
+    const onlyJakarta = [{ productId: 'x', variantId: null, warehouseId: JAKARTA, stok: 9 }]
+    expect(productStockFrom(aggregateStockRows(zeroInactiveWarehouseRows(onlyJakarta, new Set([JAKARTA]))), 'x')).toBe(0)
+  })
+
+  it('varian di gudang nonaktif ikut dinolkan', () => {
+    const maps = aggregateStockRows(zeroInactiveWarehouseRows(polybag, new Set([UTAMA])))
+    expect(productStockFrom(maps, 'polybag')).toBe(0)
+  })
+
+  it('tanpa gudang nonaktif → tak ada yang berubah, input tidak dimutasi', () => {
+    const out = zeroInactiveWarehouseRows(cabe, new Set())
+    expect(out).toEqual(cabe)
+    zeroInactiveWarehouseRows(cabe, new Set([JAKARTA]))
+    expect(cabe[1].stok).toBe(780)
   })
 })

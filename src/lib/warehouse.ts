@@ -216,9 +216,33 @@ export async function getQuoteOriginId(warehouseId?: string): Promise<string> {
 
 // === Stok efektif ===
 
+// Gudang NONAKTIF tidak memenuhi pesanan (pemilihan gudang, ongkir & slot jemput hanya memakai
+// gudang aktif), jadi stoknya TIDAK BOLEH ikut dihitung sebagai stok yang bisa dibeli. Sebelum ini
+// stok efektif menjumlahkan semua gudang: 20 Okt 2026 Gudang Jakarta yang sudah dinonaktifkan masih
+// menyimpan 892 pcs, sehingga pembeli melihat mis. Paket Perawatan Cabe 849 padahal Gudang Utama
+// hanya punya 69 — pesanan di atas 69 baru ditolak saat bayar.
+//
+// Barisnya DINOLKAN, bukan dibuang: produk yang stoknya hanya ada di gudang nonaktif harus terbaca
+// 0, bukan "tak punya baris stok" (yang membuat pemanggil jatuh ke kolom stok lama yang usang).
+// Datanya sendiri tetap utuh di database — mengaktifkan gudang lagi langsung mengembalikannya.
+export function zeroInactiveWarehouseRows<T extends { warehouseId: string; stok: number }>(
+  rows: readonly T[],
+  inactiveIds: ReadonlySet<string>,
+): T[] {
+  if (inactiveIds.size === 0) return [...rows]
+  return rows.map((r) => (inactiveIds.has(r.warehouseId) ? { ...r, stok: 0 } : r))
+}
+
+// Id gudang nonaktif. Gagal membaca tabel gudang → set kosong (perilaku lama: semua dihitung),
+// supaya gangguan baca gudang tak membuat seluruh katalog mendadak tampil habis.
+async function readInactiveWarehouseIds(): Promise<Set<string>> {
+  const all = await readWarehouses()
+  return new Set(all.filter((w) => !w.isActive).map((w) => w.id))
+}
+
 // Stok yang "berlaku" untuk satu produk/varian.
 //
-// Mode single : JUMLAH stok produk itu di SEMUA gudang → satu angka, seperti yang dilihat
+// Mode single : JUMLAH stok produk itu di semua gudang AKTIF → satu angka, seperti yang dilihat
 //               pembeli sekarang (tak ada konsep gudang di UI).
 // Mode multi  : stok di gudang tertentu; `warehouseId` wajib diisi. Bila tidak diisi, nilainya
 //               dijumlahkan seperti mode single agar pemanggil lama tidak mendadak dapat 0.
@@ -229,8 +253,12 @@ export async function getEffectiveStock(
   productId: string,
   options?: { variantId?: string; warehouseId?: string },
 ): Promise<number | null> {
-  const rows = await readStockRows({ productIds: [productId] })
-  if (rows.length === 0) return null
+  const [allRows, inactive] = await Promise.all([
+    readStockRows({ productIds: [productId] }),
+    readInactiveWarehouseIds(),
+  ])
+  if (allRows.length === 0) return null
+  const rows = zeroInactiveWarehouseRows(allRows, inactive)
 
   const wantVariant = options?.variantId
   const relevant = rows.filter((r) =>
@@ -257,9 +285,12 @@ export async function getEffectiveStockMaps(
   productIds?: string[],
   options?: { warehouseId?: string },
 ): Promise<EffectiveStockMaps> {
-  const rows = await readStockRows(productIds ? { productIds } : undefined)
+  const [rows, inactive] = await Promise.all([
+    readStockRows(productIds ? { productIds } : undefined),
+    readInactiveWarehouseIds(),
+  ])
   const warehouseId = (await isMultiWarehouse()) ? options?.warehouseId : undefined
-  return aggregateStockRows(rows, warehouseId)
+  return aggregateStockRows(zeroInactiveWarehouseRows(rows, inactive), warehouseId)
 }
 
 export type EffectiveStockMaps = {

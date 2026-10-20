@@ -189,7 +189,7 @@ export async function readProducts(): Promise<StoredProduct[]> {
 // Kenapa di sini, bukan di tiap pemanggil: semua storefront & OMS membaca stok lewat
 // readProducts/getProductById, jadi satu titik ini membuat SELURUH aplikasi otomatis memakai
 // stok per gudang tanpa mengubah komponen mana pun. Di mode single, stok dijumlahkan dari semua
-// gudang sehingga angka yang tampil identik dengan sebelum migration.
+// gudang AKTIF — gudang nonaktif dinolkan (zeroInactiveWarehouseRows di lib/warehouse.ts).
 //
 // Dipakai versi BATCH (satu query untuk semua produk) supaya tidak terjadi N+1 query.
 // Produk yang belum punya baris gudang tetap memakai nilai products.stock (fail-safe).
