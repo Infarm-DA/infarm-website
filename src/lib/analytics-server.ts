@@ -64,6 +64,9 @@ export type PurchasePayload = {
         transaction_id: string
         value: number
         shipping: number
+        // Nama promo yang dipakai pesanan (dipisah ", " bila lebih dari satu). Hanya ada bila
+        // pesanan memakai promo — GA4: dimensi "Order coupon".
+        coupon?: string
         items: GaItem[]
         // Keduanya HILANG bila cookie sesi tak terbaca — payload tetap sah, hanya atribusi
         // kanalnya yang tak ada. Lihat catatan session_id di kepala berkas.
@@ -125,6 +128,12 @@ export function buildPurchasePayload(
           // subsidi ongkir. Inilah yang seharusnya sama dengan uang masuk di Xendit.
           value: order.totalAmount,
           shipping: order.shippingCost ?? 0,
+          // Performa promo per kanal iklan (2026-10-21): GA4 Explore → dimensi "Order coupon" ×
+          // sumber sesi. Nama, bukan id: yang dibaca tim adalah laporannya. Disisipkan hanya bila
+          // ada, alasannya sama dengan session_id di bawah.
+          ...(order.appliedPromos?.length
+            ? { coupon: order.appliedPromos.map((p) => p.name).join(', ') }
+            : {}),
           items,
           // Disisipkan hanya bila ada — mengirim `session_id: undefined` membuat JSON.stringify
           // membuangnya, tapi bentuk objeknya jadi berbeda antara ada dan tidak, dan itu yang
