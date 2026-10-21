@@ -1060,8 +1060,8 @@ export default function CheckoutPage() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-zinc-800">Metode Pembayaran</p>
               <p className="text-xs leading-relaxed text-zinc-500">
-                Transfer Virtual Account, e-wallet, QRIS, atau direct debit — dipilih di halaman
-                pembayaran setelah ini.
+                QRIS, e-wallet, kartu kredit, atau Virtual Account — dipilih di halaman pembayaran
+                setelah ini.
               </p>
             </div>
           </section>

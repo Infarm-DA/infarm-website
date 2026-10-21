@@ -107,7 +107,7 @@ export async function POST(request: Request) {
   if (info?.family === 'transfer-bank') {
     return NextResponse.json(
       {
-        error: `Pembayaran ${info.channel} tidak bisa dikembalikan lewat Xendit. Transfer manual ke rekening pembeli, lalu catat lewat tombol "Catat pengembalian".`,
+        error: `Pembayaran ${info.channel} (Virtual Account / transfer bank) tidak bisa dikembalikan otomatis oleh payment gateway. Transfer manual ke rekening pembeli, lalu catat lewat tombol "Catat pengembalian".`,
         code: 'BANK_TRANSFER',
       },
       { status: 422 },
