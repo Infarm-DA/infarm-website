@@ -8,11 +8,17 @@
 // `Base64Encode("{SERVER_KEY}:")` (docs Snap → "Authorization: Basic AUTH_STRING"). Sama persis
 // dengan Xendit.
 //
-// ── Host ditentukan KUNCINYA ──
-// Berbeda dari Xendit (satu host untuk test & live), Midtrans punya host sandbox terpisah. Server
-// key sandbox berawalan `SB-Mid-server-`; production `Mid-server-`. Host dipilih dari awalan itu
-// supaya kunci dan host tak mungkin tertukar — kunci sandbox ke host production (atau sebaliknya)
-// hanya menghasilkan 401 yang membingungkan.
+// ── Lingkungan dipilih EKSPLISIT lewat MIDTRANS_IS_PRODUCTION, bukan ditebak dari kunci ──
+// Midtrans punya host sandbox terpisah (berbeda dari Xendit). Versi pertama (PR #94) menebak
+// lingkungan dari awalan kunci (`SB-Mid-server-` = sandbox) mengikuti dokumentasi lama. Terbukti
+// salah di production 2026-10-21: akun Midtrans baru memakai kunci sandbox TANPA awalan `SB-`
+// (`Mid-server-…`), sehingga kunci sandbox dikirim ke host production dan dijawab 401
+// {"error":"Unauthorized"} (INV-20261021-S6W6VGX9). Bentuk kunci tak bisa diandalkan — library resmi
+// Midtrans pun memakai flag `isProduction` eksplisit.
+//
+// Bawaannya SANDBOX: production (uang sungguhan) hanya dipakai bila MIDTRANS_IS_PRODUCTION persis
+// 'true'. Kosong / salah ketik → sandbox; paling buruk itu berarti 401 (kunci production ke host
+// sandbox) — terlihat di log, dan tak pernah memindahkan uang sungguhan tanpa sengaja.
 import 'server-only'
 
 const HOSTS = {
@@ -20,10 +26,9 @@ const HOSTS = {
   production: { snap: 'https://app.midtrans.com', api: 'https://api.midtrans.com' },
 } as const
 
-// true bila kunci ini kunci PRODUCTION (uang sungguhan). Hanya awalan sandbox yang dianggap uji;
-// format tak dikenal dianggap production — menolak-dengan-aman, sama seperti isLiveKey Xendit.
-export function isProductionKey(serverKey: string): boolean {
-  return !/^SB-/i.test(serverKey.trim())
+// Nilai env MIDTRANS_IS_PRODUCTION → true hanya untuk 'true' (huruf besar/kecil bebas).
+export function parseIsProduction(raw: string | undefined): boolean {
+  return raw?.trim().toLowerCase() === 'true'
 }
 
 // true HANYA di deployment produksi sungguhan. Aturannya sama dengan lib/xendit/config.ts &
@@ -41,7 +46,7 @@ export type MidtransCredentials =
 // Kredensial + host Midtrans, atau penolakan beserta alasannya.
 //
 // SETIAP panggilan ke Midtrans WAJIB lewat fungsi ini dan berhenti bila `ok === false`.
-// PENJAGA LINGKUNGAN: kunci PRODUCTION hanya boleh dipakai dari deployment produksi — lihat
+// PENJAGA LINGKUNGAN: production hanya boleh dipakai dari deployment produksi — lihat
 // CLAUDE.md → "Panggilan API Berbayar". Tanpa jalan pintas.
 export function midtransCredentials(): MidtransCredentials {
   const serverKey = process.env.MIDTRANS_SERVER_KEY?.trim()
@@ -49,14 +54,25 @@ export function midtransCredentials(): MidtransCredentials {
     return { ok: false, reason: 'not-configured', detail: 'MIDTRANS_SERVER_KEY belum di-set di environment' }
   }
 
-  const production = isProductionKey(serverKey)
+  const production = parseIsProduction(process.env.MIDTRANS_IS_PRODUCTION)
+
+  // Kunci berawalan `SB-` PASTI kunci sandbox (format lama). Memaksanya ke host production hanya
+  // menghasilkan 401 — lebih jelas ditolak di sini dengan pesan yang menyebut penyebabnya.
+  if (production && /^SB-/i.test(serverKey)) {
+    return {
+      ok: false,
+      reason: 'not-configured',
+      detail: 'MIDTRANS_IS_PRODUCTION=true tapi MIDTRANS_SERVER_KEY adalah kunci sandbox (SB-…). Samakan keduanya.',
+    }
+  }
+
   if (production && !isProductionDeployment()) {
     return {
       ok: false,
       reason: 'blocked-environment',
       detail:
-        'MIDTRANS_SERVER_KEY adalah kunci PRODUCTION (uang sungguhan), tapi ini bukan deployment produksi. ' +
-        'Panggilan diblokir. Pakai kunci sandbox (SB-Mid-server-...) untuk pengembangan.',
+        'MIDTRANS_IS_PRODUCTION=true (uang sungguhan), tapi ini bukan deployment produksi. ' +
+        'Panggilan diblokir. Kosongkan MIDTRANS_IS_PRODUCTION dan pakai kunci sandbox untuk pengembangan.',
     }
   }
 
