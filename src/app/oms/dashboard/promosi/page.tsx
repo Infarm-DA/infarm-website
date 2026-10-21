@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Plus, Pencil, Power, PowerOff, Trash2, Megaphone, CheckCircle2, AlertTriangle } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import PromoPerformancePanel from '@/components/oms/PromoPerformancePanel'
 import { formatRupiah } from '@/lib/format'
 import {
   PROMOTION_TYPE_LABELS,
@@ -329,6 +330,9 @@ export default function PromosiPage() {
             </div>
           )}
         </section>
+
+        {/* === Performa Promo (per periode) === */}
+        <PromoPerformancePanel />
       </div>
 
       {/* === Modal Konfirmasi Hapus === */}

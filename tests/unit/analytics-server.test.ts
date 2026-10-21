@@ -213,3 +213,19 @@ describe('buildPurchasePayload — penanda paket', () => {
     expect(paket.item_list_name).toBe('Paket: c-1')
   })
 })
+
+describe('buildPurchasePayload — coupon promo', () => {
+  it('membawa nama promo sebagai coupon; pesanan tanpa promo tidak', () => {
+    const denganPromo: Order = {
+      ...pesanan,
+      appliedPromos: [
+        { id: 'p1', name: 'Gratis Ongkir 150rb', type: 'free_shipping', value: 20000 },
+        { id: 'p2', name: 'Diskon 10rb', type: 'discount_nominal', value: 10000 },
+      ],
+    }
+    expect(buildPurchasePayload(denganPromo, '1.2', meta).events[0].params.coupon).toBe(
+      'Gratis Ongkir 150rb, Diskon 10rb',
+    )
+    expect(buildPurchasePayload(pesanan, '1.2', meta).events[0].params).not.toHaveProperty('coupon')
+  })
+})

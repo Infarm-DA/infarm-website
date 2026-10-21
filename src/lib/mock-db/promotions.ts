@@ -14,6 +14,13 @@
 
 import { createAdminClient, createPublicClient } from '@/lib/supabase/server'
 import type { Promotion, PromotionInput, PromotionType } from '@/types/promotion'
+import { parseAppliedPromos } from '@/lib/applied-promos'
+import {
+  aggregatePromoPerformance,
+  type PromoPerformanceSummary,
+  type PromoRange,
+  type PromoSaleOrder,
+} from '@/lib/promo-performance'
 
 // === Pemetaan baris DB <-> Promotion ===
 
@@ -254,4 +261,63 @@ export async function releasePromoQuota(invoice: string): Promise<void> {
     if (error.code === 'PGRST202' || error.code === '42883') return
     console.error(`[promo-kuota] gagal mengembalikan kuota promo ${invoice}:`, error.message)
   }
+}
+
+// === Performa promo ===
+//
+// Aturan hitung di lib/promo-performance.ts. Di sini hanya membaca: SEMUA pesanan Lunas yang tidak
+// dibatalkan, sepanjang masa — "pembeli baru" butuh riwayat penuh tiap email, dan periodenya
+// disaring di fungsi murni. Jumlah pesanan toko masih kecil; bila kelak membengkak, pindahkan
+// penentuan pesanan pertama per email ke query/view database.
+
+// PostgREST memotong hasil di 1000 baris, jadi dibaca per halaman.
+const PERFORMA_PAGE = 1000
+
+type PromoSaleRow = {
+  id: string
+  nomor_invoice: string
+  email: string | null
+  created_at: string
+  jumlah_total: number
+  ongkos_kirim?: number | null
+  ongkos_kirim_ditanggung?: number | null
+  promo_terpakai?: unknown
+}
+
+export async function getPromoPerformance(range: PromoRange = {}): Promise<PromoPerformanceSummary> {
+  const supabase = createAdminClient()
+  const orders: PromoSaleOrder[] = []
+  for (let from = 0; ; from += PERFORMA_PAGE) {
+    const { data, error } = await supabase
+      .from('orders')
+      .select('id, nomor_invoice, email, created_at, jumlah_total, ongkos_kirim, ongkos_kirim_ditanggung, promo_terpakai')
+      .eq('status_pembayaran', 'PAID')
+      .neq('order_status', 'CANCELLED')
+      .order('id')
+      .range(from, from + PERFORMA_PAGE - 1)
+    if (error) {
+      console.error('Gagal membaca pesanan untuk performa promo:', error.message)
+      break
+    }
+    for (const r of (data ?? []) as PromoSaleRow[]) {
+      const ongkir = typeof r.ongkos_kirim === 'number' ? r.ongkos_kirim : null
+      orders.push({
+        orderId: r.nomor_invoice || r.id,
+        email: r.email,
+        createdAt: r.created_at,
+        omzet:
+          ongkir === null ? r.jumlah_total : r.jumlah_total - ongkir + (r.ongkos_kirim_ditanggung ?? 0),
+        promos: parseAppliedPromos(r.promo_terpakai),
+      })
+    }
+    if (!data || data.length < PERFORMA_PAGE) break
+  }
+
+  const promos = (await readPromotions()).map((p) => ({
+    id: p.id,
+    name: p.name,
+    type: p.type,
+    isActive: p.isActive,
+  }))
+  return aggregatePromoPerformance({ orders, promos, range })
 }

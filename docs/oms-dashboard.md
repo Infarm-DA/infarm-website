@@ -504,3 +504,28 @@ paket vs terjual satuan**. Periode 7/30/90 hari/Semua (tanggal pesanan, WIB).
 `lib/payment-settlement.ts`), aturannya satu di `lib/ga-combo.ts`. Laporan: GA4 Explore → dimensi
 *Item list name* × metrik *Items added to cart* / *Items purchased* / *Item revenue*. Item non-paket
 terbaca "(not set)". Berlaku untuk pembelian SETELAH kode ini di-deploy.
+
+## Performa Promo (`/oms/dashboard/promosi`)
+
+Panel di bawah daftar promo (2026-10-21), bentuk & periode sama dengan Performa Paket. Per promo:
+pesanan, omzet pesanan, **biaya promo**, biaya ÷ omzet, rata-rata belanja, **pembeli baru**, terakhir
+dipakai; ringkasan: pesanan pakai promo (dari total), total biaya, rata-rata belanja **tanpa** promo
+sebagai pembanding.
+
+- Data: `GET /api/promotions/performance?dari=&sampai=` → `getPromoPerformance`
+  (`lib/mock-db/promotions.ts`) → hitungan murni `lib/promo-performance.ts`
+  (`tests/unit/promo-performance.test.ts`).
+- **Aturan:** pesanan **Lunas yang tidak dibatalkan** — sengaja beda dari kolom Kuota (usage_count),
+  yang ikut menghitung pesanan belum dibayar. Omzet = `jumlah_total − ongkos_kirim +
+  ongkos_kirim_ditanggung` (nilai barang tanpa ongkir). Biaya = `value` di snapshot
+  `orders.promo_terpakai`; hadiah dinilai **harga jual** (HPP tak tercatat).
+- Pesanan berpromo ganda: omzetnya masuk ke kedua promo → omzet antar-promo **tak boleh
+  dijumlahkan**; ringkasan memakai pesanan unik. Biaya boleh dijumlahkan.
+- **Pembeli baru** = pesanan Lunas pertama email itu sepanjang masa (email lowercase/trim). Karena itu
+  fungsi membaca SEMUA pesanan Lunas lalu menyaring periode di JS; pindahkan ke view DB bila volume
+  membesar. Email tak pernah dikirim ke browser.
+- Snapshot promo ada sejak 2026-09-07 (diskon/ongkir) & PR #37 (hadiah); hadiah lebih lama hanya di
+  `order_items.promotion_id` dan tak dihitung.
+
+**GA4:** `purchase` membawa `coupon` = nama promo yang dipakai (dipisah ", "). Laporan: Explore →
+dimensi *Order coupon* × sumber/kanal sesi. Berlaku untuk pembayaran setelah deploy.
