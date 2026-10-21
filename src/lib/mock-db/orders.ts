@@ -25,6 +25,7 @@ import {
 import type { RevenueOrderRow } from '@/lib/dashboard-revenue'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { parseAppliedPromos } from '@/lib/applied-promos'
+import { providerOfOrder } from '@/lib/payment-provider'
 import type { OmsSearchResult } from '@/types/oms-search'
 import type {
   Order,
@@ -1843,6 +1844,7 @@ export async function readOrdersNeedingRefund(limit = 200): Promise<RefundWorkIt
     ...(r.refund_reference ? { refundReference: r.refund_reference } : {}),
     ...(r.refund_at ? { refundAt: r.refund_at } : {}),
     ...(r.refund_by ? { refundBy: r.refund_by } : {}),
+    gateway: providerOfOrder({ invoiceUrl: r.invoice_url ?? undefined, transactionId: r.id_transaksi ?? undefined }),
   }))
 }
 

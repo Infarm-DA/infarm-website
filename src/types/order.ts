@@ -54,6 +54,9 @@ export type RefundWorkItem = {
   refundReference?: string
   refundAt?: string
   refundBy?: string
+  // Gateway yang menerbitkan tagihan pesanan ini (providerOfOrder) — menentukan label tombol dan
+  // petunjuk di halaman Pengembalian Dana. Server tetap memilih gateway-nya sendiri saat refund.
+  gateway?: 'xendit' | 'midtrans'
 }
 
 // Status alur (fulfillment) pesanan (app-facing) — dipakai tab filter di OMS.

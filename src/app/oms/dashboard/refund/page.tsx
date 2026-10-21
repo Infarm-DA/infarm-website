@@ -39,6 +39,13 @@ function formatTanggal(iso: string): string {
   }).format(d)
 }
 
+// Nama gateway penerbit tagihan pesanan ini, untuk label & petunjuk. Sejak 2026-10-21 tagihan baru
+// diterbitkan Midtrans, tapi pesanan Xendit lama tetap dikembalikan lewat Xendit (server memilih
+// sendiri lewat providerOfOrder) — jadi labelnya per pesanan, bukan satu teks untuk semua.
+function namaGateway(order: RefundWorkItem): string {
+  return order.gateway === 'midtrans' ? 'Midtrans' : 'Xendit'
+}
+
 // Petunjuk jalur pengembalian berdasarkan metode bayar. Inilah kalimat pertama yang perlu dibaca
 // admin sebelum menyentuh apa pun.
 function jalurPengembalian(order: RefundWorkItem): {
@@ -48,6 +55,7 @@ function jalurPengembalian(order: RefundWorkItem): {
   langkah: string
 } {
   const info = paymentMethodInfo(order.paymentMethod)
+  const g = namaGateway(order)
 
   if (!info) {
     return {
@@ -55,7 +63,7 @@ function jalurPengembalian(order: RefundWorkItem): {
       warna: 'text-gray-600 bg-gray-50 border-gray-200',
       judul: 'Metode bayar tak tercatat',
       langkah:
-        'Pesanan lama sebelum kolom metode bayar ada. Cek transaksinya di dashboard Xendit dulu untuk memastikan jalurnya sebelum mengirim apa pun.',
+        `Pesanan lama sebelum kolom metode bayar ada. Cek transaksinya di dashboard ${g} dulu untuk memastikan jalurnya sebelum mengirim apa pun.`,
     }
   }
 
@@ -65,7 +73,9 @@ function jalurPengembalian(order: RefundWorkItem): {
       warna: 'text-amber-700 bg-amber-50 border-amber-200',
       judul: `${info.channel} — transfer manual`,
       langkah:
-        'Xendit TIDAK BISA me-refund transfer bank. Minta nama bank, nomor rekening, dan nama pemiliknya lewat WhatsApp, lalu kirim dari dashboard Xendit. Cocokkan nama pemilik rekening dengan nama pemesan.',
+        order.gateway === 'midtrans'
+          ? 'Midtrans TIDAK BISA me-refund Virtual Account. Minta nama bank, nomor rekening, dan nama pemiliknya lewat WhatsApp, lalu transfer dari rekening perusahaan. Cocokkan nama pemilik rekening dengan nama pemesan.'
+          : 'Xendit TIDAK BISA me-refund transfer bank. Minta nama bank, nomor rekening, dan nama pemiliknya lewat WhatsApp, lalu kirim dari dashboard Xendit. Cocokkan nama pemilik rekening dengan nama pemesan.',
     }
   }
 
@@ -74,7 +84,9 @@ function jalurPengembalian(order: RefundWorkItem): {
     warna: 'text-emerald-700 bg-emerald-50 border-emerald-200',
     judul: `${info.channel} — kembali ke sumber`,
     langkah:
-      'Dana bisa dikembalikan ke dompet/kartu asal lewat dashboard Xendit. Tidak perlu meminta nomor rekening.',
+      order.gateway === 'midtrans'
+        ? 'Klik Kembalikan lewat Midtrans — dana kembali ke dompet/kartu asal. Tidak perlu meminta nomor rekening.'
+        : 'Dana bisa dikembalikan ke dompet/kartu asal lewat dashboard Xendit. Tidak perlu meminta nomor rekening.',
   }
 }
 
@@ -184,7 +196,7 @@ export default function RefundPage() {
       if (!res.ok) {
         setError(
           data.periksaDashboard
-            ? `${data.error ?? 'Gagal.'} — JANGAN diulang sebelum memeriksa dashboard Xendit; dananya mungkin sudah terkirim.`
+            ? `${data.error ?? 'Gagal.'} — JANGAN diulang sebelum memeriksa dashboard ${namaGateway(order)}; dananya mungkin sudah terkirim.`
             : (data.error ?? 'Gagal mengembalikan dana.'),
         )
         return
@@ -198,7 +210,7 @@ export default function RefundPage() {
       // Jaringan putus di sisi KITA, setelah permintaan mungkin sudah sampai. Perlakukan sebagai
       // "tidak diketahui", bukan gagal — mengulanginya berisiko mengirim uang dua kali.
       setError(
-        'Koneksi terputus sebelum hasilnya diketahui. Periksa dashboard Xendit dulu — dananya mungkin sudah terkirim.',
+        `Koneksi terputus sebelum hasilnya diketahui. Periksa dashboard ${namaGateway(order)} dulu — dananya mungkin sudah terkirim.`,
       )
     } finally {
       setAutoId(null)
@@ -277,7 +289,7 @@ export default function RefundPage() {
             </p>
             {diproses.length > 0 && (
               <p className="mt-1 text-sm font-semibold text-sky-700">
-                + {diproses.length} sedang diproses di Xendit — menunggu kepastian, jangan dikirim
+                + {diproses.length} sedang diproses di payment gateway — menunggu kepastian, jangan dikirim
                 ulang
               </p>
             )}
@@ -367,10 +379,10 @@ export default function RefundPage() {
                     <div className="mt-3 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sky-900">
                       <p className="flex items-center gap-2 text-sm font-semibold">
                         <Hourglass className="h-4 w-4 flex-none" />
-                        Sudah dikirim ke Xendit — menunggu kepastian
+                        Sudah dikirim ke {namaGateway(order)} — menunggu kepastian
                       </p>
                       <p className="mt-1 pl-6 text-xs leading-relaxed">
-                        JANGAN kirim ulang. Cari nomor referensi di dashboard Xendit, lalu tutup
+                        JANGAN kirim ulang. Cari nomor referensi di dashboard {namaGateway(order)}, lalu tutup
                         baris ini lewat &ldquo;Catat pengembalian&rdquo; setelah dipastikan.
                       </p>
                       <p className="mt-1.5 pl-6 text-[11px] text-sky-700">
@@ -394,7 +406,7 @@ export default function RefundPage() {
                           className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {autoId === order.orderId && <Loader2 className="h-4 w-4 animate-spin" />}
-                          {autoId === order.orderId ? 'Mengembalikan…' : 'Kembalikan lewat Xendit'}
+                          {autoId === order.orderId ? 'Mengembalikan…' : `Kembalikan lewat ${namaGateway(order)}`}
                         </button>
                       )}
                       <button
