@@ -178,8 +178,11 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
   lewat gateway PENERBIT tagihannya (`providerOfOrder`). ⚠️ Midtrans menolak order_id yang sudah
   pernah dipakai — satu pesanan satu tagihan; dijaga pemakaian ulang tagihan hidup di
   `/api/payments/invoice`. Token Snap tak bisa dimatikan lewat API: expire hanya menutup transaksi yang
-  SUDAH dibuat (metode sudah dipilih). Ditulis dari dokumentasi sebelum akun ada — UNVERIFIED terhadap
-  sandbox sampai diuji.
+  SUDAH dibuat (metode sudah dipilih). Bayar sandbox terbukti 2026-10-21 (QRIS → Lunas → kurir).
+  Cron `expire-orders` MEMBACA status Midtrans dulu sebelum menutup pesanan Midtrans
+  (`lib/midtrans/reconcile.ts`): yang sudah Settlement ditandai Lunas lewat `handlePaid`, bukan
+  dibatalkan; status tak terbaca → dilewati, dicoba besok. Alasannya INV-20261021-S6W6VGX9: Settlement
+  di Midtrans, PENDING di DB karena notifikasinya tak pernah terkirim (dashboard tak bisa mengirim ulang).
 - **Logistik / Pengiriman**: Mengantar — **search alamat + cek ongkir di checkout sudah jalan**
   (client-side via `src/lib/mengantar.ts`). Tracking/booking kurir masih roadmap.
 - **Analytics**: Google Analytics 4 via `@next/third-parties` — dipasang lewat
