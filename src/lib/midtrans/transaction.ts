@@ -1,0 +1,152 @@
+// src/lib/midtrans/transaction.ts
+// Core API Midtrans untuk transaksi yang SUDAH ada: baca status, kedaluwarsakan, kembalikan dana.
+// SERVER ONLY. Semua berbasis `order_id` (= nomor invoice) — kita tak perlu menyimpan id transaksi
+// Midtrans untuk memanggil apa pun di sini.
+//
+//   GET  {api}/v2/{order_id}/status
+//   POST {api}/v2/{order_id}/expire
+//   POST {api}/v2/{order_id}/refund   { refund_key, amount, reason }
+//
+// ⚠️ Status bisnis ada di `status_code` DI DALAM badan, bukan hanya di HTTP status: mis. expire yang
+// berhasil dijawab `status_code: "407"`, refund yang disetujui `"200"`. Keduanya dibaca.
+
+import 'server-only'
+
+import { midtransCredentials } from '@/lib/midtrans/config'
+import { describeError } from '@/lib/midtrans/snap'
+import { parseTransaction, type MidtransTransaction } from '@/lib/midtrans/notification'
+
+const LOG = '[midtrans-tx]'
+const REQUEST_TIMEOUT_MS = 12_000
+
+type Raw = { httpStatus: number; body: Record<string, unknown>; text: string }
+
+async function call(method: 'GET' | 'POST', orderId: string, action: string, body?: unknown):
+  Promise<{ ok: true; raw: Raw } | { ok: false; reason: 'not-configured' | 'network'; detail: string }> {
+  const credentials = midtransCredentials()
+  if (!credentials.ok) return { ok: false, reason: 'not-configured', detail: credentials.detail }
+  try {
+    const res = await fetch(`${credentials.apiBase}/v2/${encodeURIComponent(orderId)}/${action}`, {
+      method,
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Authorization: credentials.authHeader,
+      },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    const text = await res.text()
+    let parsed: Record<string, unknown> = {}
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>
+    } catch {
+      // badan bukan JSON — dibiarkan kosong, pemanggil menilai lewat httpStatus
+    }
+    return { ok: true, raw: { httpStatus: res.status, body: parsed, text } }
+  } catch (e) {
+    return { ok: false, reason: 'network', detail: e instanceof Error ? e.name : 'unknown' }
+  }
+}
+
+function statusCodeOf(raw: Raw): string {
+  return typeof raw.body.status_code === 'string' ? raw.body.status_code : String(raw.httpStatus)
+}
+
+// === Status ===
+
+export type StatusResult =
+  | { ok: true; transaction: MidtransTransaction }
+  | { ok: false; reason: 'not-configured' | 'not-found' | 'http-error' | 'network'; detail: string }
+
+// Keadaan TERKINI transaksi. `not-found` = belum ada transaksi untuk order_id ini — terjadi bila
+// pembeli membuka halaman Snap tapi belum memilih metode bayar (Snap baru membuat transaksi saat
+// metode dipilih).
+export async function getTransactionStatus(orderId: string): Promise<StatusResult> {
+  const r = await call('GET', orderId, 'status')
+  if (!r.ok) return r
+  const code = statusCodeOf(r.raw)
+  if (code === '404' || r.raw.httpStatus === 404) {
+    return { ok: false, reason: 'not-found', detail: describeError(r.raw.text) }
+  }
+  const tx = parseTransaction(r.raw.body)
+  if (!tx) return { ok: false, reason: 'http-error', detail: `${code} ${describeError(r.raw.text)}` }
+  return { ok: true, transaction: tx }
+}
+
+// === Kedaluwarsakan ===
+
+export type ExpireResult =
+  | { ok: true; status: string }
+  | { ok: false; reason: 'not-configured' | 'already-settled' | 'http-error' | 'network'; detail: string }
+
+// Menutup tagihan supaya TIDAK BISA dibayar lagi. Dipanggil saat pesanan dibatalkan — padanan
+// cancelXenditSession(). TIDAK memindahkan uang dan TIDAK menyentuh database.
+//
+// ── Belum ada transaksi = tak ada yang perlu ditutup di sisi Midtrans ──
+// Bila pembeli belum pernah memilih metode bayar, order_id belum dikenal Core API (404). Tak ada uang
+// yang bisa masuk lewat transaksi yang tak ada, jadi ini dilaporkan ok. ⚠️ Halaman Snap-nya sendiri
+// tetap bisa dibuka sampai `page_expiry` (Midtrans tak punya API untuk mematikan token Snap); pembeli
+// yang membayar di tab yang masih terbuka akan tertangkap webhook sebagai "pembayaran masuk untuk
+// pesanan yang sudah dibatalkan" → perlu refund manual, sama seperti jalur Xendit.
+export async function expireTransaction(orderId: string): Promise<ExpireResult> {
+  const status = await getTransactionStatus(orderId)
+  if (!status.ok) {
+    if (status.reason === 'not-found') {
+      console.log(`${LOG} ${orderId} belum punya transaksi Midtrans — tak ada yang perlu dikedaluwarsakan`)
+      return { ok: true, status: 'NO_TRANSACTION' }
+    }
+    return { ok: false, reason: status.reason === 'not-configured' ? 'not-configured' : status.reason === 'network' ? 'network' : 'http-error', detail: status.detail }
+  }
+
+  const s = status.transaction.transactionStatus
+  if (s === 'settlement' || s === 'capture') {
+    return { ok: false, reason: 'already-settled', detail: `transaksi berstatus ${s} — sudah dibayar, tak bisa dikedaluwarsakan` }
+  }
+  if (s === 'expire' || s === 'cancel' || s === 'deny' || s === 'failure') {
+    return { ok: true, status: s.toUpperCase() }
+  }
+
+  const r = await call('POST', orderId, 'expire')
+  if (!r.ok) return r
+  const code = statusCodeOf(r.raw)
+  if (code === '407' || r.raw.body.transaction_status === 'expire') {
+    console.log(`${LOG} ${orderId} dikedaluwarsakan`)
+    return { ok: true, status: 'EXPIRED' }
+  }
+  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(r.raw.text)}` }
+}
+
+// === Pengembalian dana ===
+
+export type RefundResult =
+  | { ok: true; status: string; reference: string; amount: number }
+  | { ok: false; reason: 'not-configured' | 'not-refundable' | 'http-error' | 'network'; detail: string; errorCode?: string }
+
+// Mengembalikan dana penuh sebuah transaksi `settlement` ke sumbernya (kartu, GoPay, ShopeePay,
+// DANA, OVO, QRIS — docs Refund). `refundKey` = kunci idempoten kita (huruf/angka/`-`/`_`); Midtrans
+// menerima pengulangan dengan kunci yang sama sampai 7 hari, jadi percobaan ulang tak mengirim dua kali.
+//
+// Status yang dijawab:
+//   200 disetujui · 406 refund_key ganda · 412 transaksi tak bisa diubah (mis. VA, belum settlement)
+//   · 414 nominal tak valid · 401 kunci salah
+export async function refundTransaction(input: { orderId: string; refundKey: string; amount: number; reason: string }): Promise<RefundResult> {
+  const r = await call('POST', input.orderId, 'refund', {
+    refund_key: input.refundKey,
+    amount: input.amount,
+    reason: input.reason.slice(0, 255),
+  })
+  if (!r.ok) return r
+  const code = statusCodeOf(r.raw)
+  const detail = describeError(r.raw.text)
+
+  if (code === '200' || code === '201') {
+    const status = typeof r.raw.body.transaction_status === 'string' ? r.raw.body.transaction_status : 'refund'
+    const amount = Number.parseFloat(String(r.raw.body.refund_amount ?? input.amount))
+    return { ok: true, status, reference: input.refundKey, amount: Number.isFinite(amount) ? amount : input.amount }
+  }
+  // 412: "Merchant cannot modify the status of the transaction" — kanal/status yang tak bisa
+  // dikembalikan lewat API. Admin perlu jalur manual, mengulang tak menolong.
+  if (code === '412') return { ok: false, reason: 'not-refundable', detail, errorCode: code }
+  return { ok: false, reason: 'http-error', detail: `${code} ${detail}`, errorCode: code }
+}

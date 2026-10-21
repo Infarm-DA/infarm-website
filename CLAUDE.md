@@ -168,6 +168,18 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
 - **Package Manager**: npm
 
 ### Integrasi yang sudah terpasang (sebagian)
+- **Payment gateway — Xendit ATAU Midtrans** (sejak 2026-10-21), dipilih env `PAYMENT_PROVIDER`
+  (bawaan xendit). Midtrans: Snap mode redirect (`lib/midtrans/snap.ts`), notifikasi
+  `POST /api/webhooks/midtrans` yang memverifikasi `signature_key` lalu membaca status TERKINI lewat
+  Get Status API (`lib/midtrans/notification.ts`, `transaction.ts`), expire saat pesanan dibatalkan,
+  refund dari OMS lewat endpoint yang sama `/api/oms/refunds/xendit` (cabang Midtrans). Efek bayar —
+  kunci Lunas sekali, booking kurir, purchase GA4/Meta — tinggal SATU di `lib/payment-settlement.ts`,
+  dipakai kedua webhook; JANGAN menyalin efek ke webhook masing-masing. Pesanan ditutup/di-refund
+  lewat gateway PENERBIT tagihannya (`providerOfOrder`). ⚠️ Midtrans menolak order_id yang sudah
+  pernah dipakai — satu pesanan satu tagihan; dijaga pemakaian ulang tagihan hidup di
+  `/api/payments/invoice`. Token Snap tak bisa dimatikan lewat API: expire hanya menutup transaksi yang
+  SUDAH dibuat (metode sudah dipilih). Ditulis dari dokumentasi sebelum akun ada — UNVERIFIED terhadap
+  sandbox sampai diuji.
 - **Logistik / Pengiriman**: Mengantar — **search alamat + cek ongkir di checkout sudah jalan**
   (client-side via `src/lib/mengantar.ts`). Tracking/booking kurir masih roadmap.
 - **Analytics**: Google Analytics 4 via `@next/third-parties` — dipasang lewat
@@ -977,6 +989,23 @@ XENDIT_ALLOWED_CHANNELS          # server-only, OPSIONAL. Daftar kanal yang bole
                                  # sini tapi belum diaktifkan di akun membuat Xendit menolak SELURUH
                                  # sesi (INVALID_PAYMENT_CHANNEL) — checkout mati total. Isi hanya
                                  # setelah daftar kanal aktif di dashboard dipastikan.
+
+# Midtrans (payment gateway pengganti Xendit — kode masuk 2026-10-21, AKTIF hanya bila dipilih)
+PAYMENT_PROVIDER                 # server-only, OPSIONAL. 'midtrans' = tagihan BARU diterbitkan Midtrans
+                                 # (Snap redirect). Kosong/nilai lain = xendit (bawaan, perilaku lama).
+                                 # Pesanan lama tetap ditutup/di-refund lewat gateway PENERBITNYA
+                                 # (lib/payment-provider.ts → providerOfOrder), apa pun nilai env ini.
+MIDTRANS_SERVER_KEY              # server-only, WAJIB bila midtrans. Dashboard Midtrans → Settings →
+                                 # Access Keys. Awalan `SB-Mid-server-` = sandbox (host *.sandbox.midtrans.com
+                                 # dipilih otomatis), `Mid-server-` = production — kunci production DIBLOKIR
+                                 # di luar deployment produksi (penjaga sama dengan Xendit/Mengantar).
+                                 # Juga dipakai memverifikasi signature_key notifikasi. Client key TIDAK
+                                 # dibutuhkan (mode redirect, bukan Snap.js).
+MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma, mis.
+                                 # gopay,shopeepay,dana,ovo,other_qris,credit_card. KOSONG = semua metode yang
+                                 # aktif di akun Midtrans tampil. Isi hanya setelah daftar di dashboard pasti.
+                                 # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
+                                 #   https://shop.infarm.co.id/api/webhooks/midtrans
 ```
 
 > **Metode bayar yang dipakai (keputusan pemilik 2026-10-20, menggantikan kesepakatan 2026-09-28):**

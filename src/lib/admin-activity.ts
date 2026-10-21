@@ -35,6 +35,7 @@ export type AdminActivityAction =
   | 'shipment.cancel'
   | 'refund.create'
   | 'refund.xendit'
+  | 'refund.midtrans'
   // Produk & varian
   | 'product.create'
   | 'product.update'

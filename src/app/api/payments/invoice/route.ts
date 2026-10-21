@@ -39,6 +39,8 @@
 import { NextResponse } from 'next/server'
 import { getOrderByOrderId, setOrderTransactionId } from '@/lib/mock-db/orders'
 import { createXenditSession } from '@/lib/xendit/session'
+import { createSnapTransaction } from '@/lib/midtrans/snap'
+import { activePaymentProvider, type PaymentProvider } from '@/lib/payment-provider'
 import { RATE_LIMITS, enforceRateLimit, getClientIp } from '@/lib/rate-limit'
 import type { Order } from '@/types/order'
 
@@ -105,6 +107,29 @@ function resolveOrigin(request: Request): string {
   }
 }
 
+// Menerbitkan halaman pembayaran di gateway yang AKTIF (env PAYMENT_PROVIDER, bawaan xendit — lihat
+// lib/payment-provider.ts). Hasil kedua gateway disamakan bentuknya supaya sisa route ini tak perlu
+// tahu gateway mana yang menjawab:
+//   Xendit   : id sesi `ps-…` + payment_link_url
+//   Midtrans : token Snap + redirect_url. id_transaksi ditimpa transaction_id Midtrans saat lunas.
+type PaymentPageResult =
+  | { ok: true; provider: PaymentProvider; session: { sessionId: string; paymentUrl: string; expiresAt: string } }
+  | { ok: false; provider: PaymentProvider; reason: string; detail: string }
+
+async function createPaymentPage(order: Order, origin: string): Promise<PaymentPageResult> {
+  const provider = activePaymentProvider()
+  if (provider === 'midtrans') {
+    const r = await createSnapTransaction(order, origin)
+    return r.ok
+      ? { ok: true, provider, session: { sessionId: r.transaction.token, paymentUrl: r.transaction.paymentUrl, expiresAt: r.transaction.expiresAt } }
+      : { ok: false, provider, reason: r.reason, detail: r.detail }
+  }
+  const r = await createXenditSession(order, origin)
+  return r.ok
+    ? { ok: true, provider, session: { sessionId: r.session.sessionId, paymentUrl: r.session.paymentUrl, expiresAt: r.session.expiresAt } }
+    : { ok: false, provider, reason: r.reason, detail: r.detail }
+}
+
 export async function POST(request: Request) {
   const limited = enforceRateLimit(
     `payments-invoice:ip:${getClientIp(request)}`,
@@ -164,10 +189,10 @@ export async function POST(request: Request) {
   )
   if (limitedInvoice) return limitedInvoice
 
-  const result = await createXenditSession(order, resolveOrigin(request))
+  const result = await createPaymentPage(order, resolveOrigin(request))
   if (!result.ok) {
     // Detail lengkap HANYA ke log server.
-    console.error(`${LOG} invoice=${invoice} gagal (${result.reason}): ${result.detail}`)
+    console.error(`${LOG} invoice=${invoice} gagal di ${result.provider} (${result.reason}): ${result.detail}`)
     // 502 untuk kegagalan di sisi Xendit/jaringan (bukan salah pembeli); 400 untuk input/konfigurasi.
     const status = result.reason === 'http-error' || result.reason === 'network' ? 502 : 400
     return NextResponse.json(
@@ -194,7 +219,7 @@ export async function POST(request: Request) {
     )
   }
 
-  console.log(`${LOG} invoice=${invoice} sesi terbit, kedaluwarsa ${result.session.expiresAt}`)
+  console.log(`${LOG} invoice=${invoice} tagihan ${result.provider} terbit, kedaluwarsa ${result.session.expiresAt}`)
 
   return NextResponse.json({
     invoiceUrl: result.session.paymentUrl,

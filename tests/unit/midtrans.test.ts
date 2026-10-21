@@ -1,0 +1,253 @@
+// tests/unit/midtrans.test.ts
+// Integrasi Midtrans ditulis 2026-10-21 SEBELUM akun Midtrans ada — dari dokumentasi resmi saja. Uji di
+// sini adalah satu-satunya bukti sampai kunci sandbox tersedia, jadi yang dijaga adalah aturan yang
+// MAHAL bila salah dan diam saat salah:
+//
+//   1. Tanda tangan notifikasi. Rumus SHA512(order_id + status_code + gross_amount + ServerKey) yang
+//      salah urutan membuat SETIAP notifikasi asli ditolak (pembayaran tak pernah tercatat); yang
+//      terlalu longgar membuat notifikasi palsu menandai pesanan Lunas.
+//   2. Terjemahan status. `deny` yang dibaca sebagai "gagal" membatalkan pesanan pembeli yang masih
+//      mencoba metode lain; `capture` ber-fraud `challenge` yang dibaca "lunas" mengirim barang untuk
+//      transaksi yang mungkin ditolak.
+//   3. Pemilihan gateway. Pesanan Xendit yang dibatalkan lewat Midtrans tak menutup apa pun.
+
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import {
+  expectedSignature,
+  parseTransaction,
+  paymentMethodOf,
+  resolveMidtransOutcome,
+  verifySignature,
+  type MidtransTransaction,
+} from '@/lib/midtrans/notification'
+import { buildSnapPayload, enabledPaymentsFromEnv, formatMidtransTime } from '@/lib/midtrans/snap'
+import { isProductionKey } from '@/lib/midtrans/config'
+import { parsePaymentProvider, providerOfOrder } from '@/lib/payment-provider'
+import { paymentMethodInfo } from '@/lib/payment-method'
+import { PAYMENT_DURATION_SECONDS } from '@/lib/payment-window'
+import { SESSION_DURATION_SECONDS } from '@/lib/xendit/session'
+import type { Order } from '@/types/order'
+
+const KEY = 'SB-Mid-server-UJICOBA123'
+
+function signed(fields: Record<string, string>) {
+  const sig = createHash('sha512')
+    .update(`${fields.order_id}${fields.status_code}${fields.gross_amount}${KEY}`)
+    .digest('hex')
+  return { ...fields, signature_key: sig }
+}
+
+const notif = signed({
+  order_id: 'INV-20261021-ABCD1234',
+  status_code: '200',
+  gross_amount: '75120.00',
+  transaction_status: 'settlement',
+})
+
+describe('tanda tangan notifikasi', () => {
+  it('urutan order_id + status_code + gross_amount + server key, SHA-512 hex', () => {
+    expect(expectedSignature('A', '200', '10.00', 'K')).toBe(createHash('sha512').update('A20010.00K').digest('hex'))
+  })
+
+  it('notifikasi bertanda tangan benar diterima', () => {
+    expect(verifySignature(notif, KEY)).toEqual({ ok: true })
+  })
+
+  it('gross_amount diubah (mis. 75120.00 → 1.00) → ditolak', () => {
+    expect(verifySignature({ ...notif, gross_amount: '1.00' }, KEY)).toEqual({ ok: false, reason: 'mismatch' })
+  })
+
+  it('server key lain → ditolak', () => {
+    expect(verifySignature(notif, 'SB-Mid-server-LAIN')).toEqual({ ok: false, reason: 'mismatch' })
+  })
+
+  it('gross_amount dipakai PERSIS sebagai string — "75120" tanpa desimal bukan tanda tangan yang sama', () => {
+    // Midtrans menandatangani bentuk "75120.00". Menormalkan angkanya sebelum di-hash akan menolak
+    // notifikasi asli.
+    expect(verifySignature({ ...notif, gross_amount: '75120' }, KEY).ok).toBe(false)
+  })
+
+  it('field hilang / bukan objek → ditolak tanpa melempar', () => {
+    expect(verifySignature({ order_id: 'X' }, KEY)).toEqual({ ok: false, reason: 'missing-fields' })
+    expect(verifySignature(null, KEY)).toEqual({ ok: false, reason: 'missing-fields' })
+  })
+})
+
+const tx = (over: Partial<MidtransTransaction> = {}): MidtransTransaction => ({
+  orderId: 'INV-1',
+  transactionStatus: 'settlement',
+  grossAmount: 75120,
+  ...over,
+})
+
+describe('resolveMidtransOutcome', () => {
+  it('settlement dengan nominal cukup → paid', () => {
+    expect(resolveMidtransOutcome(tx(), 75120)).toEqual({ kind: 'paid' })
+  })
+
+  it('settlement KURANG dari tagihan DB → underpaid, tidak pernah paid', () => {
+    expect(resolveMidtransOutcome(tx({ grossAmount: 75000 }), 75120)).toEqual({
+      kind: 'underpaid',
+      paidAmount: 75000,
+      expectedAmount: 75120,
+    })
+  })
+
+  it('capture: accept / tanpa fraud_status → paid; challenge → pending; deny → percobaan gagal', () => {
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'capture', fraudStatus: 'accept' }), 75120).kind).toBe('paid')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'capture' }), 75120).kind).toBe('paid')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'capture', fraudStatus: 'challenge' }), 75120).kind).toBe('pending')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'capture', fraudStatus: 'deny' }), 75120).kind).toBe('attempt-failed')
+  })
+
+  it('deny / failure → percobaan gagal (pesanan DIBIARKAN), bukan dibatalkan', () => {
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'deny' }), 75120).kind).toBe('attempt-failed')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'failure' }), 75120).kind).toBe('attempt-failed')
+  })
+
+  it('expire / cancel → failed (pesanan ditutup, stok dilepas)', () => {
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'expire' }), 75120).kind).toBe('failed')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'cancel' }), 75120).kind).toBe('failed')
+  })
+
+  it('pending / authorize → pending; refund → refund; tak dikenal → ignored', () => {
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'pending' }), 75120).kind).toBe('pending')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'authorize' }), 75120).kind).toBe('pending')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'partial_refund' }), 75120).kind).toBe('refund')
+    expect(resolveMidtransOutcome(tx({ transactionStatus: 'aneh' }), 75120)).toEqual({ kind: 'ignored', rawStatus: 'aneh' })
+  })
+})
+
+describe('parseTransaction', () => {
+  it('membaca gross_amount string ber-desimal, va_numbers, dan refund_key terakhir', () => {
+    const t = parseTransaction({
+      order_id: 'INV-1',
+      transaction_status: 'Settlement',
+      gross_amount: '75120.00',
+      payment_type: 'bank_transfer',
+      va_numbers: [{ bank: 'bca', va_number: '123' }],
+      refunds: [{ refund_key: 'a' }, { refund_key: 'b' }],
+    })!
+    expect(t.transactionStatus).toBe('settlement')
+    expect(t.grossAmount).toBe(75120)
+    expect(t.vaBank).toBe('bca')
+    expect(t.refundKey).toBe('b')
+  })
+
+  it('tanpa order_id atau transaction_status → null', () => {
+    expect(parseTransaction({ transaction_status: 'settlement' })).toBeNull()
+    expect(parseTransaction({ order_id: 'X' })).toBeNull()
+  })
+
+  it('gross_amount tak terbaca → 0 (tertangkap sebagai kurang bayar)', () => {
+    expect(parseTransaction({ order_id: 'X', transaction_status: 'settlement', gross_amount: 'abc' })!.grossAmount).toBe(0)
+  })
+})
+
+describe('metode bayar → label OMS', () => {
+  const family = (t: Partial<MidtransTransaction>) => paymentMethodInfo(paymentMethodOf(tx(t)))?.family
+
+  it('e-wallet, QRIS, kartu terbaca sebagai keluarga yang bisa di-refund otomatis', () => {
+    expect(family({ paymentType: 'gopay' })).toBe('e-wallet')
+    expect(family({ paymentType: 'shopeepay' })).toBe('e-wallet')
+    expect(family({ paymentType: 'dana' })).toBe('e-wallet')
+    expect(family({ paymentType: 'ovo' })).toBe('e-wallet')
+    expect(family({ paymentType: 'qris' })).toBe('qris')
+    expect(family({ paymentType: 'other_qris' })).toBe('qris')
+    expect(family({ paymentType: 'credit_card' })).toBe('kartu')
+  })
+
+  it('VA tetap terbaca transfer bank — tombol refund otomatis OMS menolaknya', () => {
+    expect(family({ paymentType: 'bank_transfer', vaBank: 'bni' })).toBe('transfer-bank')
+    expect(paymentMethodInfo(paymentMethodOf(tx({ paymentType: 'bank_transfer', vaBank: 'bni' })))?.channel).toBe('BNI')
+    expect(family({ paymentType: 'echannel' })).toBe('transfer-bank')
+  })
+
+  it('tanpa payment_type → undefined (tidak ditebak)', () => {
+    expect(paymentMethodOf(tx())).toBeUndefined()
+  })
+})
+
+const order = {
+  orderId: 'INV-20261021-ABCD1234',
+  customerName: 'Pembeli Uji',
+  customerEmail: 'uji@example.com',
+  customerPhone: '081234567890',
+  totalAmount: 75120,
+  items: [{ productId: 'p1', name: 'X', quantity: 1, price: 1 }],
+} as unknown as Order
+
+describe('buildSnapPayload', () => {
+  const now = new Date('2026-10-21T03:04:05Z') // 10:04:05 WIB
+
+  it('order_id = nomor invoice, gross_amount = total DB (integer), tanpa item_details', () => {
+    const p = buildSnapPayload(order, 'https://shop.infarm.co.id', { now })
+    expect(p.transaction_details).toEqual({ order_id: 'INV-20261021-ABCD1234', gross_amount: 75120 })
+    expect(p).not.toHaveProperty('item_details')
+  })
+
+  it('finish URL ke halaman sukses toko; expiry & page_expiry = jendela bayar bersama (24 jam)', () => {
+    const p = buildSnapPayload(order, 'https://shop.infarm.co.id/', { now })
+    expect(p.callbacks).toEqual({ finish: 'https://shop.infarm.co.id/checkout/success?invoice=INV-20261021-ABCD1234' })
+    expect(p.expiry).toEqual({ start_time: '2026-10-21 10:04:05 +0700', unit: 'minute', duration: 1440 })
+    expect(p.page_expiry).toEqual({ duration: 1440, unit: 'minutes' })
+  })
+
+  it('enabled_payments hanya dikirim bila env terisi', () => {
+    expect(buildSnapPayload(order, 'https://x.id', { now })).not.toHaveProperty('enabled_payments')
+    expect(buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['gopay', 'other_qris'] }).enabled_payments).toEqual([
+      'gopay',
+      'other_qris',
+    ])
+  })
+
+  it('kontak pembeli ikut; yang kosong tidak dikirim', () => {
+    expect(buildSnapPayload(order, 'https://x.id', { now }).customer_details).toEqual({
+      first_name: 'Pembeli Uji',
+      email: 'uji@example.com',
+      phone: '081234567890',
+    })
+    const tanpa = { ...order, customerEmail: undefined, customerPhone: undefined } as unknown as Order
+    expect(buildSnapPayload(tanpa, 'https://x.id', { now }).customer_details).toEqual({ first_name: 'Pembeli Uji' })
+  })
+})
+
+describe('pembantu', () => {
+  it('formatMidtransTime menulis WIB dengan zona +0700', () => {
+    expect(formatMidtransTime(new Date('2026-12-31T20:00:00Z'))).toBe('2027-01-01 03:00:00 +0700')
+  })
+
+  it('enabledPaymentsFromEnv: kosong → undefined; dirapikan, huruf kecil, tanpa duplikat', () => {
+    expect(enabledPaymentsFromEnv(undefined)).toBeUndefined()
+    expect(enabledPaymentsFromEnv(' ')).toBeUndefined()
+    expect(enabledPaymentsFromEnv('GoPay, other_qris,gopay')).toEqual(['gopay', 'other_qris'])
+  })
+
+  it('kunci sandbox dikenali dari awalan SB-; selain itu dianggap production', () => {
+    expect(isProductionKey('SB-Mid-server-abc')).toBe(false)
+    expect(isProductionKey('Mid-server-abc')).toBe(true)
+    expect(isProductionKey('aneh')).toBe(true)
+  })
+
+  it('jendela bayar Xendit & Midtrans satu angka (cron tak tahu gateway penerbit)', () => {
+    expect(SESSION_DURATION_SECONDS).toBe(PAYMENT_DURATION_SECONDS)
+  })
+})
+
+describe('pemilihan gateway', () => {
+  it('PAYMENT_PROVIDER: hanya "midtrans" yang memilih Midtrans; kosong/salah ketik → xendit', () => {
+    expect(parsePaymentProvider('midtrans')).toBe('midtrans')
+    expect(parsePaymentProvider(' MidTrans ')).toBe('midtrans')
+    expect(parsePaymentProvider(undefined)).toBe('xendit')
+    expect(parsePaymentProvider('midtran')).toBe('xendit')
+  })
+
+  it('pesanan ditutup/di-refund lewat gateway PENERBIT tagihannya, apa pun env-nya', () => {
+    expect(providerOfOrder({ invoiceUrl: 'https://app.sandbox.midtrans.com/snap/v4/redirection/abc' }, 'xendit')).toBe('midtrans')
+    expect(providerOfOrder({ invoiceUrl: 'https://checkout-staging.xendit.co/web/ps-1' }, 'midtrans')).toBe('xendit')
+    expect(providerOfOrder({ transactionId: 'ps-123' }, 'midtrans')).toBe('xendit')
+    // Belum pernah ditagih → gateway yang aktif
+    expect(providerOfOrder({}, 'midtrans')).toBe('midtrans')
+  })
+})

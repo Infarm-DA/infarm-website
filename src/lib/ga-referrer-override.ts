@@ -23,7 +23,9 @@
 // Daftar domain di bawah SAMA dengan setelan GA4 Admin → Aliran data → Konfigurasi setelan tag →
 // Cantumkan rujukan yang tidak diinginkan. Ubah keduanya bersamaan.
 
-export const PAYMENT_REFERRER_DOMAINS = ['xendit.co', 'xen.to'] as const
+// `midtrans.com` mencakup halaman Snap `app.midtrans.com` & `app.sandbox.midtrans.com` (2026-10-21).
+// ⚠️ Tambahkan juga `midtrans.com` ke daftar rujukan tak diinginkan di GA4.
+export const PAYMENT_REFERRER_DOMAINS = ['xendit.co', 'xen.to', 'midtrans.com'] as const
 
 // Halaman toko yang dipakai sebagai perujuk pengganti: tempat pembeli berangkat ke Xendit.
 export const REFERRER_OVERRIDE_PATH = '/checkout'
