@@ -45,6 +45,7 @@ import { xenditCredentials, xenditUrl } from '@/lib/xendit/config'
 import { asString, describeXenditError, potong, xenditErrorCode } from '@/lib/xendit/util'
 import { toE164Phone } from '@/lib/phone'
 import type { Order } from '@/types/order'
+import { PAYMENT_DURATION_SECONDS } from '@/lib/payment-window'
 
 const LOG = '[xendit-session]'
 
@@ -65,7 +66,9 @@ const REQUEST_TIMEOUT_MS = 12_000
 // ⚠️ UNVERIFIED: dokumentasi hanya menyebut minimum 10 menit, bawaan 30 menit, dan "tidak boleh
 // melebihi durasi maksimum" tanpa menyebut angkanya. Bila panggilan pertama ditolak dengan
 // `INVALID_EXPIRY_DATE`, angka ini yang harus diturunkan — dan cron ikut menyesuaikan otomatis.
-export const SESSION_DURATION_SECONDS = 24 * 60 * 60
+// Angkanya kini tinggal di lib/payment-window.ts (dipakai bersama Midtrans); nama lama dipertahankan
+// supaya pemanggil (cron expire-orders, unit test) tak berubah.
+export const SESSION_DURATION_SECONDS = PAYMENT_DURATION_SECONDS
 
 // Bahasa halaman pembayaran Xendit (ISO 639-1). Pembeli Infarm berbahasa Indonesia.
 const HOSTED_PAGE_LOCALE = 'id'

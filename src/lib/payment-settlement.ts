@@ -1,0 +1,183 @@
+// src/lib/payment-settlement.ts
+// EFEK pembayaran atas pesanan — sama untuk semua payment gateway. SERVER ONLY.
+//
+// Dipindah UTUH dari src/app/api/webhooks/xendit/route.ts (2026-10-21) saat Midtrans ditambahkan,
+// supaya kedua webhook memakai satu salinan logika ini. Dua salinan yang menyimpan aturan "hanya satu
+// callback yang boleh menandai Lunas", booking kurir, dan purchase GA4/Meta cepat atau lambat akan
+// menyimpang — dan setiap penyimpangan di sini berarti paket dobel atau penjualan hilang dari laporan.
+//
+// Webhook masing-masing gateway hanya bertugas: memverifikasi asal notifikasi, menerjemahkan status
+// gateway menjadi "lunas / gagal / abaikan", lalu memanggil fungsi di berkas ini. Satu-satunya yang
+// berbeda per gateway adalah `log` (prefix log Vercel, mis. '[xendit-webhook]').
+
+import { NextResponse } from 'next/server'
+import { revalidatePath, revalidateTag } from 'next/cache'
+import { claimPaidTransition, getOrderByOrderId, fillPaymentMethodIfEmpty } from '@/lib/mock-db/orders'
+import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
+import { getCachedProducts } from '@/lib/mock-db/cached-reads'
+import { sendPurchaseEvent, type ProductMeta } from '@/lib/analytics-server'
+import { sendMetaPurchase } from '@/lib/meta-capi'
+import { bookShipmentForPaidOrder } from '@/lib/shipment-booking'
+import type { Order } from '@/types/order'
+
+// === Pembayaran berhasil ===
+
+// `paymentMethod` HANYA ada di jalur ini — inilah satu-satunya titik di mana metode bayar bisa
+// tercatat. Pembeli memilihnya di halaman gateway, jadi saat tagihan diterbitkan kita belum tahu
+// apa pun (lihat api/payments/invoice/route.ts), dan callback gagal/kedaluwarsa tak membawanya
+// karena tak pernah ada yang dibayar.
+export async function handlePaid(
+  order: Order,
+  invoice: string,
+  log: string,
+  transactionId?: string,
+  paymentMethod?: string,
+) {
+  // Pemeriksaan cepat dari baris yang sudah dibaca — menangani callback ulangan yang tiba jauh
+  // setelahnya tanpa menulis apa pun. BUKAN penjaga balapan: dua callback serentak sama-sama lolos
+  // dari sini. Yang memutuskan adalah claimPaidTransition di bawah.
+  if (order.paymentStatus === 'Lunas') return respondAlreadyPaid(order, invoice, log, paymentMethod)
+  if (order.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log)
+
+  // Hanya SATU callback yang bisa memindahkan pesanan ke Lunas — syaratnya dinilai database.
+  // Sejak Payment Sessions Xendit, `payment_session.completed` dan `payment.capture` terukur tiba
+  // 0,17 detik berselisih (INV-20261005-YV2GX0NS) dan dulu KEDUANYA membooking kurir. Midtrans pun
+  // menyatakan notifikasi bisa terkirim ganda.
+  const claim = await claimPaidTransition(invoice, {
+    ...(transactionId ? { transactionId } : {}),
+    ...(paymentMethod ? { paymentMethod } : {}),
+  })
+
+  if (claim.status === 'ERROR') {
+    // Gagal tulis DB LAYAK diulang → balas 500 supaya gateway kirim lagi.
+    console.error(`${log} invoice=${invoice} gagal menyimpan status Lunas`)
+    return NextResponse.json({ error: 'Gagal memperbarui pesanan.' }, { status: 500 })
+  }
+
+  if (claim.status === 'NOT_CLAIMED') {
+    // Kalah balapan: callback kembar sudah menandai Lunas, atau pesanan dibatalkan di antaranya.
+    // Baca ulang untuk tahu yang mana — dan untuk melengkapi metode bayar bila callback inilah yang
+    // membawanya (`payment.capture` Xendit sering kalah dari `payment_session.completed`).
+    const fresh = await getOrderByOrderId(invoice)
+    if (fresh?.paymentStatus === 'Lunas') {
+      console.log(`${log} invoice=${invoice} kalah balapan dengan callback kembar — tak membooking ulang`)
+      return respondAlreadyPaid(fresh, invoice, log, paymentMethod)
+    }
+    if (fresh?.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log)
+    console.error(`${log} invoice=${invoice} status Lunas tak tertulis dan pesanan tak terbaca ulang`)
+    return NextResponse.json({ error: 'Gagal memperbarui pesanan.' }, { status: 500 })
+  }
+
+  const updated = claim.order
+
+  // Stok TIDAK disentuh: checkout sudah memotongnya saat pesanan dibuat (order PENDING = sudah
+  // commit stok). Yang berubah hanya makna angka "terjual" bagi agregasi penjualan.
+  revalidateTag('sales', 'max')
+  revalidatePath('/oms/dashboard')
+
+  console.log(
+    `${log} invoice=${invoice} → Lunas / Diproses metode=${paymentMethod ?? 'tak disebut callback'}`,
+  )
+
+  // Booking kurir dipicu di sini — inilah titik "pembayaran sukses".
+  // `updated` (bukan `order`) yang dipakai: ia hasil baca ulang setelah status berubah, jadi
+  // memuat data terkini. Kegagalan booking TIDAK mengubah balasan ke gateway menjadi non-2xx:
+  // pembayarannya memang sudah sah dan sudah tercatat: mengulang callback tak akan memperbaiki
+  // alamat yang salah, dan retry berulang justru menumpuk percobaan booking.
+  const shipment = await bookShipmentForPaidOrder(updated, log)
+
+  // === GA4 purchase ===
+  //
+  // Dikirim DI SINI dan tak di tempat lain. Ini satu-satunya titik yang tahu uangnya benar-benar
+  // masuk, dan halaman sukses bukan penggantinya: pembayaran VA/QRIS sering lunas berjam-jam
+  // kemudian tanpa pembeli pernah kembali ke sana.
+  //
+  // Idempoten karena posisinya: callback kembar sudah berhenti di cabang ALREADY_PAID jauh di
+  // atas, jadi baris ini hanya tercapai pada perpindahan status yang BERHASIL — sekali per
+  // pesanan. `transaction_id` di payload jadi lapis keduanya.
+  //
+  // SETELAH booking kurir, bukan sebelum: keduanya di-await sebelum membalas gateway, dan yang
+  // menyangkut paket sungguhan berhak jalan lebih dulu. Kegagalan di sini tak mengubah balasan —
+  // pembayarannya sah dan sudah tercatat apa pun kata Google.
+  const productMeta = await productMetaFor(updated, log)
+  await sendPurchaseEvent(updated, productMeta, log)
+
+  // === Meta Purchase (Conversions API) ===
+  // Alasan dan posisinya sama persis dengan GA4 di atas; event_id = nomor invoice (lihat
+  // lib/meta-capi.ts). Tak pernah melempar, tak mengubah balasan ke gateway.
+  await sendMetaPurchase(updated, productMeta, log)
+
+  return NextResponse.json({ received: true, handled: true, status: 'PAID', shipment })
+}
+
+// Callback untuk pesanan yang sudah Lunas. Status tak disentuh — menimpanya berpotensi menarik
+// kembali alur yang sudah maju (mis. sudah Dikirim → Diproses).
+//
+// Satu-satunya pengecualian: metode bayar. Callback yang menandai Lunas bisa tiba tanpa metode
+// bayar; callback yang menyusul membawanya. Hanya kolom itu yang diisi, dan hanya bila masih kosong.
+export async function respondAlreadyPaid(order: Order, invoice: string, log: string, paymentMethod?: string) {
+  if (paymentMethod && !order.paymentMethod) {
+    const filled = await fillPaymentMethodIfEmpty(invoice, paymentMethod)
+    console.log(
+      `${log} invoice=${invoice} sudah Lunas — ${filled ? `metode=${paymentMethod} dilengkapi` : 'metode tak jadi diisi'}`,
+    )
+    return NextResponse.json({ received: true, handled: filled, reason: 'ALREADY_PAID' })
+  }
+  console.log(`${log} invoice=${invoice} sudah Lunas — dilewati (idempoten)`)
+  return NextResponse.json({ received: true, handled: false, reason: 'ALREADY_PAID' })
+}
+
+// Pesanan yang sudah dibatalkan tak boleh berubah jadi Lunas oleh callback yang datang terlambat.
+// Uangnya perlu di-refund manual, bukan pesanannya dihidupkan kembali.
+export function respondPaidButCancelled(invoice: string, log: string) {
+  console.error(
+    `${log} invoice=${invoice} PEMBAYARAN MASUK untuk pesanan yang sudah DIBATALKAN — perlu refund manual`,
+  )
+  return NextResponse.json({ received: true, handled: false, reason: 'ORDER_CANCELLED' })
+}
+
+// SKU & kategori tiap produk dalam pesanan — keduanya TIDAK tersimpan di order_items.
+//
+// SKU-nya yang penting: halaman detail produk mengirim `sku || id` sebagai item_id GA4, jadi
+// purchase harus memakai aturan yang sama atau GA4 mencatat barang yang sama sebagai dua item
+// berbeda, dan funnel view_item → purchase putus di langkah terakhir.
+//
+// Dibaca dari cache storefront yang memang sudah hangat (tag `products`), jadi ini bukan
+// perjalanan tambahan ke database pada jalur webhook.
+async function productMetaFor(order: Order, log: string): Promise<Map<string, ProductMeta>> {
+  const meta = new Map<string, ProductMeta>()
+  try {
+    const dibutuhkan = new Set(order.items.map((it) => it.productId))
+    for (const product of await getCachedProducts()) {
+      if (!dibutuhkan.has(product.id)) continue
+      meta.set(product.id, { sku: product.sku, category: product.category })
+    }
+  } catch (e) {
+    // Gagal membaca produk TIDAK boleh membatalkan pengiriman event: payload tetap terkirim
+    // dengan item_id jatuh ke productId. Laporannya jadi kurang rapi, bukan hilang.
+    console.error(`${log} gagal membaca SKU produk untuk GA4:`, e instanceof Error ? e.message : e)
+  }
+  return meta
+}
+
+// === Pembayaran kedaluwarsa / gagal ===
+
+export async function handleFailed(order: Order, invoice: string, transactionId?: string) {
+  // Penutupan pesanan & pelepasan stok TIDAK ditulis di sini melainkan di expireOrder, karena
+  // penyapu terjadwal (cron/expire-orders) harus melakukan hal yang sama persis. Callback ini
+  // jalur tercepat, bukan satu-satunya — dan dua jalur yang menyalin logika stok cepat atau
+  // lambat akan menyimpang.
+  const outcome = await expireOrder(order, invoice, 'webhook', transactionId)
+
+  if (!outcome.ok) {
+    return NextResponse.json({ error: 'Gagal memperbarui pesanan.' }, { status: 500 })
+  }
+  if (!outcome.released) {
+    return NextResponse.json({ received: true, handled: false, reason: outcome.reason })
+  }
+
+  // Stok kembali → segarkan cache storefront agar stok & jumlah terjual tampil akurat.
+  revalidateAfterExpiry(order.items.map((i) => i.productId))
+
+  return NextResponse.json({ received: true, handled: true, status: 'FAILED' })
+}

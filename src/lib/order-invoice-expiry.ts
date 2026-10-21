@@ -32,7 +32,14 @@
 // Jalur keempat — `expireOrder` (cron kedaluwarsa) — SENGAJA tidak memakainya: sesi di sana memang
 // sudah mati dengan sendirinya, dan justru itulah yang memicu pembatalannya.
 
+// ── Dua gateway (sejak 2026-10-21) ──
+// Tagihan ditutup di gateway yang MENERBITKANNYA (providerOfOrder), bukan di gateway yang aktif
+// sekarang: pesanan yang ditagih Xendit sebelum PAYMENT_PROVIDER dipindah tetap harus ditutup lewat
+// Xendit. Midtrans menutupnya dengan POST /v2/{order_id}/expire (lib/midtrans/transaction.ts).
+
 import { cancelXenditSession } from '@/lib/xendit/session'
+import { expireTransaction } from '@/lib/midtrans/transaction'
+import { providerOfOrder } from '@/lib/payment-provider'
 import { setInvoiceExpiry } from '@/lib/mock-db/orders'
 import type { Order } from '@/types/order'
 
@@ -63,7 +70,9 @@ export async function expireInvoiceForCancelledOrder(order: Order): Promise<Invo
   // yang sudah mati hanya membuang satu panggilan lalu memancing galat yang membingungkan.
   if (order.invoiceExpiredAt) return { attempted: false, reason: 'ALREADY_EXPIRED' }
 
-  const hasil = await cancelXenditSession(sessionId)
+  const provider = providerOfOrder(order)
+  // Midtrans menutup tagihan lewat order_id (= nomor invoice), bukan lewat id yang tersimpan.
+  const hasil = provider === 'midtrans' ? await expireTransaction(order.orderId) : await cancelXenditSession(sessionId)
 
   if (hasil.ok) {
     await setInvoiceExpiry(order.orderId, { expired: true })
@@ -75,7 +84,7 @@ export async function expireInvoiceForCancelledOrder(order: Order): Promise<Invo
   await setInvoiceExpiry(order.orderId, { expired: false, error: detail })
   console.error(
     `${LOG} ${order.orderId} DIBATALKAN tapi sesi pembayarannya MASIH HIDUP — ${detail}. ` +
-      'Batalkan manual di dashboard Xendit; pembayaran yang terlanjur masuk lewat VA tak bisa di-refund.',
+      `Batalkan manual di dashboard ${provider === 'midtrans' ? 'Midtrans' : 'Xendit'}; pembayaran yang terlanjur masuk lewat VA tak bisa di-refund.`,
   )
   return { attempted: true, ok: false, reason: hasil.reason, detail: hasil.detail, needsManual: true }
 }
