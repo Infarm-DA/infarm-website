@@ -12,6 +12,7 @@
 // yang tidak memuat skrip), fungsi diam saja (no-op).
 
 import { sendMetaEvent, toMetaEvent } from '@/lib/meta-pixel'
+import { comboListParams } from '@/lib/ga-combo'
 
 // gtag disuntikkan oleh script GA4; tipe minimal agar tak perlu `any`.
 declare global {
@@ -113,16 +114,20 @@ export type AnalyticsComboItem = {
 
 // add_to_cart untuk PAKET COMBO — sesuai rekomendasi GA4: SATU event berisi semua item combo,
 // value = harga paket (comboPrice). Dipanggil SETELAH combo masuk cookie keranjang.
-export function trackComboAddToCart(comboPrice: number, items: AnalyticsComboItem[]): void {
+export function trackComboAddToCart(
+  combo: { id: string; name: string; price: number },
+  items: AnalyticsComboItem[],
+): void {
   sendEvent('add_to_cart', {
     currency: 'IDR',
-    value: comboPrice,
+    value: combo.price,
     items: items.map((it) => ({
       item_id: it.productId,
       item_name: it.name,
       item_category: '', // snapshot combo tak menyimpan kategori
       price: it.price,
       quantity: it.quantity,
+      ...comboListParams(combo.id, combo.name),
     })),
   })
 }

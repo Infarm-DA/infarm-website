@@ -482,3 +482,25 @@ Migration `20260819120000_add_products_berat.sql`. **NULL-able tanpa DEFAULT —
   `IntersectionObserver` native + `/api/products/best-selling-catalog` (cached). "N terjual"
   di detail produk (di samping rating).
 
+
+## Performa Paket (`/oms/dashboard/paket-combo`)
+
+Panel di bawah daftar combo, permintaan tim sales 2026-10-21. Per paket: **paket terjual**,
+pesanan, omzet, porsi omzet, terakhir terjual; klik baris → produk di paket dengan **terjual lewat
+paket vs terjual satuan**. Periode 7/30/90 hari/Semua (tanggal pesanan, WIB).
+
+- Data: `GET /api/combos/performance?dari=&sampai=` → `getComboPerformance` (`lib/mock-db/combos.ts`)
+  → hitungan murni `lib/combo-performance.ts` (diuji di `tests/unit/combo-performance.test.ts`).
+- **Aturan (keputusan pemilik):** hanya pesanan **Lunas yang tidak dibatalkan**; dihitung **per
+  jumlah paket**, bukan per pesanan (3 paket dalam satu pesanan = 3). Jumlah paket diturunkan dari
+  kuantitas dengan `comboMultiplier` terhadap isi paket sekarang; paket yang isinya sudah diedit
+  atau terhapus jatuh ke FPB kuantitas. Kolom "Terjual (Lunas)" di tabel combo memakai aturan yang
+  sama (sepanjang masa).
+- **Omzet** = `price_at_purchase × qty` baris paket — harga hasil alokasi paket, tanpa ongkir/diskon pesanan.
+- Data paket baru ada sejak 2026-09-07 (kolom `order_items.combo_id`).
+
+**GA4:** item yang dibeli lewat paket membawa `item_list_id = combo_<id>` dan
+`item_list_name = "Paket: <nama>"` — di `add_to_cart` combo (browser) dan `purchase` (server,
+`lib/payment-settlement.ts`), aturannya satu di `lib/ga-combo.ts`. Laporan: GA4 Explore → dimensi
+*Item list name* × metrik *Items added to cart* / *Items purchased* / *Item revenue*. Item non-paket
+terbaca "(not set)". Berlaku untuk pembelian SETELAH kode ini di-deploy.

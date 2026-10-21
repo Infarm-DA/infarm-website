@@ -33,6 +33,7 @@
 import 'server-only'
 
 import type { Order } from '@/types/order'
+import { comboListParams } from '@/lib/ga-combo'
 
 const MP_ENDPOINT = 'https://www.google-analytics.com/mp/collect'
 
@@ -48,6 +49,9 @@ type GaItem = {
   item_category: string
   price: number
   quantity: number
+  // Hanya pada item yang dibeli lewat paket (lib/ga-combo.ts).
+  item_list_id?: string
+  item_list_name?: string
 }
 
 export type PurchasePayload = {
@@ -80,10 +84,15 @@ export type ProductMeta = { sku?: string; category?: string }
 // detail produk mengirim `sku || id` sebagai item_id, jadi purchase HARUS memakai aturan yang sama
 // atau GA4 memperlakukan barang yang sama sebagai dua item berbeda dan funnel terputus di langkah
 // terakhir — tepat di langkah yang paling mahal untuk hilang.
+//
+// `comboNames` (id paket → nama) menandai item yang dibeli lewat paket dengan item_list_name
+// "Paket: <nama>" — sama dengan add_to_cart combo, supaya GA4 bisa melaporkan produk per paket.
+// Paket yang namanya tak ditemukan (sudah dihapus) tetap ditandai, dengan id-nya sebagai nama.
 export function buildPurchasePayload(
   order: Order,
   clientId: string,
   metaByProduct: Map<string, ProductMeta>,
+  comboNames: Map<string, string> = new Map(),
 ): PurchasePayload {
   const items: GaItem[] = order.items.map((item) => {
     const meta = metaByProduct.get(item.productId)
@@ -93,6 +102,7 @@ export function buildPurchasePayload(
       item_category: meta?.category ?? '',
       price: item.price,
       quantity: item.quantity,
+      ...(item.comboId ? comboListParams(item.comboId, comboNames.get(item.comboId)) : {}),
     }
   })
 
@@ -199,12 +209,13 @@ export async function sendPurchaseEvent(
   order: Order,
   metaByProduct: Map<string, ProductMeta>,
   log: string,
+  comboNames?: Map<string, string>,
 ): Promise<SendResult> {
   const clientId = readyClientId(order, 'purchase', log)
   if (typeof clientId !== 'string') return clientId
 
   const result = await postToMeasurementProtocol(
-    buildPurchasePayload(order, clientId, metaByProduct),
+    buildPurchasePayload(order, clientId, metaByProduct, comboNames),
     'purchase',
     order.orderId,
     log,

@@ -16,6 +16,12 @@
 
 import { createAdminClient, createPublicClient } from '@/lib/supabase/server'
 import type { ProductCombo, ComboItem, ComboInput } from '@/types/combo'
+import {
+  aggregateComboPerformance,
+  type ComboDefinition,
+  type ComboPerformance,
+  type ComboSaleRow,
+} from '@/lib/combo-performance'
 
 // === Pemetaan baris DB <-> ProductCombo ===
 
@@ -163,47 +169,123 @@ export async function readActiveCombosPublic(): Promise<ProductCombo[]> {
   return (data as ComboRow[]).map(rowToCombo)
 }
 
-// Jumlah paket TERJUAL per combo, dihitung dari order_items.combo_id.
+// === Performa penjualan paket ===
 //
-// ── Basis hitung: HANYA pesanan LUNAS ──
+// ── Basis hitung: HANYA pesanan LUNAS yang tidak dibatalkan ──
 // Sengaja berbeda dari aggregateSales (yang menyuplai "N terjual" produk dan menghitung semua
 // pesanan kecuali Dibatalkan, termasuk yang tak pernah dibayar). Keputusan pemilik proyek
 // 2026-09-07: angka combo dibuat jujur sejak awal, tanpa ikut mengubah angka produk yang sudah
 // telanjur tampil di storefront. Karena itu kolomnya di OMS WAJIB berlabel "Terjual (Lunas)" —
 // tanpa label, dua angka di layar yang sama jadi tak bisa dibandingkan tanpa ada yang tahu kenapa.
+// Sejak 2026-10-21 pesanan Lunas yang kemudian DIBATALKAN (dananya dikembalikan) ikut dikeluarkan.
 //
-// Satu pesanan dihitung SATU paket: pencocokan combo di orders/create menuntut kuantitas persis
-// sama dengan isi paket, jadi belum ada cara membeli dua set paket dalam satu pesanan.
-//
-// Map kosong bila kolom combo_id belum ada (migration 20260907130000 belum dijalankan) — halaman
-// OMS menampilkannya sebagai 0, bukan error.
-export async function getComboSalesCount(): Promise<Record<string, number>> {
+// Jumlah paket dihitung PER PAKET, bukan per pesanan (keputusan pemilik 2026-10-21) — aturannya di
+// lib/combo-performance.ts. Sebelum tanggal itu dua paket dalam satu pesanan terbaca satu.
+
+// Rentang tanggal pesanan (YYYY-MM-DD, WIB, inklusif). Kosong = sejak awal.
+export type ComboSalesRange = { dari?: string; sampai?: string }
+
+// PostgREST memotong hasil di 1000 baris; riwayat penjualan tumbuh terus, jadi dibaca per halaman.
+const PAGE = 1000
+
+type OrderItemSaleRow = {
+  combo_id: string | null
+  order_id: string
+  product_id: string
+  quantity: number
+  price_at_purchase: number
+  orders: { created_at: string } | { created_at: string }[] | null
+}
+
+// Baris order_items dari pesanan yang dihitung (Lunas, tidak dibatalkan, dalam rentang).
+// `kind` = baris paket (combo_id terisi) atau baris satuan produk tertentu (combo_id kosong,
+// bukan hadiah promo). null bila query gagal — mis. kolom combo_id belum ada (42703).
+async function readSaleRows(
+  range: ComboSalesRange,
+  kind: { combo: true } | { satuanOf: string[] },
+): Promise<OrderItemSaleRow[] | null> {
   const supabase = createAdminClient()
-  const { data, error } = await supabase
-    .from('order_items')
-    .select('combo_id, order_id, orders!inner(status_pembayaran)')
-    .not('combo_id', 'is', null)
-    .eq('orders.status_pembayaran', 'PAID')
+  const rows: OrderItemSaleRow[] = []
+  for (let from = 0; ; from += PAGE) {
+    let query = supabase
+      .from('order_items')
+      .select('combo_id, order_id, product_id, quantity, price_at_purchase, orders!inner(created_at)')
+      .eq('orders.status_pembayaran', 'PAID')
+      .neq('orders.order_status', 'CANCELLED')
+    if (range.dari) query = query.gte('orders.created_at', `${range.dari}T00:00:00+07:00`)
+    if (range.sampai) query = query.lte('orders.created_at', `${range.sampai}T23:59:59.999+07:00`)
+    query =
+      'combo' in kind
+        ? query.not('combo_id', 'is', null)
+        : query.is('combo_id', null).eq('is_promo_item', false).in('product_id', kind.satuanOf)
 
-  if (error) {
-    // 42703 = kolom combo_id belum ada. Bukan kegagalan yang perlu meledak: laporan penjualan
-    // paket memang belum bisa dihitung sampai migration dijalankan.
-    console.error('Gagal menghitung penjualan combo:', error.message)
-    return {}
+    const { data, error } = await query.order('id').range(from, from + PAGE - 1)
+    if (error) {
+      console.error('Gagal membaca penjualan paket:', error.message)
+      return null
+    }
+    rows.push(...((data ?? []) as OrderItemSaleRow[]))
+    if (!data || data.length < PAGE) return rows
+  }
+}
+
+function orderDateOf(row: OrderItemSaleRow): string {
+  const o = Array.isArray(row.orders) ? row.orders[0] : row.orders
+  return o?.created_at ?? ''
+}
+
+// Performa semua paket dalam rentang. Array berisi paket dengan angka 0 bila penjualannya tak
+// bisa dibaca (mis. migration combo_id belum dijalankan) — halaman OMS menampilkan 0, bukan error.
+export async function getComboPerformance(
+  range: ComboSalesRange = {},
+  combos?: ProductCombo[],
+): Promise<ComboPerformance[]> {
+  const list = combos ?? (await readCombos())
+  const definitions: ComboDefinition[] = list.map((c) => ({
+    id: c.id,
+    name: c.name,
+    isActive: c.isActive,
+    items: c.items.map((i) => ({ productId: i.productId, name: i.name, quantity: i.quantity })),
+  }))
+
+  const comboRows = (await readSaleRows(range, { combo: true })) ?? []
+  const rows: ComboSaleRow[] = comboRows
+    .filter((r) => r.combo_id)
+    .map((r) => ({
+      comboId: r.combo_id as string,
+      orderId: r.order_id,
+      productId: r.product_id,
+      quantity: r.quantity,
+      price: r.price_at_purchase,
+      orderDate: orderDateOf(r),
+    }))
+
+  const productIds = [
+    ...new Set([...definitions.flatMap((d) => d.items.map((i) => i.productId)), ...rows.map((r) => r.productId)]),
+  ]
+  const satuanUnits = new Map<string, number>()
+  if (productIds.length > 0) {
+    for (const r of (await readSaleRows(range, { satuanOf: productIds })) ?? []) {
+      satuanUnits.set(r.product_id, (satuanUnits.get(r.product_id) ?? 0) + r.quantity)
+    }
   }
 
-  // Pasangan (combo, pesanan) yang unik — satu pesanan tak boleh terhitung berkali-kali hanya
-  // karena paketnya berisi beberapa produk.
-  const seen = new Set<string>()
-  const counts: Record<string, number> = {}
-  for (const row of (data ?? []) as { combo_id: string | null; order_id: string }[]) {
-    if (!row.combo_id) continue
-    const key = `${row.combo_id}::${row.order_id}`
-    if (seen.has(key)) continue
-    seen.add(key)
-    counts[row.combo_id] = (counts[row.combo_id] ?? 0) + 1
+  // Nama hanya perlu dicari untuk produk yang tak lagi ada di isi paket mana pun.
+  const known = new Set(definitions.flatMap((d) => d.items.map((i) => i.productId)))
+  const missing = productIds.filter((id) => !known.has(id))
+  const productNames = new Map<string, string>()
+  if (missing.length > 0) {
+    const { data } = await createAdminClient().from('products').select('id, name').in('id', missing)
+    for (const p of (data as { id: string; name: string }[] | null) ?? []) productNames.set(p.id, p.name)
   }
-  return counts
+
+  return aggregateComboPerformance({ rows, combos: definitions, satuanUnits, productNames })
+}
+
+// Jumlah paket terjual per combo sepanjang masa — kolom "Terjual (Lunas)" di daftar combo OMS.
+export async function getComboSalesCount(combos?: ProductCombo[]): Promise<Record<string, number>> {
+  const performance = await getComboPerformance({}, combos)
+  return Object.fromEntries(performance.map((p) => [p.comboId, p.paketTerjual]))
 }
 
 // Membaca satu combo berdasarkan id (beserta itemnya). null bila tidak ditemukan.

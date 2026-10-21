@@ -171,6 +171,7 @@ type OrderItemRow = {
   is_promo_item?: boolean // penanda produk gratis promo (kolom baru; opsional untuk baris warisan)
   promotion_id?: string | null // id promosi penyebab gratis (kolom baru)
   variant_id?: string | null // varian produk yang dipilih (kolom baru; null bila tak bervarian)
+  combo_id?: string | null // paket asal baris ini (migration 20260907130000) — dibaca untuk GA4 purchase
 }
 
 // === Error khusus stok tidak cukup (dilempar dari saveOrder) ===
@@ -287,6 +288,7 @@ function itemRowToItem(
   if (resolved?.imageUrl) item.imageUrl = resolved.imageUrl
   if (row.is_promo_item) item.isPromoItem = true
   if (row.promotion_id) item.promotionId = row.promotion_id
+  if (row.combo_id) item.comboId = row.combo_id
   if (row.variant_id) {
     item.variantId = row.variant_id
     const vname = variantInfo?.get(row.variant_id)
@@ -495,7 +497,7 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
   // Ambil items & resolve produk (sama seperti readOrders)
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .in('order_id', rows.map((r) => r.id))
   const itemRows = (itemData as OrderItemRow[]) ?? []
 
@@ -532,7 +534,7 @@ export async function readOrders(): Promise<Order[]> {
   // Ambil semua item untuk order-order ini dalam satu query, lalu kelompokkan
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .in('order_id', rows.map((r) => r.id))
   const itemRows = (itemData as OrderItemRow[]) ?? []
 
@@ -633,7 +635,7 @@ export async function getOrderByOrderId(orderId: string): Promise<Order | null> 
   const row = data as OrderRow
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .eq('order_id', row.id)
   const itemRows = (itemData as OrderItemRow[]) ?? []
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
@@ -914,7 +916,7 @@ async function readOrdersByColumn(
   // Ambil item semua order tsekaligus lalu kelompokkan (sama pola readOrders)
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .in('order_id', rows.map((r) => r.id))
   const itemRows = (itemData as OrderItemRow[]) ?? []
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
