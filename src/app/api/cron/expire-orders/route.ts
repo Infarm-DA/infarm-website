@@ -149,7 +149,7 @@ export async function GET(request: Request) {
     }
 
     if (providerOfOrder(order) === 'midtrans') {
-      const check = await reconcileBeforeExpire(invoice, order.totalAmount)
+      const check = await reconcileBeforeExpire(invoice, order.totalAmount, order.transactionId)
       if (check.action === 'paid') {
         // Notifikasi pembayarannya tak pernah diproses. Ditandai Lunas lewat penangan yang SAMA dengan
         // webhook — kunci "Lunas sekali" di dalamnya tetap menjaga dari booking ganda.
@@ -202,7 +202,7 @@ export async function GET(request: Request) {
     // atau notifikasinya hilang). Menandainya Gagal akan menghapus jejak uang yang nyata — jadi
     // dilewati dan diteriakkan supaya admin me-refund-nya.
     if (providerOfOrder(order) === 'midtrans') {
-      const check = await reconcileBeforeExpire(invoice, order.totalAmount)
+      const check = await reconcileBeforeExpire(invoice, order.totalAmount, order.transactionId)
       if (check.action === 'paid') {
         console.error(`${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — status bayar dibiarkan, perlu refund manual`)
         skipped.push({ invoice, reason: 'PAID_BUT_CANCELLED' })

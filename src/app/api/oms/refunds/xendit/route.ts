@@ -43,7 +43,7 @@ import { normalizeInvoiceId } from '@/lib/invoice-id'
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { reportRefundToGa } from '@/lib/ga-refund'
 import { providerOfOrder } from '@/lib/payment-provider'
-import { getTransactionStatus, refundTransaction } from '@/lib/midtrans/transaction'
+import { getTransactionStatusByAny, refundTransaction } from '@/lib/midtrans/transaction'
 import type { Order } from '@/types/order'
 
 export const runtime = 'nodejs'
@@ -387,7 +387,9 @@ async function refundViaMidtrans(order: Order, dryRun: boolean) {
   const orderId = order.orderId
   const info = paymentMethodInfo(order.paymentMethod)
 
-  const status = await getTransactionStatus(orderId)
+  // id_transaksi pesanan Lunas = transaction_id Midtrans (ditulis claimPaidTransition). Dicoba dulu
+  // karena DANA tak bisa dicari lewat order_id; order_id tetap jadi cadangan.
+  const status = await getTransactionStatusByAny([order.transactionId, orderId])
   if (!status.ok) {
     return NextResponse.json(
       { error: `Gagal membaca transaksi di Midtrans: ${status.detail}`, code: 'INVOICE_READ_FAILED' },
@@ -443,7 +445,7 @@ async function refundViaMidtrans(order: Order, dryRun: boolean) {
     )
   }
 
-  const hasil = await refundTransaction({ orderId, refundKey, amount: order.totalAmount, reason: `Pembatalan pesanan ${orderId}` })
+  const hasil = await refundTransaction({ orderId, transactionId: status.transaction.transactionId, refundKey, amount: order.totalAmount, reason: `Pembatalan pesanan ${orderId}` })
 
   await logAdminActivity({
     action: 'refund.midtrans',
