@@ -1,0 +1,120 @@
+// tests/unit/cron-expire-midtrans.test.ts
+// Penyapu (cron expire-orders) tak boleh membatalkan pesanan Midtrans yang SUDAH DIBAYAR.
+//
+// Kasus nyata 2026-10-21: INV-20261021-S6W6VGX9 Settlement Rp79.080 di Midtrans, PENDING di database —
+// notifikasinya tak pernah terkirim (Notification URL masih kosong). Penyapu yang menutup berdasarkan
+// umur akan membatalkannya dan melepas stoknya padahal uangnya sudah masuk.
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { decideBeforeExpire } from '@/lib/midtrans/reconcile'
+import type { StatusResult } from '@/lib/midtrans/transaction'
+
+const tx = (transactionStatus: string, extra: Record<string, unknown> = {}): StatusResult => ({
+  ok: true,
+  transaction: { orderId: 'INV-1', transactionStatus, grossAmount: 79080, ...extra },
+})
+
+describe('decideBeforeExpire', () => {
+  it('settlement → paid (jangan dibatalkan)', () => {
+    expect(decideBeforeExpire(tx('settlement'), 79080).action).toBe('paid')
+  })
+  it('belum pernah ada transaksi (404) → expire', () => {
+    expect(decideBeforeExpire({ ok: false, reason: 'not-found', detail: '' }, 79080)).toEqual({ action: 'expire' })
+  })
+  it('expire / cancel / deny → expire', () => {
+    for (const s of ['expire', 'cancel', 'deny', 'failure']) expect(decideBeforeExpire(tx(s), 79080).action).toBe('expire')
+  })
+  it('pending (mis. VA belum dibayar) → tutup dulu di Midtrans, baru batalkan', () => {
+    expect(decideBeforeExpire(tx('pending'), 79080)).toEqual({ action: 'close-then-expire' })
+  })
+  it('status tak terbaca (jaringan/env) → skip, JANGAN batalkan', () => {
+    expect(decideBeforeExpire({ ok: false, reason: 'network', detail: '' }, 79080).action).toBe('skip')
+    expect(decideBeforeExpire({ ok: false, reason: 'not-configured', detail: '' }, 79080).action).toBe('skip')
+  })
+  it('kurang bayar / refund / tak dikenal → skip', () => {
+    expect(decideBeforeExpire(tx('settlement', { grossAmount: 1000 }), 79080)).toEqual({ action: 'skip', reason: 'AMOUNT_MISMATCH' })
+    expect(decideBeforeExpire(tx('refund'), 79080).action).toBe('skip')
+    expect(decideBeforeExpire(tx('aneh'), 79080).action).toBe('skip')
+  })
+})
+
+// === Cron dari ujung ke ujung ===
+
+const MIDTRANS = 'INV-MIDTRANS-LUNAS'
+const XENDIT = 'INV-XENDIT-LAMA'
+const orders: Record<string, Record<string, unknown>> = {
+  [MIDTRANS]: { orderId: MIDTRANS, totalAmount: 79080, paymentStatus: 'Menunggu', status: 'Menunggu Pembayaran', items: [], invoiceUrl: 'https://app.sandbox.midtrans.com/snap/v4/redirection/x' },
+  [XENDIT]: { orderId: XENDIT, totalAmount: 50000, paymentStatus: 'Menunggu', status: 'Menunggu Pembayaran', items: [], transactionId: 'ps-1' },
+}
+// vi.mock dinaikkan Vitest ke atas berkas, jadi tiruan yang dipakai di dalamnya harus ikut dinaikkan.
+const { expireOrder, handlePaid, updatePaymentStatus, getTransactionStatus, lists } = vi.hoisted(() => ({
+  expireOrder: vi.fn(async () => ({ ok: true, released: true })),
+  handlePaid: vi.fn(async () => new Response('{}', { status: 200 })),
+  updatePaymentStatus: vi.fn(async () => true),
+  getTransactionStatus: vi.fn(),
+  lists: { pending: [] as string[], cancelled: [] as string[] },
+}))
+
+vi.mock('@/lib/mock-db/orders', () => ({
+  getOrderByOrderId: async (id: string) => orders[id] ?? null,
+  readExpiredPendingInvoices: async () => lists.pending,
+  readCancelledWithPendingPayment: async () => lists.cancelled,
+  updatePaymentStatus,
+}))
+vi.mock('@/lib/order-expiry', () => ({ expireOrder, revalidateAfterExpiry: vi.fn() }))
+vi.mock('@/lib/payment-settlement', () => ({ handlePaid }))
+vi.mock('@/lib/midtrans/transaction', () => ({ getTransactionStatus, expireTransaction: vi.fn(async () => ({ ok: true, status: 'EXPIRED' })) }))
+
+const call = async () => {
+  const { GET } = await import('@/app/api/cron/expire-orders/route')
+  return (await GET(new Request('http://localhost/api/cron/expire-orders', { headers: { authorization: 'Bearer rahasia' } }))).json()
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  process.env.CRON_SECRET = 'rahasia'
+  lists.pending = []
+  lists.cancelled = []
+})
+
+describe('GET /api/cron/expire-orders', () => {
+  it('pesanan Midtrans yang sudah Settlement → ditandai Lunas, TIDAK dibatalkan', async () => {
+    lists.pending = [MIDTRANS]
+    getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-1', paymentType: 'qris' }))
+    const body = await call()
+    expect(handlePaid).toHaveBeenCalledWith(orders[MIDTRANS], MIDTRANS, '[cron:expire-orders]', 'mt-1', 'QRIS')
+    expect(expireOrder).not.toHaveBeenCalled()
+    expect(body.paidLate).toEqual([MIDTRANS])
+  })
+
+  it('pesanan Midtrans tanpa transaksi (pembeli tak pernah memilih metode) → dibatalkan seperti biasa', async () => {
+    lists.pending = [MIDTRANS]
+    getTransactionStatus.mockResolvedValue({ ok: false, reason: 'not-found', detail: '' })
+    await call()
+    expect(expireOrder).toHaveBeenCalledTimes(1)
+    expect(handlePaid).not.toHaveBeenCalled()
+  })
+
+  it('status Midtrans tak terbaca → dilewati, bukan dibatalkan', async () => {
+    lists.pending = [MIDTRANS]
+    getTransactionStatus.mockResolvedValue({ ok: false, reason: 'network', detail: 'TimeoutError' })
+    const body = await call()
+    expect(expireOrder).not.toHaveBeenCalled()
+    expect(body.skipped[0].reason).toContain('MIDTRANS_STATUS_UNAVAILABLE')
+  })
+
+  it('pesanan Xendit tak bertanya ke Midtrans — perilaku lama', async () => {
+    lists.pending = [XENDIT]
+    await call()
+    expect(getTransactionStatus).not.toHaveBeenCalled()
+    expect(expireOrder).toHaveBeenCalledTimes(1)
+  })
+
+  it('fase 2: pesanan Midtrans dibatalkan tapi SUDAH dibayar → status bayar TIDAK ditandai Gagal', async () => {
+    lists.cancelled = [MIDTRANS]
+    getTransactionStatus.mockResolvedValue(tx('settlement'))
+    const body = await call()
+    expect(updatePaymentStatus).not.toHaveBeenCalled()
+    expect(body.skipped).toEqual([{ invoice: MIDTRANS, reason: 'PAID_BUT_CANCELLED' }])
+  })
+})

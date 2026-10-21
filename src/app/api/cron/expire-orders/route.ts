@@ -33,6 +33,17 @@ import {
 } from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
 import { SESSION_DURATION_SECONDS } from '@/lib/xendit/session'
+import { providerOfOrder } from '@/lib/payment-provider'
+import { reconcileBeforeExpire } from '@/lib/midtrans/reconcile'
+import { paymentMethodOf } from '@/lib/midtrans/notification'
+import { handlePaid } from '@/lib/payment-settlement'
+
+// ── Pesanan Midtrans: tanya status dulu (2026-10-21) ──
+// Penyapu menutup berdasarkan UMUR. Untuk pesanan yang ditagih Midtrans, status transaksinya dibaca
+// lebih dulu (lib/midtrans/reconcile.ts): yang ternyata SUDAH DIBAYAR ditandai Lunas lewat jalur yang
+// sama dengan webhook (booking kurir, purchase GA4/Meta), bukan dibatalkan. Terbukti perlu pada
+// INV-20261021-S6W6VGX9 — Settlement di Midtrans, PENDING di DB karena notifikasinya tak pernah terkirim.
+// Pesanan Xendit tak berubah perilakunya.
 
 // createAdminClient (Supabase) + node:crypto butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -121,6 +132,8 @@ export async function GET(request: Request) {
   )
 
   const expired: string[] = []
+  // Pesanan Midtrans yang ternyata sudah dibayar — notifikasinya hilang, penyapu yang menyelamatkan.
+  const paidLate: string[] = []
   const skipped: { invoice: string; reason: string }[] = []
   const productIds: string[] = []
   let failed = 0
@@ -133,6 +146,26 @@ export async function GET(request: Request) {
       // Terbaca sebagai kandidat lalu hilang = terhapus di antara dua query. Bukan kegagalan.
       skipped.push({ invoice, reason: 'NOT_FOUND' })
       continue
+    }
+
+    if (providerOfOrder(order) === 'midtrans') {
+      const check = await reconcileBeforeExpire(invoice, order.totalAmount)
+      if (check.action === 'paid') {
+        // Notifikasi pembayarannya tak pernah diproses. Ditandai Lunas lewat penangan yang SAMA dengan
+        // webhook — kunci "Lunas sekali" di dalamnya tetap menjaga dari booking ganda.
+        console.warn(`${LOG} invoice=${invoice} SUDAH DIBAYAR di Midtrans tapi PENDING di DB — ditandai Lunas, bukan dibatalkan`)
+        const tx = check.transaction
+        const res = await handlePaid(order, invoice, LOG, tx.transactionId, paymentMethodOf(tx))
+        if (res.status >= 500) failed++
+        else paidLate.push(invoice)
+        continue
+      }
+      if (check.action === 'skip') {
+        console.warn(`${LOG} invoice=${invoice} dilewati (${check.reason}) — dicoba lagi pada jalan berikutnya`)
+        skipped.push({ invoice, reason: check.reason })
+        continue
+      }
+      // 'expire' → lanjut ditutup seperti biasa (transaksi Midtrans-nya sudah mati / tak pernah ada).
     }
 
     const outcome = await expireOrder(order, invoice, 'cron')
@@ -165,6 +198,22 @@ export async function GET(request: Request) {
     const order = await getOrderByOrderId(invoice)
     if (!order || order.paymentStatus !== 'Menunggu') continue
 
+    // Pesanan Midtrans yang dibatalkan bisa saja SUDAH dibayar (mis. dari tab Snap yang masih terbuka,
+    // atau notifikasinya hilang). Menandainya Gagal akan menghapus jejak uang yang nyata — jadi
+    // dilewati dan diteriakkan supaya admin me-refund-nya.
+    if (providerOfOrder(order) === 'midtrans') {
+      const check = await reconcileBeforeExpire(invoice, order.totalAmount)
+      if (check.action === 'paid') {
+        console.error(`${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — status bayar dibiarkan, perlu refund manual`)
+        skipped.push({ invoice, reason: 'PAID_BUT_CANCELLED' })
+        continue
+      }
+      if (check.action === 'skip') {
+        skipped.push({ invoice, reason: check.reason })
+        continue
+      }
+    }
+
     const saved = await updatePaymentStatus(invoice, 'Gagal')
     if (!saved) {
       console.error(`${LOG} invoice=${invoice} gagal merapikan status bayar`)
@@ -175,13 +224,14 @@ export async function GET(request: Request) {
   }
 
   console.log(
-    `${LOG} selesai — ${expired.length} ditutup, ${markedFailed.length} dirapikan, ` +
+    `${LOG} selesai — ${expired.length} ditutup, ${paidLate.length} ternyata lunas, ${markedFailed.length} dirapikan, ` +
       `${skipped.length} dilewati, ${failed} gagal`,
   )
 
   return NextResponse.json({
     checked: invoices.length + staleCancelled.length,
     expired,
+    paidLate,
     markedFailed,
     skipped,
     failed,
