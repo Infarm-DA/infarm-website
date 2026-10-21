@@ -4,6 +4,7 @@
 
 import HeroSection from '@/components/home/HeroSection'
 import ValuePropositionBanner from '@/components/home/ValuePropositionBanner'
+import StoreBanner from '@/components/home/StoreBanner'
 import CategoryGrid from '@/components/home/CategoryGrid'
 import BestSellingProducts from '@/components/home/BestSellingProducts'
 import Footer from '@/components/home/Footer'
@@ -36,6 +37,9 @@ export default async function HomePage() {
 
       {/* Section 3 — Category Navigation Grid */}
       <CategoryGrid />
+
+      {/* Banner toko mitra (AZKO & Trubus) — di antara Kategori Produk dan Katalog Terlaris */}
+      <StoreBanner />
 
       {/* Section 4 — Best-Selling Products (halaman pertama dari server, sisanya infinite scroll) */}
       <BestSellingProducts initialProducts={initialProducts} initialHasMore={initialHasMore} />

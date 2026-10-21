@@ -308,7 +308,8 @@ src/
 ├── components/
 │   ├── home/                     # Homepage: HeroSection (dual-image bg + CTA), HeroStats (3 indicator
 │   │                             #   box + count-up native), ValuePropositionBanner (grid desktop/carousel
-│   │                             #   mobile), CategoryGrid (foto latar per kategori), BestSellingProducts.
+│   │                             #   mobile), CategoryGrid (foto latar per kategori), StoreBanner (banner toko
+│   │                             #   mitra AZKO/Trubus), BestSellingProducts.
 │   │                             #   (HeroSearchBar DIHAPUS — search kini di header)
 │   ├── product/                  # ProductCard (harga hijau + coret inline + rating|terjual),
 │   │                             #   ProductCatalog (filter lengkap: sidebar/sheet, multi-kategori, harga,
@@ -399,6 +400,7 @@ src/
 #   di folder tsb
 # public/images/value-props/<slug>.png: ikon 4 keunggulan beranda (512px, BERWARNA, transparan —
 #   lingkaran latar #E8F5E0 terang; nama file = slug judul, lihat ValuePropositionBanner)
+# public/images/banners/: banner beranda (1080×400, dipakai StoreBanner di bawah Kategori Produk)
 # public/images/hero-background(.jpg) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
 #   (desktop landscape 16:9 / mobile portrait 9:16; HeroSection resolve fs, fallback ke desktop)
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)

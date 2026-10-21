@@ -32,7 +32,7 @@ const VALUE_PROPS: ValueProp[] = [
   },
   {
     iconSrc: '/images/value-props/jaminan-return-refund.png',
-    title: 'Jaminan Return atau Refund',
+    title: 'Pelayanan After Sales',
     description:
       'Belanja gak perlu was-was. Kalau produk bermasalah, langsung kami ganti.',
   },
