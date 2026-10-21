@@ -15,6 +15,7 @@ import { revalidatePath, revalidateTag } from 'next/cache'
 import { claimPaidTransition, getOrderByOrderId, fillPaymentMethodIfEmpty } from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
+import { getComboById } from '@/lib/mock-db/combos'
 import { sendPurchaseEvent, type ProductMeta } from '@/lib/analytics-server'
 import { sendMetaPurchase } from '@/lib/meta-capi'
 import { bookShipmentForPaidOrder } from '@/lib/shipment-booking'
@@ -100,7 +101,7 @@ export async function handlePaid(
   // menyangkut paket sungguhan berhak jalan lebih dulu. Kegagalan di sini tak mengubah balasan —
   // pembayarannya sah dan sudah tercatat apa pun kata Google.
   const productMeta = await productMetaFor(updated, log)
-  await sendPurchaseEvent(updated, productMeta, log)
+  await sendPurchaseEvent(updated, productMeta, log, await comboNamesFor(updated, log))
 
   // === Meta Purchase (Conversions API) ===
   // Alasan dan posisinya sama persis dengan GA4 di atas; event_id = nomor invoice (lihat
@@ -158,6 +159,22 @@ async function productMetaFor(order: Order, log: string): Promise<Map<string, Pr
     console.error(`${log} gagal membaca SKU produk untuk GA4:`, e instanceof Error ? e.message : e)
   }
   return meta
+}
+
+// Nama paket untuk item yang dibeli lewat combo (GA4 item_list_name, lib/ga-combo.ts). Pesanan
+// tanpa paket = nol query. Gagal baca TIDAK membatalkan event: item tetap ditandai dengan id paket.
+async function comboNamesFor(order: Order, log: string): Promise<Map<string, string>> {
+  const names = new Map<string, string>()
+  const ids = [...new Set(order.items.map((it) => it.comboId).filter((id): id is string => Boolean(id)))]
+  for (const id of ids) {
+    try {
+      const combo = await getComboById(id)
+      if (combo) names.set(id, combo.name)
+    } catch (e) {
+      console.error(`${log} gagal membaca nama paket ${id} untuk GA4:`, e instanceof Error ? e.message : e)
+    }
+  }
+  return names
 }
 
 // === Pembayaran kedaluwarsa / gagal ===

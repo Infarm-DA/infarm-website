@@ -24,6 +24,7 @@ export async function GET() {
   const unauthorized = await requireAdmin()
   if (unauthorized) return unauthorized
 
-  const [combos, salesCount] = await Promise.all([readCombos(), getComboSalesCount()])
+  const combos = await readCombos()
+  const salesCount = await getComboSalesCount(combos)
   return NextResponse.json({ combos, count: combos.length, salesCount })
 }
