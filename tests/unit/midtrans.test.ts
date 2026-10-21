@@ -22,7 +22,7 @@ import {
   type MidtransTransaction,
 } from '@/lib/midtrans/notification'
 import { buildSnapPayload, enabledPaymentsFromEnv, formatMidtransTime } from '@/lib/midtrans/snap'
-import { isProductionKey } from '@/lib/midtrans/config'
+import { midtransCredentials, parseIsProduction } from '@/lib/midtrans/config'
 import { parsePaymentProvider, providerOfOrder } from '@/lib/payment-provider'
 import { paymentMethodInfo } from '@/lib/payment-method'
 import { PAYMENT_DURATION_SECONDS } from '@/lib/payment-window'
@@ -224,14 +224,57 @@ describe('pembantu', () => {
     expect(enabledPaymentsFromEnv('GoPay, other_qris,gopay')).toEqual(['gopay', 'other_qris'])
   })
 
-  it('kunci sandbox dikenali dari awalan SB-; selain itu dianggap production', () => {
-    expect(isProductionKey('SB-Mid-server-abc')).toBe(false)
-    expect(isProductionKey('Mid-server-abc')).toBe(true)
-    expect(isProductionKey('aneh')).toBe(true)
+  it('MIDTRANS_IS_PRODUCTION: hanya "true" yang memilih production; kosong/salah ketik → sandbox', () => {
+    expect(parseIsProduction('true')).toBe(true)
+    expect(parseIsProduction(' TRUE ')).toBe(true)
+    expect(parseIsProduction(undefined)).toBe(false)
+    expect(parseIsProduction('1')).toBe(false)
+    expect(parseIsProduction('ya')).toBe(false)
   })
 
   it('jendela bayar Xendit & Midtrans satu angka (cron tak tahu gateway penerbit)', () => {
     expect(SESSION_DURATION_SECONDS).toBe(PAYMENT_DURATION_SECONDS)
+  })
+})
+
+describe('host Midtrans (regresi 401 production 2026-10-21)', () => {
+  const saved = { key: process.env.MIDTRANS_SERVER_KEY, prod: process.env.MIDTRANS_IS_PRODUCTION }
+  const restore = () => {
+    if (saved.key === undefined) delete process.env.MIDTRANS_SERVER_KEY
+    else process.env.MIDTRANS_SERVER_KEY = saved.key
+    if (saved.prod === undefined) delete process.env.MIDTRANS_IS_PRODUCTION
+    else process.env.MIDTRANS_IS_PRODUCTION = saved.prod
+  }
+
+  it('kunci sandbox format baru TANPA "SB-" (Mid-server-…) tanpa flag → host SANDBOX, bukan production', () => {
+    // Inilah yang terjadi di production: kunci sandbox akun baru dikirim ke app.midtrans.com → 401.
+    process.env.MIDTRANS_SERVER_KEY = 'Mid-server-kunciSandboxAkunBaru'
+    delete process.env.MIDTRANS_IS_PRODUCTION
+    const c = midtransCredentials()
+    restore()
+    expect(c.ok).toBe(true)
+    if (c.ok) {
+      expect(c.production).toBe(false)
+      expect(c.snapBase).toBe('https://app.sandbox.midtrans.com')
+      expect(c.apiBase).toBe('https://api.sandbox.midtrans.com')
+    }
+  })
+
+  it('flag production + kunci SB- → ditolak dengan pesan jelas, bukan 401 dari Midtrans', () => {
+    process.env.MIDTRANS_SERVER_KEY = 'SB-Mid-server-abc'
+    process.env.MIDTRANS_IS_PRODUCTION = 'true'
+    const c = midtransCredentials()
+    restore()
+    expect(c.ok).toBe(false)
+    if (!c.ok) expect(c.detail).toContain('kunci sandbox')
+  })
+
+  it('flag production di luar deployment produksi (lokal/uji) → diblokir', () => {
+    process.env.MIDTRANS_SERVER_KEY = 'Mid-server-abc'
+    process.env.MIDTRANS_IS_PRODUCTION = 'true'
+    const c = midtransCredentials()
+    restore()
+    expect(c).toMatchObject({ ok: false, reason: 'blocked-environment' })
   })
 })
 

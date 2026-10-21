@@ -998,11 +998,13 @@ PAYMENT_PROVIDER                 # server-only, OPSIONAL. 'midtrans' = tagihan B
                                  # Pesanan lama tetap ditutup/di-refund lewat gateway PENERBITNYA
                                  # (lib/payment-provider.ts → providerOfOrder), apa pun nilai env ini.
 MIDTRANS_SERVER_KEY              # server-only, WAJIB bila midtrans. Dashboard Midtrans → Settings →
-                                 # Access Keys. Awalan `SB-Mid-server-` = sandbox (host *.sandbox.midtrans.com
-                                 # dipilih otomatis), `Mid-server-` = production — kunci production DIBLOKIR
-                                 # di luar deployment produksi (penjaga sama dengan Xendit/Mengantar).
-                                 # Juga dipakai memverifikasi signature_key notifikasi. Client key TIDAK
-                                 # dibutuhkan (mode redirect, bukan Snap.js).
+                                 # Access Keys (pilih Environment yang sesuai). Juga dipakai memverifikasi
+                                 # signature_key notifikasi. Client key TIDAK dibutuhkan (mode redirect).
+MIDTRANS_IS_PRODUCTION           # server-only, OPSIONAL. 'true' = host production (app/api.midtrans.com,
+                                 # uang sungguhan), DIBLOKIR di luar deployment produksi. Kosong = SANDBOX.
+                                 # ⚠️ Lingkungan TIDAK ditebak dari awalan kunci: akun Midtrans baru memakai
+                                 # kunci sandbox tanpa `SB-` (`Mid-server-…`) — menebaknya membuat kunci
+                                 # sandbox terkirim ke host production → 401 (terukur 2026-10-21).
 MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma, mis.
                                  # gopay,shopeepay,dana,ovo,other_qris,credit_card. KOSONG = semua metode yang
                                  # aktif di akun Midtrans tampil. Isi hanya setelah daftar di dashboard pasti.
