@@ -1005,19 +1005,27 @@ MIDTRANS_IS_PRODUCTION           # server-only, OPSIONAL. 'true' = host producti
                                  # ⚠️ Lingkungan TIDAK ditebak dari awalan kunci: akun Midtrans baru memakai
                                  # kunci sandbox tanpa `SB-` (`Mid-server-…`) — menebaknya membuat kunci
                                  # sandbox terkirim ke host production → 401 (terukur 2026-10-21).
-MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma, mis.
-                                 # gopay,shopeepay,dana,ovo,other_qris,credit_card. KOSONG = semua metode yang
-                                 # aktif di akun Midtrans tampil. Isi hanya setelah daftar di dashboard pasti.
+MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
+                                 # keputusan 2026-10-21 (QRIS, e-wallet, kartu, VA):
+                                 #   other_qris,gopay,shopeepay,credit_card,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
+                                 # (echannel = Mandiri Bill; tambah dana,ovo bila akun menyediakannya).
+                                 # KOSONG = semua metode yang aktif di akun tampil. Set di Production &
+                                 # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
                                  #   https://shop.infarm.co.id/api/webhooks/midtrans
 ```
 
-> **Metode bayar yang dipakai (keputusan pemilik 2026-10-20, menggantikan kesepakatan 2026-09-28):**
-> e-wallet **ShopeePay, GoPay, OVO, DANA**; **QRIS**; **kartu kredit**. Virtual Account (transfer
-> bank) dan direct debit **TIDAK** dipakai. Yang tampil ke pembeli diatur dengan menyalakan/mematikan
-> kanal di dashboard Xendit (kode tak mengirim daftar kanal selama `XENDIT_ALLOWED_CHANNELS` kosong).
-> Akibatnya semua metode bisa direfund ke sumber lewat OMS — kecuali QRIS yang lewat 7 hari (lihat
-> docs/checkout-flow.md); jalur transfer manual tetap ada untuk kasus itu.
+> **Metode bayar yang dipakai (keputusan pemilik 2026-10-21, menggantikan keputusan 2026-10-20):**
+> **QRIS**; e-wallet **GoPay, ShopeePay** (+ **OVO, DANA** bila tersedia di akun Midtrans); **kartu
+> kredit**; dan **Virtual Account** (BARU — BCA, BNI, BRI, Mandiri, Permata, CIMB, bank lain). Direct
+> debit, gerai retail, dan paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
+> `MIDTRANS_ENABLED_PAYMENTS` (kode `enabled_payments`, lihat env di bawah); di Xendit lewat
+> `XENDIT_ALLOWED_CHANNELS`.
+> ⚠️ **VA tidak bisa direfund lewat API** (Xendit maupun Midtrans — refund Midtrans hanya kartu,
+> GoPay, ShopeePay, DANA, OVO, QRIS, Kredivo, Akulaku). OMS memblokir tombol refund otomatis untuk VA;
+> pengembaliannya transfer manual ke rekening pembeli lalu dicatat lewat "Catat pengembalian" — CS
+> perlu meminta nomor rekening. Karena itu pembatalan pesanan VA yang BELUM dibayar wajib menutup
+> tagihannya (expire), supaya uang tak terlanjur masuk.
 
 > **Xendit memakai Payments API v3 (Payment Sessions + Refunds) sejak 2026-09-28.** Invoice API v2
 > dan eWallets API dilepas karena digolongkan legacy oleh Xendit (biaya USD 250/bulan mulai
