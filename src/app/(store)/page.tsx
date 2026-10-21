@@ -35,11 +35,11 @@ export default async function HomePage() {
       {/* Section 2 — Value Proposition Banner */}
       <ValuePropositionBanner />
 
-      {/* Banner toko mitra (AZKO & Trubus) — tepat di atas Kategori Produk */}
-      <StoreBanner />
-
       {/* Section 3 — Category Navigation Grid */}
       <CategoryGrid />
+
+      {/* Banner toko mitra (AZKO & Trubus) — di antara Kategori Produk dan Katalog Terlaris */}
+      <StoreBanner />
 
       {/* Section 4 — Best-Selling Products (halaman pertama dari server, sisanya infinite scroll) */}
       <BestSellingProducts initialProducts={initialProducts} initialHasMore={initialHasMore} />
