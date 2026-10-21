@@ -984,8 +984,12 @@ migration + perubahan client tanpa manfaat.
 - **`allowed_payment_channels` hanya bila `XENDIT_ALLOWED_CHANNELS` diisi.** Kosong = semua kanal
   aktif di akun tampil (perilaku lama). Kanal yang disebut tapi belum aktif di akun membuat Xendit
   menolak SELURUH sesi (`INVALID_PAYMENT_CHANNEL`) — checkout mati total. Isi hanya bila daftar
-  di dashboard sudah pasti (kesepakatan 2026-09-28: VA semua bank, QRIS, DANA/OVO/ShopeePay,
-  direct debit BRI).
+  di dashboard sudah pasti. **Metode bayar yang dipakai sejak keputusan pemilik 2026-10-20:**
+  e-wallet ShopeePay/GoPay/OVO/DANA, QRIS, dan kartu kredit; VA dan direct debit tidak dipakai
+  (menggantikan kesepakatan 2026-09-28: VA semua bank, QRIS, DANA/OVO/ShopeePay, direct debit BRI).
+  Batas refund QRIS lewat `POST /refunds` = 7 hari sejak bayar (docs.xendit.co/qr-codes; terbukti
+  2026-10-20: INV-20261009-GF0NDJSZ ditolak `INELIGIBLE_TRANSACTION` di hari ke-11, sedangkan
+  INV-20261020-STKV9YEJ di hari yang sama berhasil sampai SUDAH_REFUND).
 
 ### Notifikasi lewat EMAIL
 
