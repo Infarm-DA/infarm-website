@@ -69,11 +69,15 @@ function estimasiTiba(
 export default async function CheckoutSuccessPage({
   searchParams,
 }: {
-  searchParams: Promise<{ invoice?: string; order?: string; pay_error?: string }>
+  searchParams: Promise<{ invoice?: string; order?: string; order_id?: string; pay_error?: string }>
 }) {
-  // Utamakan ?invoice= (baru); ?order= tetap didukung untuk tautan lama
-  const { invoice, order: orderParam, pay_error: payError } = await searchParams
-  const key = invoice ?? orderParam
+  // Utamakan ?invoice= (baru); ?order= tetap didukung untuk tautan lama.
+  // ?order_id= datang dari redirect Midtrans yang diatur di DASHBOARD (Finish/Unfinish/Error) —
+  // Midtrans hanya menambahkan order_id (= nomor invoice) ke URL itu. Tanpa ini, pembeli yang
+  // menutup halaman Snap tanpa membayar mendarat di halaman yang tak mengenali pesanannya.
+  // Statusnya tetap dibaca dari Supabase, parameter URL hanya dipakai untuk MENCARI pesanan.
+  const { invoice, order: orderParam, order_id: midtransOrderId, pay_error: payError } = await searchParams
+  const key = invoice ?? orderParam ?? midtransOrderId
 
   // Ambil order asli dari Supabase berdasarkan nomor_invoice; fallback ke contoh bila tak ketemu
   let order: Order | null = null
