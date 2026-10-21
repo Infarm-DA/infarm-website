@@ -27,6 +27,7 @@ import { reportRefundToGa } from '@/lib/ga-refund'
 import {
   parseTransaction,
   paymentMethodOf,
+  statusMeansPaid,
   resolveMidtransOutcome,
   verifySignature,
   type MidtransTransaction,
@@ -95,6 +96,18 @@ export async function POST(request: Request) {
   const outcome = resolveMidtransOutcome(tx, order.totalAmount)
   switch (outcome.kind) {
     case 'pending':
+      // Notifikasi bilang LUNAS, Get Status masih pending: Get Status belum ikut berubah. Terjadi
+      // pada DANA (INV-20261021-BHQEA8GD, 21 Okt 2026): Settlement di dashboard Midtrans, tapi
+      // pesanan tertahan PENDING karena webhook menjawab 200 STILL_PENDING — dan jawaban 2xx
+      // membuat Midtrans BERHENTI mengirim ulang. Jawaban 503 meminta Midtrans mengulang
+      // notifikasinya; kiriman berikutnya membaca status yang sudah settlement. Payload tetap
+      // tidak dipercaya untuk menandai Lunas — keputusannya tetap dari Get Status.
+      if (statusMeansPaid(notified)) {
+        console.warn(
+          `${LOG} invoice=${tx.orderId} notifikasi=${notified.transactionStatus} tapi Get Status masih ${tx.transactionStatus} — minta Midtrans mengulang`,
+        )
+        return NextResponse.json({ error: 'Status transaksi belum diperbarui, kirim ulang.' }, { status: 503 })
+      }
       return NextResponse.json({ received: true, handled: false, reason: 'STILL_PENDING' })
 
     case 'attempt-failed':

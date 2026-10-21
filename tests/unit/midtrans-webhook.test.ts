@@ -87,6 +87,31 @@ describe('POST /api/webhooks/midtrans', () => {
     expect(handlePaid).toHaveBeenCalledTimes(1)
   })
 
+  // INV-20261021-BHQEA8GD (DANA): Settlement di Midtrans, PENDING di database. Balasan 200 membuat
+  // Midtrans berhenti mengulang; 503 memintanya mengirim lagi saat Get Status sudah ikut berubah.
+  it('notifikasi settlement tapi Get Status masih pending → 503 (minta diulang), belum Lunas', async () => {
+    apiSays('pending', { paymentType: 'dana' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const res = await POST(notifikasi(settlement))
+    expect(res.status).toBe(503)
+    expect(handlePaid).not.toHaveBeenCalled()
+  })
+
+  it('notifikasi pending & Get Status pending → 200 STILL_PENDING (tak perlu diulang)', async () => {
+    apiSays('pending')
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const res = await POST(notifikasi({ ...settlement, status_code: '201', transaction_status: 'pending' }))
+    expect(res.status).toBe(200)
+    expect((await res.json()).reason).toBe('STILL_PENDING')
+  })
+
+  it('pengulangan berikutnya saat Get Status sudah settlement → Lunas dengan metode DANA', async () => {
+    apiSays('settlement', { paymentType: 'dana' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    await POST(notifikasi(settlement))
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'DANA')
+  })
+
   it('deny → pesanan dibiarkan (pembeli masih bisa mencoba metode lain)', async () => {
     apiSays('deny')
     const { POST } = await import('@/app/api/webhooks/midtrans/route')

@@ -123,12 +123,18 @@ export type MidtransOutcome =
   | { kind: 'ignored'; rawStatus: string }
   | { kind: 'underpaid'; paidAmount: number; expectedAmount: number }
 
+// Apakah status sebuah transaksi berarti LUNAS — tanpa memeriksa nominal. Dipakai webhook untuk
+// mengenali notifikasi lunas yang tiba SEBELUM Get Status ikut berubah (lihat route webhook).
+export function statusMeansPaid(tx: Pick<MidtransTransaction, 'transactionStatus' | 'fraudStatus'>): boolean {
+  const s = tx.transactionStatus
+  return s === 'settlement' || (s === 'capture' && (!tx.fraudStatus || tx.fraudStatus === 'accept'))
+}
+
 // `expectedAmount` dari DB (orders.jumlah_total), BUKAN dari payload — alasan sama dengan Xendit.
 export function resolveMidtransOutcome(tx: MidtransTransaction, expectedAmount: number): MidtransOutcome {
   const s = tx.transactionStatus
-  const paid = s === 'settlement' || (s === 'capture' && (!tx.fraudStatus || tx.fraudStatus === 'accept'))
 
-  if (paid) {
+  if (statusMeansPaid(tx)) {
     if (tx.grossAmount < expectedAmount) {
       return { kind: 'underpaid', paidAmount: tx.grossAmount, expectedAmount }
     }
