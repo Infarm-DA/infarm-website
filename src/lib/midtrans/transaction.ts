@@ -117,6 +117,22 @@ export async function expireTransaction(orderId: string): Promise<ExpireResult> 
   return { ok: false, reason: 'http-error', detail: `${code} ${describeError(r.raw.text)}` }
 }
 
+// Status dengan beberapa kandidat id, dicoba berurutan; yang pertama ditemukan dipakai.
+//
+// DANA (dan metode BI-SNAP lain) TIDAK bisa dicari lewat order_id: Get Status menjawab 404 walau
+// transaksinya Settlement di dashboard (INV-20261021-YCZAJXW3 & BHQEA8GD, 21 Okt 2026 — log
+// "tak dikenal Get Status"). Docs DANA Midtrans: Get Status memakai transaction_id. Metode lain
+// tetap bisa dicari lewat keduanya, jadi urutan kandidat aman untuk semua metode.
+export async function getTransactionStatusByAny(ids: Array<string | undefined>): Promise<StatusResult> {
+  const unik = [...new Set(ids.map((id) => id?.trim()).filter((id): id is string => Boolean(id)))]
+  let last: StatusResult = { ok: false, reason: 'not-found', detail: 'tanpa id' }
+  for (const id of unik) {
+    last = await getTransactionStatus(id)
+    if (last.ok || last.reason !== 'not-found') return last
+  }
+  return last
+}
+
 // === Pengembalian dana ===
 
 export type RefundResult =
@@ -130,8 +146,10 @@ export type RefundResult =
 // Status yang dijawab:
 //   200 disetujui · 406 refund_key ganda · 412 transaksi tak bisa diubah (mis. VA, belum settlement)
 //   · 414 nominal tak valid · 401 kunci salah
-export async function refundTransaction(input: { orderId: string; refundKey: string; amount: number; reason: string }): Promise<RefundResult> {
-  const r = await call('POST', input.orderId, 'refund', {
+// `transactionId` (bila ada) dipakai di URL menggantikan order_id — wajib untuk DANA, lihat
+// getTransactionStatusByAny di atas.
+export async function refundTransaction(input: { orderId: string; transactionId?: string; refundKey: string; amount: number; reason: string }): Promise<RefundResult> {
+  const r = await call('POST', input.transactionId?.trim() || input.orderId, 'refund', {
     refund_key: input.refundKey,
     amount: input.amount,
     reason: input.reason.slice(0, 255),

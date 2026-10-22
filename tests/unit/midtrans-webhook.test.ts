@@ -20,7 +20,10 @@ const getTransactionStatus = vi.fn()
 const order = { orderId: INVOICE, totalAmount: 75120, paymentStatus: 'Menunggu', status: 'Menunggu Pembayaran', items: [] }
 
 vi.mock('@/lib/payment-settlement', () => ({ handlePaid, handleFailed }))
-vi.mock('@/lib/midtrans/transaction', () => ({ getTransactionStatus }))
+vi.mock('@/lib/midtrans/transaction', () => ({
+  getTransactionStatus,
+  getTransactionStatusByAny: (ids: Array<string | undefined>) => getTransactionStatus(ids.find(Boolean)),
+}))
 vi.mock('@/lib/ga-refund', () => ({ reportRefundToGa: vi.fn() }))
 vi.mock('@/lib/mock-db/orders', () => ({
   getOrderByOrderId: async (id: string) => (id === INVOICE ? order : null),
@@ -110,6 +113,24 @@ describe('POST /api/webhooks/midtrans', () => {
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi(settlement))
     expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'DANA')
+  })
+
+  // INV-20261021-YCZAJXW3 (DANA): Get Status lewat order_id → 404, padahal Settlement. DANA hanya
+  // bisa dicari lewat transaction_id, yang dibawa notifikasi.
+  it('DANA: Get Status memakai transaction_id dari notifikasi → Lunas dengan metode DANA', async () => {
+    apiSays('settlement', { paymentType: 'dana', transactionId: 'dana-tx-9' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-9' }))
+    expect(getTransactionStatus).toHaveBeenCalledWith('dana-tx-9')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-9', 'DANA')
+  })
+
+  it('transaction_id di payload menunjuk order lain → dilewati, tidak Lunas', async () => {
+    apiSays('settlement', { orderId: 'INV-LAIN', transactionId: 'tx-lain' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const body = await (await POST(notifikasi({ ...settlement, transaction_id: 'tx-lain' }))).json()
+    expect(body.reason).toBe('ORDER_MISMATCH')
+    expect(handlePaid).not.toHaveBeenCalled()
   })
 
   it('deny → pesanan dibiarkan (pembeli masih bisa mencoba metode lain)', async () => {

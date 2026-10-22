@@ -32,7 +32,7 @@ import {
   verifySignature,
   type MidtransTransaction,
 } from '@/lib/midtrans/notification'
-import { getTransactionStatus } from '@/lib/midtrans/transaction'
+import { getTransactionStatusByAny } from '@/lib/midtrans/transaction'
 
 // node:crypto + Supabase butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -70,7 +70,8 @@ export async function POST(request: Request) {
   }
 
   // 2) Status TERKINI dari Midtrans, bukan dari payload.
-  const status = await getTransactionStatus(notified.orderId)
+  // transaction_id dulu: DANA hanya bisa dicari lewat transaction_id (lib/midtrans/transaction.ts).
+  const status = await getTransactionStatusByAny([notified.transactionId, notified.orderId])
   if (!status.ok) {
     if (status.reason === 'not-found') {
       console.warn(`${LOG} invoice=${notified.orderId} tak dikenal Get Status — dilewati`)
@@ -81,6 +82,12 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Gagal membaca status transaksi.' }, { status: 500 })
   }
   const tx = status.transaction
+  // Dicari lewat transaction_id dari payload: pastikan transaksinya memang milik order_id yang
+  // sama dengan yang ditandatangani notifikasi, sebelum apa pun diputuskan atasnya.
+  if (tx.orderId !== notified.orderId) {
+    console.error(`${LOG} invoice=${notified.orderId} Get Status mengembalikan order lain (${tx.orderId}) — dilewati`)
+    return NextResponse.json({ received: true, handled: false, reason: 'ORDER_MISMATCH' })
+  }
   console.log(
     `${LOG} masuk invoice=${tx.orderId} notifikasi=${notified.transactionStatus} terkini=${tx.transactionStatus}` +
       `${tx.fraudStatus ? `/${tx.fraudStatus}` : ''} gross=${tx.grossAmount} tipe=${tx.paymentType ?? '-'}`,

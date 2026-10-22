@@ -22,7 +22,7 @@
 
 import 'server-only'
 
-import { getTransactionStatus, expireTransaction, type StatusResult } from '@/lib/midtrans/transaction'
+import { getTransactionStatusByAny, expireTransaction, type StatusResult } from '@/lib/midtrans/transaction'
 import { resolveMidtransOutcome, type MidtransTransaction } from '@/lib/midtrans/notification'
 
 export type ReconcileDecision =
@@ -60,15 +60,17 @@ export function decideBeforeExpire(status: StatusResult, expectedAmount: number)
 
 // Status terkini + keputusan untuk satu pesanan Midtrans. Untuk 'close-then-expire', transaksinya
 // SUDAH dicoba ditutup di sini: berhasil → 'expire'; ternyata sudah lunas → dibaca ulang; gagal → 'skip'.
-export async function reconcileBeforeExpire(orderId: string, expectedAmount: number): Promise<ReconcileDecision> {
-  const decision = decideBeforeExpire(await getTransactionStatus(orderId), expectedAmount)
+// `transactionId` = orders.id_transaksi. Untuk pesanan yang belum lunas isinya token Snap (tak
+// dikenal Get Status), jadi ia hanya membantu bila webhook sempat menyimpan transaction_id.
+export async function reconcileBeforeExpire(orderId: string, expectedAmount: number, transactionId?: string): Promise<ReconcileDecision> {
+  const decision = decideBeforeExpire(await getTransactionStatusByAny([orderId, transactionId]), expectedAmount)
   if (decision.action !== 'close-then-expire') return decision
 
   const closed = await expireTransaction(orderId)
   if (closed.ok) return { action: 'expire' }
   if (closed.reason === 'already-settled') {
     // Dibayar tepat di sela-sela pembacaan dan penutupan — baca ulang supaya tercatat Lunas.
-    const again = decideBeforeExpire(await getTransactionStatus(orderId), expectedAmount)
+    const again = decideBeforeExpire(await getTransactionStatusByAny([orderId, transactionId]), expectedAmount)
     return again.action === 'paid' ? again : { action: 'skip', reason: 'SETTLED_DURING_CLOSE' }
   }
   return { action: 'skip', reason: `MIDTRANS_CLOSE_FAILED:${closed.reason}` }

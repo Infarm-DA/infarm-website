@@ -63,7 +63,11 @@ vi.mock('@/lib/mock-db/orders', () => ({
 }))
 vi.mock('@/lib/order-expiry', () => ({ expireOrder, revalidateAfterExpiry: vi.fn() }))
 vi.mock('@/lib/payment-settlement', () => ({ handlePaid }))
-vi.mock('@/lib/midtrans/transaction', () => ({ getTransactionStatus, expireTransaction: vi.fn(async () => ({ ok: true, status: 'EXPIRED' })) }))
+vi.mock('@/lib/midtrans/transaction', () => ({
+  getTransactionStatus,
+  getTransactionStatusByAny: (ids: Array<string | undefined>) => getTransactionStatus(ids.find(Boolean)),
+  expireTransaction: vi.fn(async () => ({ ok: true, status: 'EXPIRED' })),
+}))
 
 const call = async () => {
   const { GET } = await import('@/app/api/cron/expire-orders/route')
