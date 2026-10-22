@@ -23,7 +23,9 @@ import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct
 import { readActiveCombosPublic } from './combos'
 import { getSalesCountByProduct } from './orders'
 import { getVariantsByProduct } from './variants'
-import { getMinOrderAmount } from './settings'
+import { getMinOrderAmount, getSetting } from './settings'
+import { readTerjualChannelLain } from './terjual-channel-lain'
+import { mergeSoldCounts, saklarNyala, SAKLAR_TERJUAL_CHANNEL_LAIN } from '@/lib/sold-display'
 import type { Product, CatalogCardProduct } from '@/types/product'
 
 // Durasi cache storefront (detik). Data e-commerce tak berubah tiap detik; 30s cukup segar.
@@ -47,6 +49,23 @@ export const getCachedSalesCountByProduct = unstable_cache(
   () => getSalesCountByProduct(),
   ['storefront-sales'],
   { revalidate: REVALIDATE, tags: ['sales'] },
+)
+
+// Angka "N terjual" yang TAMPIL di kartu & detail produk: website, ditambah penjualan channel lain
+// bila saklar tampilkan_terjual_channel_lain nyala (lib/sold-display.ts). JANGAN dipakai untuk
+// mengurutkan atau melaporkan — itu tetap getCachedSalesCountByProduct (website saja).
+// Saklar diubah lewat SQL (tanpa revalidateTag), jadi perubahannya tampil saat cache 30 dtk habis.
+export const getCachedDisplaySoldCounts = unstable_cache(
+  async () => {
+    const [website, saklar] = await Promise.all([
+      getSalesCountByProduct(),
+      getSetting(SAKLAR_TERJUAL_CHANNEL_LAIN),
+    ])
+    const nyala = saklarNyala(saklar)
+    return mergeSoldCounts(website, nyala ? await readTerjualChannelLain() : {}, nyala)
+  },
+  ['storefront-sales-display'],
+  { revalidate: REVALIDATE, tags: ['sales', 'settings'] },
 )
 
 // Minimum total belanja (store_settings). Jarang berubah tapi dibaca di tiap kunjungan
@@ -105,9 +124,11 @@ export async function getBestSellingCatalogPage(
   page: number,
   pageSize: number,
 ): Promise<{ products: CatalogCardProduct[]; hasMore: boolean; page: number }> {
-  const [all, sold, ratings] = await Promise.all([
+  // `sold` (website) menentukan URUTAN; `shown` hanya angka yang tampil di kartu.
+  const [all, sold, shown, ratings] = await Promise.all([
     getCachedProducts(),
     getCachedSalesCountByProduct(),
+    getCachedDisplaySoldCounts(),
     getCachedRatingSummaryByProduct(),
   ])
   const active = all.filter((p) => !p.archived)
@@ -129,7 +150,7 @@ export async function getBestSellingCatalogPage(
     imageUrl: p.imageUrl,
     category: p.category,
     badge: p.badge,
-    soldCount: sold[p.id] ?? 0,
+    soldCount: shown[p.id] ?? 0,
     rating: ratings[p.id]?.rating ?? 0,
     reviewCount: ratings[p.id]?.reviewCount ?? 0,
   }))
