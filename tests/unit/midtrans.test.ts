@@ -21,7 +21,7 @@ import {
   verifySignature,
   type MidtransTransaction,
 } from '@/lib/midtrans/notification'
-import { buildSnapPayload, enabledPaymentsFromEnv, formatMidtransTime } from '@/lib/midtrans/snap'
+import { buildItemDetails, buildSnapPayload, enabledPaymentsFromEnv, formatMidtransTime } from '@/lib/midtrans/snap'
 import { midtransCredentials, parseIsProduction } from '@/lib/midtrans/config'
 import { parsePaymentProvider, providerOfOrder } from '@/lib/payment-provider'
 import { paymentMethodInfo } from '@/lib/payment-method'
@@ -178,10 +178,63 @@ const order = {
   items: [{ productId: 'p1', name: 'X', quantity: 1, price: 1 }],
 } as unknown as Order
 
+describe('buildItemDetails', () => {
+  const base = { orderId: 'INV-1', customerName: 'A', items: [] } as unknown as Order
+  const mk = (o: Partial<Order>) => ({ ...base, ...o }) as Order
+
+  it('barang + ongkir = total → baris item lengkap', () => {
+    const o = mk({
+      totalAmount: 63880,
+      shippingCost: 13880,
+      items: [{ productId: 'p1', name: 'Nutrisi AB Mix', quantity: 2, price: 25000 }] as Order['items'],
+    })
+    expect(buildItemDetails(o)).toEqual([
+      { id: 'p1', name: 'Nutrisi AB Mix', price: 25000, quantity: 2 },
+      { id: 'ONGKIR', name: 'Ongkos kirim', price: 13880, quantity: 1 },
+    ])
+  })
+
+  it('diskon & gratis ongkir jadi baris minus; produk hadiah Rp0 dilewati; varian ikut di nama', () => {
+    const o = mk({
+      totalAmount: 90000,
+      shippingCost: 15000,
+      shippingSubsidy: 15000,
+      discount: 10000,
+      items: [
+        { productId: 'p1', variantId: 'v9', variantName: '50 Biji', name: 'Benih Bayam', quantity: 1, price: 100000 },
+        { productId: 'p2', name: 'Hadiah', quantity: 1, price: 0, isPromoItem: true },
+      ] as Order['items'],
+    })
+    const lines = buildItemDetails(o)!
+    expect(lines.map((l) => l.id)).toEqual(['v9', 'ONGKIR', 'GRATIS-ONGKIR', 'DISKON'])
+    expect(lines[0].name).toBe('Benih Bayam (50 Biji)')
+    expect(lines.reduce((a, l) => a + l.price * l.quantity, 0)).toBe(90000)
+  })
+
+  it('jumlah selisih Rp1 dari total → undefined (tidak dikirim sama sekali)', () => {
+    const o = mk({ totalAmount: 50001, shippingCost: 0, items: [{ productId: 'p1', name: 'X', quantity: 1, price: 50000 }] as Order['items'] })
+    expect(buildItemDetails(o)).toBeUndefined()
+  })
+
+  it('produk sama di dua baris → id dibuat unik; nama dipotong 50 karakter', () => {
+    const panjang = 'N'.repeat(80)
+    const o = mk({
+      totalAmount: 30000,
+      items: [
+        { productId: 'p1', name: panjang, quantity: 1, price: 10000 },
+        { productId: 'p1', name: 'Sama', quantity: 1, price: 20000 },
+      ] as Order['items'],
+    })
+    const lines = buildItemDetails(o)!
+    expect(lines.map((l) => l.id)).toEqual(['p1', 'p1-2'])
+    expect(lines[0].name).toHaveLength(50)
+  })
+})
+
 describe('buildSnapPayload', () => {
   const now = new Date('2026-10-21T03:04:05Z') // 10:04:05 WIB
 
-  it('order_id = nomor invoice, gross_amount = total DB (integer), tanpa item_details', () => {
+  it('order_id = nomor invoice, gross_amount = total DB; item_details tak dikirim bila jumlahnya tak pas', () => {
     const p = buildSnapPayload(order, 'https://shop.infarm.co.id', { now })
     expect(p.transaction_details).toEqual({ order_id: 'INV-20261021-ABCD1234', gross_amount: 75120 })
     expect(p).not.toHaveProperty('item_details')
