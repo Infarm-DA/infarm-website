@@ -19,10 +19,14 @@
 // pernah perlu diterbitkan ulang.
 //
 // ── Nominal ──
-// `gross_amount` = orders.jumlah_total apa adanya (INTEGER rupiah), selalu dari DB. `item_details`
-// SENGAJA tidak dikirim: Midtrans mewajibkan jumlahnya sama persis dengan gross_amount, sementara
-// tagihan kita sudah memuat ongkir dan dikurangi diskon/subsidi — menyusun ulang semuanya sebagai
-// baris item hanya membuka peluang selisih Rp1 yang membuat SELURUH pembayaran ditolak.
+// `gross_amount` = orders.jumlah_total apa adanya (INTEGER rupiah), selalu dari DB.
+//
+// `item_details` (rincian barang di dashboard Midtrans → Product details) dikirim sejak 22 Okt 2026,
+// dengan DUA pengaman. Midtrans mewajibkan jumlah seluruh baris sama persis dengan gross_amount;
+// selisih Rp1 membuat SELURUH pembuatan tagihan ditolak dan pembeli tak bisa membayar.
+//   1. buildItemDetails() menghitung ulang jumlahnya; tidak pas → item_details tidak dikirim.
+//   2. Midtrans tetap menolak permintaan yang memuat item_details → diulang SEKALI tanpanya.
+// Rincian barang hanya pelengkap tampilan; ia tak boleh menjadi alasan checkout gagal.
 
 import 'server-only'
 
@@ -60,7 +64,43 @@ export function formatMidtransTime(d: Date): string {
   )
 }
 
-export type SnapPayloadOptions = { now?: Date; enabledPayments?: string[]; durationSeconds?: number }
+export type SnapItem = { id: string; name: string; price: number; quantity: number }
+
+// Batas Midtrans untuk `id` & `name` item.
+const cut50 = (s: string) => s.slice(0, 50)
+
+// Rincian tagihan sebagai baris item, mengikuti rumus total checkout (lib/promo-cart.ts):
+//   jumlah_total = subtotal barang + ongkir − diskon − ongkir yang ditanggung promo
+// Diskon & subsidi ongkir dikirim sebagai baris BERHARGA MINUS — cara yang didokumentasikan Midtrans
+// untuk potongan/voucher. Produk gratis hadiah promo (harga 0) dilewati: tak menambah tagihan.
+// undefined bila ada nilai yang tak bulat atau jumlahnya tak sama persis dengan total pesanan.
+export function buildItemDetails(order: Order): SnapItem[] | undefined {
+  const lines: SnapItem[] = []
+  const dipakai = new Set<string>()
+  for (const it of order.items ?? []) {
+    if (!(it.price > 0)) continue
+    const nama = it.variantName ? `${it.name} (${it.variantName})` : it.name
+    let id = cut50(it.variantId || it.productId)
+    // id ganda (produk yang sama di dua baris, mis. dari paket) diberi akhiran supaya tetap unik.
+    for (let n = 2; dipakai.has(id); n++) id = cut50(`${it.variantId || it.productId}-${n}`)
+    dipakai.add(id)
+    lines.push({ id, name: cut50(nama || 'Produk'), price: it.price, quantity: it.quantity })
+  }
+  if (lines.length === 0) return undefined
+
+  const ongkir = order.shippingCost ?? 0
+  const subsidi = order.shippingSubsidy ?? 0
+  const diskon = order.discount ?? 0
+  if (ongkir > 0) lines.push({ id: 'ONGKIR', name: 'Ongkos kirim', price: ongkir, quantity: 1 })
+  if (subsidi > 0) lines.push({ id: 'GRATIS-ONGKIR', name: 'Gratis ongkir (promo)', price: -subsidi, quantity: 1 })
+  if (diskon > 0) lines.push({ id: 'DISKON', name: 'Diskon promo', price: -diskon, quantity: 1 })
+
+  const bulat = lines.every((l) => Number.isInteger(l.price) && Number.isInteger(l.quantity) && l.quantity >= 1)
+  const jumlah = lines.reduce((a, l) => a + l.price * l.quantity, 0)
+  return bulat && jumlah === order.totalAmount ? lines : undefined
+}
+
+export type SnapPayloadOptions = { now?: Date; enabledPayments?: string[]; durationSeconds?: number; withItems?: boolean }
 
 // Menyusun badan permintaan Snap. MURNI supaya bentuknya bisa diuji tanpa jaringan.
 export function buildSnapPayload(order: Order, origin: string, opts: SnapPayloadOptions = {}): Record<string, unknown> {
@@ -75,9 +115,11 @@ export function buildSnapPayload(order: Order, origin: string, opts: SnapPayload
 
   const email = order.customerEmail?.trim()
   const phone = order.customerPhone?.trim()
+  const items = opts.withItems === false ? undefined : buildItemDetails(order)
 
   return {
     transaction_details: { order_id: order.orderId, gross_amount: order.totalAmount },
+    ...(items ? { item_details: items } : {}),
     customer_details: {
       first_name: order.customerName.slice(0, 50),
       ...(email ? { email } : {}),
@@ -120,10 +162,11 @@ export async function createSnapTransaction(order: Order, origin: string): Promi
   }
 
   const now = new Date()
-  const payload = buildSnapPayload(order, origin, {
-    now,
-    enabledPayments: enabledPaymentsFromEnv(process.env[ENABLED_PAYMENTS_ENV]),
-  })
+  const enabledPayments = enabledPaymentsFromEnv(process.env[ENABLED_PAYMENTS_ENV])
+  const payload = buildSnapPayload(order, origin, { now, enabledPayments })
+  if (!('item_details' in payload)) {
+    console.log(`${LOG} ${order.orderId} item_details tidak dikirim (jumlah baris tak sama dengan total)`)
+  }
   console.log(
     `${LOG} membuat transaksi ${order.orderId} nominal=${order.totalAmount} (kunci ${credentials.production ? 'PRODUCTION' : 'sandbox'})`,
   )
@@ -141,6 +184,12 @@ export async function createSnapTransaction(order: Order, origin: string): Promi
     })
     const text = await res.text()
     if (!res.ok) {
+      // Ditolak dengan item_details terlampir (4xx parameter, bukan 401 kunci salah): ulang SEKALI
+      // tanpa rincian barang. Pembeli tetap bisa membayar; yang hilang hanya tampilan di dashboard.
+      if ('item_details' in payload && res.status >= 400 && res.status < 500 && res.status !== 401) {
+        console.warn(`${LOG} ${order.orderId} ditolak dengan item_details (${res.status} ${describeError(text)}) — diulang tanpa rincian`)
+        return createSnapWithoutItems(order, origin, now, enabledPayments, credentials)
+      }
       // Midtrans membalas { error_messages: [...] }. 401 = kunci salah; 4xx lain = parameter.
       return { ok: false, reason: 'http-error', detail: `${res.status} ${describeError(text)}` }
     }
@@ -162,6 +211,34 @@ export async function createSnapTransaction(order: Order, origin: string): Promi
     }
   } catch (e) {
     // Hanya `name`: pesan error fetch di sebagian runtime memuat detail request.
+    return { ok: false, reason: 'network', detail: e instanceof Error ? e.name : 'unknown' }
+  }
+}
+
+// Pengulangan tanpa item_details — sama persis dengan permintaan pertama selain rincian barang.
+async function createSnapWithoutItems(
+  order: Order,
+  origin: string,
+  now: Date,
+  enabledPayments: string[] | undefined,
+  credentials: Extract<ReturnType<typeof midtransCredentials>, { ok: true }>,
+): Promise<CreateSnapResult> {
+  const payload = buildSnapPayload(order, origin, { now, enabledPayments, withItems: false })
+  try {
+    const res = await fetch(`${credentials.snapBase}/snap/v1/transactions`, {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: credentials.authHeader },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    })
+    const text = await res.text()
+    if (!res.ok) return { ok: false, reason: 'http-error', detail: `${res.status} ${describeError(text)}` }
+    const root = JSON.parse(text) as Record<string, unknown>
+    const token = typeof root.token === 'string' ? root.token : ''
+    const paymentUrl = typeof root.redirect_url === 'string' ? root.redirect_url : ''
+    if (!token || !paymentUrl) return { ok: false, reason: 'no-session-url', detail: `respons tak lengkap: ${text.slice(0, 300)}` }
+    return { ok: true, transaction: { token, paymentUrl, expiresAt: new Date(now.getTime() + PAYMENT_DURATION_SECONDS * 1000).toISOString() } }
+  } catch (e) {
     return { ok: false, reason: 'network', detail: e instanceof Error ? e.name : 'unknown' }
   }
 }
