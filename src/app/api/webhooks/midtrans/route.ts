@@ -81,13 +81,30 @@ export async function POST(request: Request) {
     console.error(`${LOG} invoice=${notified.orderId} gagal membaca status (${status.reason}): ${status.detail}`)
     return NextResponse.json({ error: 'Gagal membaca status transaksi.' }, { status: 500 })
   }
-  const tx = status.transaction
-  // Dicari lewat transaction_id dari payload: pastikan transaksinya memang milik order_id yang
-  // sama dengan yang ditandatangani notifikasi, sebelum apa pun diputuskan atasnya.
-  if (tx.orderId !== notified.orderId) {
-    console.error(`${LOG} invoice=${notified.orderId} Get Status mengembalikan order lain (${tx.orderId}) — dilewati`)
-    return NextResponse.json({ received: true, handled: false, reason: 'ORDER_MISMATCH' })
+  // Transaksi yang ditemukan harus terbukti milik notifikasi ini. Dua cara:
+  //   - order_id-nya sama (semua metode selain DANA), atau
+  //   - ditemukan lewat transaction_id yang SAMA PERSIS dengan payload, nominalnya sama, dan
+  //     statusnya sama. DANA: Get Status mengembalikan order_id INTERNAL DANA, bukan nomor invoice
+  //     kita (INV-20261022-QN6H3A2P → "A1202610220237543eCI0ou25vID", log 22 Okt 2026).
+  // Syarat status sama menutup celah payload yang transaction_id-nya ditukar: notifikasi sah
+  // berstatus kedaluwarsa tak bisa dipakai menunjuk transaksi lain yang sudah lunas. Status yang
+  // belum sama (notifikasi lebih dulu dari Get Status) → 503 supaya Midtrans mengulang.
+  const found = status.transaction
+  if (found.orderId !== notified.orderId) {
+    const sameTx = Boolean(notified.transactionId) && found.transactionId === notified.transactionId
+    if (!sameTx || found.grossAmount !== notified.grossAmount) {
+      console.error(`${LOG} invoice=${notified.orderId} Get Status mengembalikan order lain (${found.orderId}) — dilewati`)
+      return NextResponse.json({ received: true, handled: false, reason: 'ORDER_MISMATCH' })
+    }
+    if (found.transactionStatus !== notified.transactionStatus) {
+      console.warn(
+        `${LOG} invoice=${notified.orderId} (order gateway ${found.orderId}) notifikasi=${notified.transactionStatus} tapi Get Status ${found.transactionStatus} — minta Midtrans mengulang`,
+      )
+      return NextResponse.json({ error: 'Status transaksi belum sama, kirim ulang.' }, { status: 503 })
+    }
   }
+  // Mulai di sini nomor invoice KITA yang dipakai — bukan order_id internal gateway.
+  const tx = { ...found, orderId: notified.orderId }
   console.log(
     `${LOG} masuk invoice=${tx.orderId} notifikasi=${notified.transactionStatus} terkini=${tx.transactionStatus}` +
       `${tx.fraudStatus ? `/${tx.fraudStatus}` : ''} gross=${tx.grossAmount} tipe=${tx.paymentType ?? '-'}`,
