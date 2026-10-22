@@ -125,11 +125,35 @@ describe('POST /api/webhooks/midtrans', () => {
     expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-9', 'DANA')
   })
 
-  it('transaction_id di payload menunjuk order lain → dilewati, tidak Lunas', async () => {
+  // INV-20261022-QN6H3A2P (DANA): Get Status lewat transaction_id mengembalikan order_id internal DANA.
+  it('DANA: order_id gateway berbeda tapi transaction_id, nominal & status sama → Lunas atas invoice KITA', async () => {
+    apiSays('settlement', { orderId: 'A1202610220237543eCI0ou25vID', transactionId: 'dana-tx-1', paymentType: 'dana' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-1' }))
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-1', 'DANA')
+  })
+
+  it('order lain DAN transaction_id berbeda → dilewati, tidak Lunas', async () => {
     apiSays('settlement', { orderId: 'INV-LAIN', transactionId: 'tx-lain' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
-    const body = await (await POST(notifikasi({ ...settlement, transaction_id: 'tx-lain' }))).json()
+    const body = await (await POST(notifikasi({ ...settlement, transaction_id: 'tx-payload' }))).json()
     expect(body.reason).toBe('ORDER_MISMATCH')
+    expect(handlePaid).not.toHaveBeenCalled()
+  })
+
+  it('order lain, transaction_id sama, nominal berbeda → dilewati', async () => {
+    apiSays('settlement', { orderId: 'A-DANA', transactionId: 'dana-tx-1', grossAmount: 1000 })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const body = await (await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-1' }))).json()
+    expect(body.reason).toBe('ORDER_MISMATCH')
+    expect(handlePaid).not.toHaveBeenCalled()
+  })
+
+  it('order lain, transaction_id sama, tapi notifikasi expire sedang Get Status settlement → 503, tidak Lunas', async () => {
+    apiSays('settlement', { orderId: 'A-DANA', transactionId: 'dana-tx-1' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const res = await POST(notifikasi({ ...settlement, status_code: '407', transaction_status: 'expire', transaction_id: 'dana-tx-1' }))
+    expect(res.status).toBe(503)
     expect(handlePaid).not.toHaveBeenCalled()
   })
 
