@@ -1,36 +1,49 @@
 // tests/unit/terjual-channel-lain.test.ts
-// Angka "N terjual" gabungan website + channel lain. Yang mahal kalau salah: saklar mati tapi angka
-// tetap naik, gangguan baca setting diam-diam menyalakan angka gabungan, atau CSV yang salah ketik
-// (SKU ganda, angka "1.200" vs "12,00") lolos menjadi SQL.
+// Angka "N terjual" gabungan website + channel lain (data di src/data/terjual-channel-lain.json).
+// Yang mahal kalau salah: saklar mati tapi angka tetap naik, angka masuk ke produk yang salah
+// (SKU tertukar), atau CSV yang salah ketik (SKU ganda, "12,5") lolos ke file data.
 
 import { describe, expect, it } from 'vitest'
-import { mergeSoldCounts, saklarNyala } from '@/lib/sold-display'
-import { parseTerjualCsv, buildTerjualSql } from '../../scripts/impor-terjual.mjs'
+import { mergeSoldCounts, type TerjualChannelLain } from '@/lib/sold-display'
+import { parseTerjualCsv, buildTerjualData } from '../../scripts/impor-terjual.mjs'
+import dataRepo from '@/data/terjual-channel-lain.json'
 
-describe('saklarNyala', () => {
-  it('hanya "true" yang menyalakan', () => {
-    expect(saklarNyala('true')).toBe(true)
-    expect(saklarNyala(' TRUE ')).toBe(true)
-    for (const v of ['false', '', '1', 'ya', null, undefined]) expect(saklarNyala(v)).toBe(false)
-  })
+const products = [
+  { id: 'id-a', sku: 'A' },
+  { id: 'id-b', sku: 'B' },
+  { id: 'id-c', sku: 'C' },
+  { id: 'id-tanpa-sku' },
+]
+const data = (tampilkan: boolean): TerjualChannelLain => ({
+  tampilkan,
+  diperbarui: '2026-10-22',
+  terjual: { A: 117, C: 20, X: 50 },
 })
 
 describe('mergeSoldCounts', () => {
-  const web = { a: 3, b: 0 }
-  const lain = { a: 117, c: 20, d: 0 }
+  const web = { 'id-a': 3, 'id-b': 0 }
 
   it('saklar mati → angka website apa adanya', () => {
-    expect(mergeSoldCounts(web, lain, false)).toEqual(web)
+    expect(mergeSoldCounts(web, data(false), products)).toBe(web)
   })
 
-  it('saklar nyala → dijumlahkan; produk tanpa penjualan website ikut tampil', () => {
-    expect(mergeSoldCounts(web, lain, true)).toEqual({ a: 120, b: 0, c: 20 })
+  it('saklar nyala → dijumlahkan per SKU; SKU tak dikenal diabaikan', () => {
+    expect(mergeSoldCounts(web, data(true), products)).toEqual({ 'id-a': 120, 'id-b': 0, 'id-c': 20 })
   })
 
   it('tidak mengubah objek website (dipakai juga untuk urutan)', () => {
-    const w = { a: 1 }
-    mergeSoldCounts(w, { a: 5 }, true)
-    expect(w).toEqual({ a: 1 })
+    const w = { 'id-a': 1 }
+    mergeSoldCounts(w, data(true), products)
+    expect(w).toEqual({ 'id-a': 1 })
+  })
+})
+
+describe('file data di repo', () => {
+  it('bentuknya sah', () => {
+    expect(typeof dataRepo.tampilkan).toBe('boolean')
+    for (const n of Object.values(dataRepo.terjual as Record<string, number>)) {
+      expect(Number.isInteger(n) && n > 0).toBe(true)
+    }
   })
 })
 
@@ -44,8 +57,7 @@ describe('parseTerjualCsv', () => {
   })
 
   it('menolak SKU kosong/ganda dan angka bukan bulat', () => {
-    const { galat } = parseTerjualCsv('sku;terjual\nA;10\nA;3\n;4\nB;12,5\nC;-1\n')
-    expect(galat).toHaveLength(4)
+    expect(parseTerjualCsv('sku;terjual\nA;10\nA;3\n;4\nB;12,5\nC;-1\n').galat).toHaveLength(4)
   })
 
   it('menolak header tanpa kolom wajib', () => {
@@ -53,11 +65,17 @@ describe('parseTerjualCsv', () => {
   })
 })
 
-describe('buildTerjualSql', () => {
-  it('upsert per SKU dan meng-escape tanda kutip', () => {
-    const sql = buildTerjualSql([{ sku: "A'1", terjual: 7 }])
-    expect(sql).toContain("('A''1', 7)")
-    expect(sql).toContain('on conflict (product_id) do update')
-    expect(sql).toContain('sku_tidak_ditemukan')
+describe('buildTerjualData', () => {
+  it('menimpa daftar, membuang angka 0, mempertahankan saklar', () => {
+    const baru = buildTerjualData(
+      [
+        { sku: 'B', terjual: 4 },
+        { sku: 'A', terjual: 0 },
+      ],
+      { tampilkan: true, terjual: { Z: 9 } },
+      '2026-10-22',
+    )
+    expect(baru).toEqual({ tampilkan: true, diperbarui: '2026-10-22', terjual: { B: 4 } })
+    expect(buildTerjualData([], null, 'x').tampilkan).toBe(false)
   })
 })

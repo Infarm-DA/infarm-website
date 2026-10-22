@@ -23,9 +23,9 @@ import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct
 import { readActiveCombosPublic } from './combos'
 import { getSalesCountByProduct } from './orders'
 import { getVariantsByProduct } from './variants'
-import { getMinOrderAmount, getSetting } from './settings'
-import { readTerjualChannelLain } from './terjual-channel-lain'
-import { mergeSoldCounts, saklarNyala, SAKLAR_TERJUAL_CHANNEL_LAIN } from '@/lib/sold-display'
+import { getMinOrderAmount } from './settings'
+import { mergeSoldCounts, type TerjualChannelLain } from '@/lib/sold-display'
+import terjualChannelLain from '@/data/terjual-channel-lain.json'
 import type { Product, CatalogCardProduct } from '@/types/product'
 
 // Durasi cache storefront (detik). Data e-commerce tak berubah tiap detik; 30s cukup segar.
@@ -52,21 +52,16 @@ export const getCachedSalesCountByProduct = unstable_cache(
 )
 
 // Angka "N terjual" yang TAMPIL di kartu & detail produk: website, ditambah penjualan channel lain
-// bila saklar tampilkan_terjual_channel_lain nyala (lib/sold-display.ts). JANGAN dipakai untuk
-// mengurutkan atau melaporkan — itu tetap getCachedSalesCountByProduct (website saja).
-// Saklar diubah lewat SQL (tanpa revalidateTag), jadi perubahannya tampil saat cache 30 dtk habis.
-export const getCachedDisplaySoldCounts = unstable_cache(
-  async () => {
-    const [website, saklar] = await Promise.all([
-      getSalesCountByProduct(),
-      getSetting(SAKLAR_TERJUAL_CHANNEL_LAIN),
-    ])
-    const nyala = saklarNyala(saklar)
-    return mergeSoldCounts(website, nyala ? await readTerjualChannelLain() : {}, nyala)
-  },
-  ['storefront-sales-display'],
-  { revalidate: REVALIDATE, tags: ['sales', 'settings'] },
-)
+// bila saklar di src/data/terjual-channel-lain.json nyala (lib/sold-display.ts). JANGAN dipakai
+// untuk mengurutkan atau melaporkan — itu tetap getCachedSalesCountByProduct (website saja).
+// Datanya ikut ter-bundle di kode: berubah hanya lewat deploy, jadi tak perlu cache sendiri — cukup
+// menyusun dua bacaan yang sudah ber-cache.
+export async function getCachedDisplaySoldCounts(): Promise<Record<string, number>> {
+  const data = terjualChannelLain as TerjualChannelLain
+  if (data.tampilkan !== true) return getCachedSalesCountByProduct()
+  const [website, products] = await Promise.all([getCachedSalesCountByProduct(), getCachedProducts()])
+  return mergeSoldCounts(website, data, products)
+}
 
 // Minimum total belanja (store_settings). Jarang berubah tapi dibaca di tiap kunjungan
 // keranjang/checkout → cache + tag 'settings' (di-invalidasi saat admin menyimpan pengaturan).
