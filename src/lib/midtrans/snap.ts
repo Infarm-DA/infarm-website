@@ -80,9 +80,12 @@ export function buildItemDetails(order: Order): SnapItem[] | undefined {
   for (const it of order.items ?? []) {
     if (!(it.price > 0)) continue
     const nama = it.variantName ? `${it.name} (${it.variantName})` : it.name
-    let id = cut50(it.variantId || it.productId)
+    // SKU tampil sebagai "Product ID" di dashboard Midtrans — itu yang dicari FAT/CS dan gudang,
+    // bukan UUID database. Pesanan dengan produk tanpa SKU jatuh ke id varian/produk.
+    const dasar = it.sku?.trim() || it.variantId || it.productId
+    let id = cut50(dasar)
     // id ganda (produk yang sama di dua baris, mis. dari paket) diberi akhiran supaya tetap unik.
-    for (let n = 2; dipakai.has(id); n++) id = cut50(`${it.variantId || it.productId}-${n}`)
+    for (let n = 2; dipakai.has(id); n++) id = cut50(`${dasar}-${n}`)
     dipakai.add(id)
     lines.push({ id, name: cut50(nama || 'Produk'), price: it.price, quantity: it.quantity })
   }

@@ -16,6 +16,7 @@ export type OrderItem = {
   variantId?: string | null // varian produk yang dipilih (null bila produk tak bervarian)
   comboId?: string | null // paket asal baris ini → order_items.combo_id (dasar laporan penjualan combo)
   variantName?: string // nama varian di-resolve saat baca (mis. "50 Biji") — untuk tampilan invoice
+  sku?: string // di-resolve saat baca: SKU varian bila ada, selain itu SKU produk (id item Midtrans)
 }
 
 // Status pembayaran pesanan (app-facing). DB: PENDING→Menunggu, PAID→Lunas, FAILED→Gagal.

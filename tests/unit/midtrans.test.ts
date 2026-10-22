@@ -211,6 +211,17 @@ describe('buildItemDetails', () => {
     expect(lines.reduce((a, l) => a + l.price * l.quantity, 0)).toBe(90000)
   })
 
+  it('id item = SKU bila ada (SKU varian/produk), selain itu id produk', () => {
+    const o = mk({
+      totalAmount: 30000,
+      items: [
+        { productId: 'p1', sku: 'INF-NUT-ABMIX', name: 'Nutrisi', quantity: 1, price: 10000 },
+        { productId: 'p2', name: 'Tanpa SKU', quantity: 1, price: 20000 },
+      ] as Order['items'],
+    })
+    expect(buildItemDetails(o)!.map((l) => l.id)).toEqual(['INF-NUT-ABMIX', 'p2'])
+  })
+
   it('jumlah selisih Rp1 dari total → undefined (tidak dikirim sama sekali)', () => {
     const o = mk({ totalAmount: 50001, shippingCost: 0, items: [{ productId: 'p1', name: 'X', quantity: 1, price: 50000 }] as Order['items'] })
     expect(buildItemDetails(o)).toBeUndefined()

@@ -240,7 +240,7 @@ function generateInvoiceNumber(): string {
 }
 
 // Info produk yang di-resolve saat baca order (order_items hanya simpan id/harga/qty).
-type ResolvedProduct = { name: string; imageUrl: string }
+type ResolvedProduct = { name: string; imageUrl: string; sku?: string }
 
 // Mengambil nama + foto produk untuk sekumpulan product_id (order_items tak menyimpannya).
 // Hanya query id ber-format UUID (produk OMS); id dummy dilewati (fallback nama/foto generik).
@@ -251,24 +251,25 @@ async function resolveProductInfo(
   const ids = [...new Set(productIds)].filter((id) => UUID_RE.test(id))
   const map = new Map<string, ResolvedProduct>()
   if (ids.length === 0) return map
-  const { data } = await supabase.from('products').select('id, name, image_url').in('id', ids)
-  for (const p of (data as { id: string; name: string; image_url: string | null }[] | null) ?? []) {
-    map.set(p.id, { name: p.name, imageUrl: p.image_url ?? '' })
+  const { data } = await supabase.from('products').select('id, name, image_url, sku').in('id', ids)
+  for (const p of (data as { id: string; name: string; image_url: string | null; sku: string | null }[] | null) ?? []) {
+    map.set(p.id, { name: p.name, imageUrl: p.image_url ?? '', ...(p.sku ? { sku: p.sku } : {}) })
   }
   return map
 }
 
-// Mengambil nama varian untuk sekumpulan variant_id (order_items hanya simpan id). Map id→nama_varian.
+// Mengambil nama + SKU varian untuk sekumpulan variant_id (order_items hanya simpan id).
+type ResolvedVariant = { name: string; sku?: string }
 async function resolveVariantNames(
   supabase: ReturnType<typeof createAdminClient>,
   variantIds: (string | null | undefined)[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, ResolvedVariant>> {
   const ids = [...new Set(variantIds)].filter((id): id is string => Boolean(id) && UUID_RE.test(id as string))
-  const map = new Map<string, string>()
+  const map = new Map<string, ResolvedVariant>()
   if (ids.length === 0) return map
-  const { data } = await supabase.from('product_variants').select('id, nama_varian').in('id', ids)
-  for (const v of (data as { id: string; nama_varian: string }[] | null) ?? []) {
-    map.set(v.id, v.nama_varian)
+  const { data } = await supabase.from('product_variants').select('id, nama_varian, sku').in('id', ids)
+  for (const v of (data as { id: string; nama_varian: string; sku: string | null }[] | null) ?? []) {
+    map.set(v.id, { name: v.nama_varian, ...(v.sku ? { sku: v.sku } : {}) })
   }
   return map
 }
@@ -277,7 +278,7 @@ async function resolveVariantNames(
 function itemRowToItem(
   row: OrderItemRow,
   info: Map<string, ResolvedProduct>,
-  variantInfo?: Map<string, string>,
+  variantInfo?: Map<string, ResolvedVariant>,
 ): OrderItem {
   const resolved = info.get(row.product_id)
   const item: OrderItem = {
@@ -287,13 +288,16 @@ function itemRowToItem(
     price: row.price_at_purchase,
   }
   if (resolved?.imageUrl) item.imageUrl = resolved.imageUrl
+  if (resolved?.sku) item.sku = resolved.sku
   if (row.is_promo_item) item.isPromoItem = true
   if (row.promotion_id) item.promotionId = row.promotion_id
   if (row.combo_id) item.comboId = row.combo_id
   if (row.variant_id) {
     item.variantId = row.variant_id
-    const vname = variantInfo?.get(row.variant_id)
-    if (vname) item.variantName = vname
+    const variant = variantInfo?.get(row.variant_id)
+    if (variant?.name) item.variantName = variant.name
+    // SKU varian lebih spesifik daripada SKU produk induknya.
+    if (variant?.sku) item.sku = variant.sku
   }
   return item
 }
