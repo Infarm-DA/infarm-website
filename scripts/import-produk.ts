@@ -14,7 +14,7 @@
 // dikirim belakangan dengan --foto-saja. Foto dikenali dari folder per SKU ("BCA-BNCS-SLIMBEEN/…
 // - Slide 1.png", "… S1.png") atau dari nama berkas ("SKU.jpg", "SKU_2.jpg") — lib/product-import/
 // plan.ts → parsePhotoName/matchPhotos. ZIP yang sama aman dijalankan ulang: produk yang sudah
-// berfoto dilewati kecuali --timpa (semua) atau --timpa=SKU (produk tertentu). Lebih dari 9 slide →
+// berfoto dilewati kecuali --timpa (semua) atau --timpa=SKU (produk tertentu). Lebih dari 12 slide →
 // 12 pertama dipasang, sisanya dicatat di laporan.
 //
 // Tanpa --simpan skrip HANYA memeriksa (spreadsheet, foto, SKU ganda di database) dan tidak
