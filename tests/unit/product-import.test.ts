@@ -14,6 +14,7 @@ import {
   parseWholeNumber,
   PLACEHOLDER_IMAGE,
   planPhotoUpdates,
+  skuMatchesAny,
   resolveCategory,
 } from '@/lib/product-import/plan'
 import { parseCsv, parseXlsx, readSheet } from '@/lib/product-import/sheet-reader'
@@ -250,6 +251,38 @@ describe('matchPhotos', () => {
   })
 })
 
+describe('skuMatchesAny (--kecuali)', () => {
+  it('pola * dan SKU persis, tanpa peduli huruf besar', () => {
+    const pola = ['NT-POC-*', 'pkt-poc*', 'BNH-001']
+    expect(skuMatchesAny('NT-POC-BUAH1L', pola)).toBe(true)
+    expect(skuMatchesAny('PKT-POCCABAI100-EXPERT100', pola)).toBe(true)
+    expect(skuMatchesAny('BNH-001', pola)).toBe(true)
+    expect(skuMatchesAny('BNH-0012', pola)).toBe(false)
+    expect(skuMatchesAny('BCA-TMT-ROSMATO', pola)).toBe(false)
+    expect(skuMatchesAny('NT-POC-X', [])).toBe(false)
+  })
+})
+
+describe('salinan "(1)" dari Drive', () => {
+  it('parsePhotoName membuang akhiran (n) dan menandainya salinan', () => {
+    expect(parsePhotoName('BCA-TMN-BABYCUKE S8(1).png')).toEqual({ sku: 'BCA-TMN-BABYCUKE', order: 8, copy: true })
+    expect(parsePhotoName('BCA-X - Slide 2 (3).png')).toEqual({ sku: 'BCA-X', order: 2, copy: true })
+  })
+
+  it('salinan dilewati bila aslinya ada (urutan berkas apa pun); salinan tanpa asli tetap dipakai', () => {
+    const f = (name: string) => ({ name, folder: 'BCA-TMN-BABYCUKE' })
+    const a = matchPhotos([f('BCA-TMN-BABYCUKE S8(1).png'), f('BCA-TMN-BABYCUKE S8.png'), f('BCA-TMN-BABYCUKE S1.png')], ['BCA-TMN-BABYCUKE'])
+    const b = matchPhotos([f('BCA-TMN-BABYCUKE S8.png'), f('BCA-TMN-BABYCUKE S8(1).png'), f('BCA-TMN-BABYCUKE S1.png')], ['BCA-TMN-BABYCUKE'])
+    for (const m of [a, b]) {
+      expect(m.issues).toEqual([])
+      expect(m.bySku.get('BCA-TMN-BABYCUKE')).toEqual(['BCA-TMN-BABYCUKE S1.png', 'BCA-TMN-BABYCUKE S8.png'])
+      expect(m.warnings[0].message).toContain('S8(1).png dilewati')
+    }
+    const c = matchPhotos([f('BCA-TMN-BABYCUKE S3(1).png')], ['BCA-TMN-BABYCUKE'])
+    expect(c.bySku.get('BCA-TMN-BABYCUKE')).toEqual(['BCA-TMN-BABYCUKE S3(1).png'])
+  })
+})
+
 describe('parsePhotoName', () => {
   it.each([
     ['BCA-BNCS-SLIMBEEN - Slide 1.png', 'BCA-BNCS-SLIMBEEN', 1],
@@ -264,7 +297,7 @@ describe('parsePhotoName', () => {
     ['S5.png', '', 5],
     ['6.png', '', 6],
   ])('%s → %s urutan %i', (name, sku, order) => {
-    expect(parsePhotoName(name)).toEqual({ sku, order })
+    expect(parsePhotoName(name)).toEqual({ sku, order, copy: false })
   })
 })
 

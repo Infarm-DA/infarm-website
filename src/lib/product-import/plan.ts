@@ -323,14 +323,20 @@ export function isPhotoName(name: string): boolean {
 //   "Slide 2.png", "S2.png", "2.png"     → (tanpa SKU, ikut nama foldernya), 2
 // Pola "S<angka>" mensyaratkan spasi sebelum S supaya SKU yang berakhiran "-S1" tak terbaca
 // sebagai nomor slide.
-export function parsePhotoName(name: string): { sku: string; order: number } {
-  const stem = name.slice(0, name.lastIndexOf('.')).trim().replace(/\s+/g, ' ').toUpperCase()
+//
+// Akhiran salinan "(1)", "(2)" (Drive/Windows saat berkas yang sama diunggah dua kali, mis.
+// "BCA-TMN-BABYCUKE S8(1).png" 23 Okt 2026) dibuang dulu dan ditandai `copy` — salinan dilewati
+// bila aslinya ada (matchPhotos).
+export function parsePhotoName(name: string): { sku: string; order: number; copy: boolean } {
+  let stem = name.slice(0, name.lastIndexOf('.')).trim().replace(/\s+/g, ' ').toUpperCase()
+  const copy = /\s?\(\d+\)$/.test(stem)
+  if (copy) stem = stem.replace(/\s?\(\d+\)$/, '').trim()
   const m =
     stem.match(/^(?:(.+?)\s*-?\s*)?SLIDE\s?(\d+)$/) ??
     stem.match(/^(?:(.+?)\s)?S\s?(\d+)$/) ??
     stem.match(/^(.+?)_(\d+)$/) ??
     stem.match(/^()(\d+)$/)
-  return m ? { sku: (m[1] ?? '').trim(), order: Number(m[2]) } : { sku: stem, order: 1 }
+  return m ? { sku: (m[1] ?? '').trim(), order: Number(m[2]), copy } : { sku: stem, order: 1, copy }
 }
 
 // `reportMissing`: catat SKU yang tak punya foto sama sekali. Dimatikan di mode --foto-saja, di mana
@@ -344,6 +350,7 @@ export function matchPhotos(files: PhotoFile[], productSkus: string[], opts: { r
   const skus = new Set(productSkus.map((s) => s.toUpperCase()))
   const slots = new Map<string, Map<number, string>>() // SKU → (urutan → id berkas)
   const labels = new Map<string, string>() // id berkas → nama untuk laporan
+  const copies = new Set<string>() // id berkas yang bertanda salinan "(1)"
   const issues: ImportIssue[] = []
   const warnings: ImportIssue[] = []
   const unmatched: string[] = []
@@ -370,8 +377,16 @@ export function matchPhotos(files: PhotoFile[], productSkus: string[], opts: { r
       continue
     }
     const map = slots.get(sku) ?? new Map<number, string>()
+    if (parsed.copy) copies.add(id)
     const existing = map.get(parsed.order)
     if (existing) {
+      // Salinan "(1)" kalah dari aslinya — bukan kesalahan, cukup dicatat.
+      if (copies.has(id) !== copies.has(existing)) {
+        const [kept, dropped] = copies.has(id) ? [existing, id] : [id, existing]
+        map.set(parsed.order, kept)
+        warnings.push({ sku, message: `Salinan ${labels.get(dropped)} dilewati; dipakai ${labels.get(kept)}.` })
+        continue
+      }
       issues.push({ sku, message: `Dua foto untuk urutan ${parsed.order}: ${labels.get(existing)} dan ${label}. Hapus salah satu.` })
       continue
     }
@@ -413,6 +428,23 @@ export function matchPhotos(files: PhotoFile[], productSkus: string[], opts: { r
   }
 
   return { bySku, issues, warnings, unmatched, overflow }
+}
+
+// === --kecuali: SKU yang sengaja ditahan ===
+
+// Pola SKU dari --kecuali=NT-POC-*,PKT-POC*,BNH-001. `*` = karakter apa pun (boleh kosong);
+// huruf besar/kecil diabaikan. Dipakai untuk menahan sekelompok produk yang belum diputuskan
+// (mis. POC 23 Okt 2026) tanpa harus menghapus barisnya dari spreadsheet tim sales.
+export function skuMatchesAny(sku: string, patterns: string[]): boolean {
+  const s = sku.toUpperCase()
+  return patterns.some((p) => {
+    const body = p
+      .toUpperCase()
+      .split('*')
+      .map((x) => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+      .join('.*')
+    return new RegExp(`^${body}$`).test(s)
+  })
 }
 
 // === Mode --foto-saja: foto susulan untuk produk yang SUDAH ada ===

@@ -6,6 +6,7 @@
 //   npm run impor-produk -- "<paket.zip | folder | produk.csv | produk.xlsx>" [masukan lain…]
 //   npm run impor-produk -- "<…>" --simpan            ← benar-benar menyimpan
 //   npm run impor-produk -- "<…>" --simpan --tampilkan  ← produk langsung tampil di toko
+//   npm run impor-produk -- "<…>" --kecuali=NT-POC-*,PKT-POC*   ← tahan SKU tertentu (tak disimpan)
 //   npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa[=SKU1,SKU2]]
 //                                                   ← foto susulan untuk produk yang sudah ada
 //
@@ -44,6 +45,7 @@ import {
   isPhotoName,
   matchPhotos,
   planPhotoUpdates,
+  skuMatchesAny,
   PLACEHOLDER_IMAGE,
   type ExistingProduct,
   type ImportIssue,
@@ -67,6 +69,11 @@ const SAVE = args.includes('--simpan')
 const SHOW = args.includes('--tampilkan')
 const SKIP_INVALID = args.includes('--lewati-salah')
 const PHOTOS_ONLY = args.includes('--foto-saja')
+// --kecuali=NT-POC-*,PKT-POC* = SKU yang ditahan: tak disimpan & kesalahannya tak menghalangi yang lain.
+const EXCLUDE = (args.find((a) => a.startsWith('--kecuali='))?.slice('--kecuali='.length) ?? '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean)
 // --timpa = ganti foto SEMUA produk yang dikirimi foto; --timpa=SKU1,SKU2 = hanya produk itu.
 const OVERWRITE: boolean | Set<string> = (() => {
   const flag = args.find((a) => a === '--timpa' || a.startsWith('--timpa='))
@@ -213,7 +220,15 @@ async function main() {
   say()
 
   // 2. Rencana dari spreadsheet + pencocokan foto
-  const { products, issues } = buildPlan(readSheet(sheet.name, sheet.read()))
+  const plan = buildPlan(readSheet(sheet.name, sheet.read()))
+  // Produk yang ditahan (--kecuali) dipisah SEBELUM pemeriksaan lain: tak disimpan, tak diberi foto,
+  // dan kesalahannya hanya dicatat di bagian "Ditahan" supaya tak menghalangi produk lain.
+  const held = new Map<string, number>() // SKU → jumlah kesalahan
+  const isHeld = (sku: string | undefined) => Boolean(sku) && EXCLUDE.length > 0 && skuMatchesAny(sku!, EXCLUDE)
+  for (const p of plan.products) if (isHeld(p.sku)) held.set(p.sku, held.get(p.sku) ?? 0)
+  for (const i of plan.issues) if (isHeld(i.sku)) held.set(i.sku!, (held.get(i.sku!) ?? 0) + 1)
+  const products = plan.products.filter((p) => !isHeld(p.sku))
+  const issues = plan.issues.filter((i) => !isHeld(i.sku))
   const photos = matchPhotos(
     [...photoEntries.values()].map((e) => ({ name: e.name, folder: e.folder, id: e.source })),
     products.map((p) => p.sku),
@@ -271,6 +286,11 @@ async function main() {
     say(`Kesalahan (${errorCount}) — perbaiki lalu jalankan ulang:`)
     issues.forEach((i) => say(formatIssue(i)))
     for (const list of blocked.values()) list.forEach((i) => say(formatIssue(i)))
+  }
+  if (held.size > 0) {
+    say()
+    say(`Ditahan dengan --kecuali=${EXCLUDE.join(',')} (${held.size} SKU, TIDAK disimpan):`)
+    for (const [sku, n] of [...held].sort()) say(`  - ${sku}${n > 0 ? ` (${n} kesalahan, lihat laporan tanpa --kecuali)` : ' (siap, tapi ditahan)'}`)
   }
   if (photos.warnings.length > 0) {
     say()

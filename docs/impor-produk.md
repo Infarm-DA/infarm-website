@@ -120,6 +120,7 @@ npm run impor-produk -- "C:\Users\...\Impor Produk\Impor 14 Okt-20261014.zip" --
 | `--simpan` | Benar-benar menyimpan |
 | `--tampilkan` | Produk langsung tampil di toko (bawaan: disembunyikan) |
 | `--lewati-salah` | Simpan produk yang siap, lewati yang bermasalah |
+| `--kecuali=NT-POC-*,BNH-001` | Tahan SKU tertentu (boleh pola `*`): tidak disimpan, kesalahannya tidak menghalangi produk lain |
 | `--foto-saja` | Foto susulan untuk produk yang sudah ada (lihat di atas) |
 | `--timpa[=SKU1,SKU2]` | Bersama `--foto-saja`: ganti juga foto produk yang sudah berfoto (semua, atau SKU tertentu) |
 
