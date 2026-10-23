@@ -48,9 +48,9 @@ const pesanan: Order = {
 }
 
 const meta = new Map<string, ProductMeta>([
-  ['prod-1', { sku: 'SPR-2L', category: 'peralatan-berkebun' }],
+  ['prod-1', { sku: 'SPR-2L', category: 'garden-tools' }],
   // prod-2 sengaja tanpa SKU — produk lama yang belum diisi.
-  ['prod-2', { category: 'pot-polybag' }],
+  ['prod-2', { category: 'pot' }],
 ])
 
 describe('buildPurchasePayload', () => {
