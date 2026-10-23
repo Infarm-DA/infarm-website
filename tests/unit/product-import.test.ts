@@ -5,7 +5,16 @@
 
 import { strToU8, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { buildPlan, IMPORT_COLUMNS, matchPhotos, parseWholeNumber, resolveCategory } from '@/lib/product-import/plan'
+import {
+  buildPlan,
+  hasRealPhoto,
+  IMPORT_COLUMNS,
+  matchPhotos,
+  parseWholeNumber,
+  PLACEHOLDER_IMAGE,
+  planPhotoUpdates,
+  resolveCategory,
+} from '@/lib/product-import/plan'
 import { parseCsv, parseXlsx, readSheet } from '@/lib/product-import/sheet-reader'
 
 const HEADER = [...IMPORT_COLUMNS]
@@ -170,17 +179,63 @@ describe('matchPhotos', () => {
     expect(m.bySku.get('BNH-001-2')).toEqual(['BNH-001-2.jpg'])
   })
 
-  it('tanpa foto → kesalahan; foto yatim → dilaporkan; tanpa foto utama → catatan', () => {
+  it('tanpa foto → catatan (bukan kesalahan, produk tetap masuk); foto yatim → dilaporkan; tanpa foto utama → catatan', () => {
     const m = matchPhotos([{ name: 'PPK-010_2.jpg' }, { name: 'LAIN.jpg' }], ['BNH-001', 'PPK-010'])
-    expect(m.issues.map((i) => i.sku)).toEqual(['BNH-001'])
+    expect(m.issues).toEqual([])
     expect(m.unmatched).toEqual(['LAIN.jpg'])
-    expect(m.warnings[0].message).toContain('PPK-010_2.jpg dipakai sebagai foto utama')
+    expect(m.warnings.find((w) => w.sku === 'BNH-001')?.message).toContain('logo Infarm')
+    expect(m.warnings.find((w) => w.sku === 'PPK-010')?.message).toContain('PPK-010_2.jpg dipakai sebagai foto utama')
+    expect(m.bySku.has('BNH-001')).toBe(false)
     expect(m.bySku.get('PPK-010')).toEqual(['PPK-010_2.jpg'])
+  })
+
+  it('reportMissing: false (mode --foto-saja) → SKU tanpa foto tidak dicatat', () => {
+    const m = matchPhotos([{ name: 'BNH-001.jpg' }], ['BNH-001', 'PPK-010', 'LAIN-1'], { reportMissing: false })
+    expect(m.warnings).toEqual([])
+    expect([...m.bySku.keys()]).toEqual(['BNH-001'])
   })
 
   it('dua foto berurutan sama (jpg & png) → kesalahan', () => {
     const m = matchPhotos([{ name: 'BNH-001.jpg' }, { name: 'BNH-001.png' }], ['BNH-001'])
     expect(m.issues[0].message).toContain('Dua foto untuk urutan yang sama')
+  })
+})
+
+describe('planPhotoUpdates (mode --foto-saja)', () => {
+  const db = [
+    { id: 'a', sku: 'BNH-001', image_url: PLACEHOLDER_IMAGE, images: [] },
+    { id: 'b', sku: 'PPK-010', image_url: 'https://x.supabase.co/storage/v1/object/public/product-images/products/1.webp', images: ['https://x/1.webp'] },
+    { id: 'c', sku: 'LAMA-1', image_url: 'https://x/lama.webp', images: null },
+  ]
+  const bySku = new Map([
+    ['BNH-001', ['BNH-001.jpg', 'BNH-001_2.jpg']],
+    ['PPK-010', ['PPK-010.jpg']],
+    ['LAMA-1', ['LAMA-1.jpg']],
+  ])
+
+  it('produk berlogo Infarm diberi foto; yang sudah berfoto dilewati', () => {
+    const { updates, skipped } = planPhotoUpdates(bySku, db, false)
+    expect(updates).toEqual([{ id: 'a', sku: 'BNH-001', files: ['BNH-001.jpg', 'BNH-001_2.jpg'], replacing: false }])
+    expect(skipped.map((s) => s.sku)).toEqual(['PPK-010', 'LAMA-1'])
+    expect(skipped[0].message).toContain('--timpa')
+  })
+
+  it('--timpa → foto lama ikut diganti', () => {
+    const { updates, skipped } = planPhotoUpdates(bySku, db, true)
+    expect(updates.map((u) => [u.sku, u.replacing])).toEqual([
+      ['BNH-001', false],
+      ['PPK-010', true],
+      ['LAMA-1', true],
+    ])
+    expect(skipped).toEqual([])
+  })
+
+  it('hasRealPhoto: logo Infarm / kosong = belum berfoto', () => {
+    expect(hasRealPhoto({ image_url: PLACEHOLDER_IMAGE, images: [] })).toBe(false)
+    expect(hasRealPhoto({ image_url: null, images: null })).toBe(false)
+    expect(hasRealPhoto({ image_url: '  ', images: [] })).toBe(false)
+    expect(hasRealPhoto({ image_url: 'https://x/a.webp', images: [] })).toBe(true)
+    expect(hasRealPhoto({ image_url: PLACEHOLDER_IMAGE, images: ['https://x/a.webp'] })).toBe(true)
   })
 })
 

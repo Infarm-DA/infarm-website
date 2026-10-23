@@ -6,6 +6,12 @@
 //   npm run impor-produk -- "<paket.zip | folder | produk.csv | produk.xlsx>" [masukan lain…]
 //   npm run impor-produk -- "<…>" --simpan            ← benar-benar menyimpan
 //   npm run impor-produk -- "<…>" --simpan --tampilkan  ← produk langsung tampil di toko
+//   npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa]
+//                                                   ← foto susulan untuk produk yang sudah ada
+//
+// Foto boleh menyusul: produk tanpa foto disimpan dengan logo Infarm sebagai foto, lalu fotonya
+// dikirim belakangan dengan --foto-saja (nama berkas = SKU, aturan sama). Produk yang sudah berfoto
+// dilewati kecuali --timpa.
 //
 // Tanpa --simpan skrip HANYA memeriksa (spreadsheet, foto, SKU ganda di database) dan tidak
 // mengubah apa pun. Laporan ditulis ke layar dan ke berkas laporan-impor-*.txt di samping masukan
@@ -30,7 +36,16 @@ import { basename, dirname, extname, join, resolve } from 'node:path'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { unzipSync } from 'fflate'
 import sharp from 'sharp'
-import { buildPlan, isPhotoName, matchPhotos, type ImportIssue, type PlannedProduct } from '@/lib/product-import/plan'
+import {
+  buildPlan,
+  isPhotoName,
+  matchPhotos,
+  planPhotoUpdates,
+  PLACEHOLDER_IMAGE,
+  type ExistingProduct,
+  type ImportIssue,
+  type PlannedProduct,
+} from '@/lib/product-import/plan'
 import { readSheet } from '@/lib/product-import/sheet-reader'
 
 const BUCKET = 'product-images'
@@ -46,6 +61,8 @@ const args = process.argv.slice(2)
 const SAVE = args.includes('--simpan')
 const SHOW = args.includes('--tampilkan')
 const SKIP_INVALID = args.includes('--lewati-salah')
+const PHOTOS_ONLY = args.includes('--foto-saja')
+const OVERWRITE = args.includes('--timpa')
 const inputs = args.filter((a) => !a.startsWith('--'))
 
 // === Laporan ===
@@ -105,8 +122,10 @@ async function processPhoto(bytes: Uint8Array): Promise<Buffer> {
 async function main() {
   if (inputs.length === 0) {
     console.log('Pemakaian: npm run impor-produk -- "<paket.zip | folder | produk.csv>" [--simpan] [--tampilkan]')
+    console.log('           npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa]')
     process.exit(1)
   }
+  if (PHOTOS_ONLY) return photosOnly()
 
   say(`Impor produk — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
   say(SAVE ? `Mode: SIMPAN (produk ${SHOW ? 'langsung tampil' : 'disembunyikan'} di toko)` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
@@ -195,7 +214,8 @@ async function main() {
   say(`Produk siap: ${ready.length} · bermasalah: ${problemKeys.size}`)
   for (const p of ready) {
     const v = p.variants.length > 0 ? `${p.variants.length} varian` : 'tanpa varian'
-    say(`  ✓ ${p.sku} — ${p.name} (${v}, ${photos.bySku.get(p.sku)?.length ?? 0} foto)`)
+    const n = photos.bySku.get(p.sku)?.length ?? 0
+    say(`  ✓ ${p.sku} — ${p.name} (${v}, ${n > 0 ? `${n} foto` : 'belum ada foto → logo Infarm'})`)
   }
   if (errorCount > 0) {
     say()
@@ -245,22 +265,121 @@ async function main() {
   return finish(saved === ready.length ? 0 : 1)
 }
 
+// === Mode --foto-saja ===
+// Foto susulan untuk produk yang sudah ada di database (mis. hasil impor tanpa foto). Tak ada
+// spreadsheet: SKU dibaca dari nama berkas, dicocokkan dengan products.sku. Hanya image_url &
+// images yang diubah — harga, stok, dan status tampil produk tidak disentuh.
+async function photosOnly() {
+  say(`Foto susulan — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
+  say(SAVE ? `Mode: SIMPAN${OVERWRITE ? ' (foto lama DITIMPA)' : ''}` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
+  say()
+
+  const photoEntries = new Map<string, Entry>()
+  for (const e of inputs.flatMap(collect)) if (isPhotoName(e.name)) photoEntries.set(e.name, e)
+  say(`Foto ditemukan: ${photoEntries.size} berkas`)
+  if (photoEntries.size === 0) {
+    say('❌ Tidak ada foto (.jpg / .jpeg / .png / .webp) di masukan.')
+    return finish(1)
+  }
+
+  loadEnv()
+  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    auth: { persistSession: false },
+  })
+  const { data, error } = await supabase.from('products').select('id, sku, image_url, images').not('sku', 'is', null)
+  if (error) {
+    say(`❌ Gagal membaca database: ${error.message}`)
+    return finish(1)
+  }
+  const existing = (data ?? []) as ExistingProduct[]
+
+  const photos = matchPhotos(
+    [...photoEntries.keys()].map((name) => ({ name })),
+    existing.map((p) => p.sku),
+    { reportMissing: false },
+  )
+  const { updates, skipped } = planPhotoUpdates(photos.bySku, existing, OVERWRITE)
+  const problems: ImportIssue[] = [...photos.issues]
+
+  const processed = new Map<string, Buffer[]>()
+  for (const u of updates) {
+    if (problems.some((i) => i.sku === u.sku)) continue
+    const out: Buffer[] = []
+    try {
+      for (const file of u.files) out.push(await processPhoto(photoEntries.get(file)!.read()))
+      processed.set(u.sku, out)
+    } catch (err) {
+      problems.push({ sku: u.sku, message: `Foto tidak bisa dibaca (${(err as Error).message}). Simpan ulang sebagai JPG/PNG.` })
+    }
+  }
+  const ready = updates.filter((u) => processed.has(u.sku))
+
+  say(`Produk siap diberi foto: ${ready.length}`)
+  for (const u of ready) say(`  ✓ ${u.sku} (${u.files.length} foto${u.replacing ? ', MENGGANTI foto lama' : ''})`)
+  if (problems.length > 0) {
+    say()
+    say(`Kesalahan (${problems.length}):`)
+    problems.forEach((i) => say(formatIssue(i)))
+  }
+  if (skipped.length > 0 || photos.warnings.length > 0) {
+    say()
+    say('Catatan:')
+    ;[...skipped, ...photos.warnings].forEach((i) => say(formatIssue(i)))
+  }
+  if (photos.unmatched.length > 0) {
+    say()
+    say(`Foto yang tidak cocok dengan SKU produk mana pun (diabaikan): ${photos.unmatched.join(', ')}`)
+  }
+
+  if (!SAVE) {
+    say()
+    say(ready.length > 0 ? 'Jalankan ulang dengan --simpan untuk memasang fotonya.' : 'Tidak ada foto yang bisa dipasang.')
+    return finish(problems.length === 0 ? 0 : 1)
+  }
+
+  say()
+  let saved = 0
+  for (const u of ready) {
+    const uploaded: string[] = []
+    try {
+      const urls = await uploadPhotos(supabase, processed.get(u.sku)!, uploaded)
+      const { error: uErr } = await supabase.from('products').update({ image_url: urls[0], images: urls } as never).eq('id', u.id)
+      if (uErr) throw new Error(`simpan foto: ${uErr.message}`)
+      saved++
+      say(`  ✓ foto terpasang ${u.sku}`)
+    } catch (err) {
+      if (uploaded.length > 0) await supabase.storage.from(BUCKET).remove(uploaded)
+      say(`  ✗ gagal ${u.sku}: ${(err as Error).message} (dibatalkan, foto lama tetap)`)
+    }
+  }
+  say()
+  say(`Selesai: foto terpasang di ${saved} dari ${ready.length} produk.`)
+  return finish(saved === ready.length && problems.length === 0 ? 0 : 1)
+}
+
 type Supabase = SupabaseClient
+
+// Mengunggah foto hasil olahan ke Storage. Path yang sudah terunggah dicatat ke `uploaded` supaya
+// pemanggil bisa menghapusnya bila langkah berikutnya gagal.
+async function uploadPhotos(supabase: Supabase, photos: Buffer[], uploaded: string[]): Promise<string[]> {
+  const urls: string[] = []
+  for (const photo of photos) {
+    const path = `${FOLDER}/${randomUUID()}.webp`
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .upload(path, photo, { contentType: 'image/webp', upsert: false, cacheControl: CACHE_SECONDS })
+    if (error) throw new Error(`unggah foto: ${error.message}`)
+    uploaded.push(path)
+    urls.push(supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl)
+  }
+  return urls
+}
 
 async function saveProduct(supabase: Supabase, p: PlannedProduct, photos: Buffer[], warehouseId: string | undefined) {
   const uploaded: string[] = []
   let productId: string | null = null
   try {
-    const urls: string[] = []
-    for (const photo of photos) {
-      const path = `${FOLDER}/${randomUUID()}.webp`
-      const { error } = await supabase.storage
-        .from(BUCKET)
-        .upload(path, photo, { contentType: 'image/webp', upsert: false, cacheControl: CACHE_SECONDS })
-      if (error) throw new Error(`unggah foto: ${error.message}`)
-      uploaded.push(path)
-      urls.push(supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl)
-    }
+    const urls = await uploadPhotos(supabase, photos, uploaded)
 
     const { data: product, error: pErr } = await supabase
       .from('products')
@@ -268,7 +387,8 @@ async function saveProduct(supabase: Supabase, p: PlannedProduct, photos: Buffer
         name: p.name,
         original_price: p.originalPrice ?? p.price,
         promo_price: p.price,
-        image_url: urls[0],
+        // Tanpa foto → logo Infarm & galeri kosong, sama dengan produk tanpa foto dari OMS.
+        image_url: urls[0] ?? PLACEHOLDER_IMAGE,
         images: urls,
         category: p.category,
         badge: 'Baru',

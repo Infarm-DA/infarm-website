@@ -22,6 +22,11 @@
 // hubung (SKU_REGEX) — `BNH-001-2.jpg` tak bisa dibedakan dari foto produk ber-SKU `BNH-001-2`,
 // sedangkan `BNH-001_2.jpg` tak mungkin rancu.
 //
+// Foto BOLEH menyusul (keputusan pemilik 2026-10-23: tim sales mengunggah spreadsheet dulu, KV/foto
+// belakangan). Produk tanpa foto tetap disimpan dengan logo Infarm sebagai foto — gambar yang sama
+// dengan produk tanpa foto dari OMS — lalu fotonya diunggah massal lewat mode `--foto-saja`
+// (planPhotoUpdates di bawah) atau satu per satu di OMS → Produk → Edit.
+//
 // Aturan nilai mengikuti form OMS (lib/product-validation.ts) supaya produk hasil impor tak bisa
 // berbeda dari produk yang dibuat lewat OMS.
 
@@ -60,6 +65,9 @@ const PRODUCT_LEVEL: Column[] = ['nama_produk', 'kategori', 'deskripsi', 'berat_
 
 export const VARIANT_NAME_MAX = 100
 export const PHOTO_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
+// Logo Infarm untuk produk yang belum punya foto. Sama dengan bawaan saveProduct()
+// (lib/mock-db/products.ts) saat produk dibuat di OMS tanpa foto.
+export const PLACEHOLDER_IMAGE = '/images/product-placeholder.png'
 
 export type ImportIssue = {
   row?: number // nomor baris spreadsheet (baris judul = 1)
@@ -301,7 +309,10 @@ export function isPhotoName(name: string): boolean {
   return PHOTO_EXTENSIONS.includes(ext)
 }
 
-export function matchPhotos(files: PhotoFile[], productSkus: string[]): PhotoMatch {
+// `reportMissing`: catat SKU yang tak punya foto sama sekali. Dimatikan di mode --foto-saja, di mana
+// daftar SKU adalah SELURUH produk di database dan wajar sebagian besar tak ikut dikirimi foto.
+export function matchPhotos(files: PhotoFile[], productSkus: string[], opts: { reportMissing?: boolean } = {}): PhotoMatch {
+  const reportMissing = opts.reportMissing ?? true
   const skus = new Set(productSkus.map((s) => s.toUpperCase()))
   const slots = new Map<string, Map<number, string>>() // SKU → (urutan → berkas)
   const issues: ImportIssue[] = []
@@ -332,7 +343,13 @@ export function matchPhotos(files: PhotoFile[], productSkus: string[]): PhotoMat
   for (const sku of skus) {
     const map = slots.get(sku)
     if (!map || map.size === 0) {
-      issues.push({ sku, message: `Tidak ada foto. Beri nama berkas ${sku}.jpg (foto utama) dan ${sku}_2.jpg dst. (galeri).` })
+      // Bukan kesalahan: produk tetap masuk dengan logo Infarm, fotonya menyusul.
+      if (reportMissing) {
+        warnings.push({
+          sku,
+          message: `Belum ada foto — tampil dengan logo Infarm. Susulkan ${sku}.jpg lewat mode --foto-saja atau OMS → Produk → Edit.`,
+        })
+      }
       continue
     }
     const ordered = [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, name]) => name)
@@ -349,4 +366,41 @@ export function matchPhotos(files: PhotoFile[], productSkus: string[]): PhotoMat
   }
 
   return { bySku, issues, warnings, unmatched }
+}
+
+// === Mode --foto-saja: foto susulan untuk produk yang SUDAH ada ===
+
+export type ExistingProduct = { id: string; sku: string; image_url: string | null; images: string[] | null }
+
+export type PhotoUpdate = { id: string; sku: string; files: string[]; replacing: boolean }
+
+// Produk dianggap sudah berfoto bila galerinya berisi, atau foto utamanya bukan logo Infarm.
+export function hasRealPhoto(p: Pick<ExistingProduct, 'image_url' | 'images'>): boolean {
+  if ((p.images ?? []).length > 0) return true
+  const url = p.image_url?.trim()
+  return Boolean(url) && url !== PLACEHOLDER_IMAGE
+}
+
+// Memasangkan foto yang dikirim dengan produk di database (per SKU produk). Produk yang sudah
+// berfoto DILEWATI kecuali `overwrite` — mengganti foto yang sudah tampil di toko harus disengaja,
+// bukan efek samping folder foto yang tercampur.
+export function planPhotoUpdates(
+  bySku: Map<string, string[]>,
+  existing: ExistingProduct[],
+  overwrite: boolean,
+): { updates: PhotoUpdate[]; skipped: ImportIssue[] } {
+  const bySkuDb = new Map(existing.map((p) => [p.sku.toUpperCase(), p]))
+  const updates: PhotoUpdate[] = []
+  const skipped: ImportIssue[] = []
+  for (const [sku, files] of bySku) {
+    const p = bySkuDb.get(sku)
+    if (!p) continue // tak mungkin: SKU berasal dari database
+    const replacing = hasRealPhoto(p)
+    if (replacing && !overwrite) {
+      skipped.push({ sku, message: 'Sudah punya foto — dilewati. Tambahkan --timpa untuk mengganti fotonya.' })
+      continue
+    }
+    updates.push({ id: p.id, sku, files, replacing })
+  }
+  return { updates, skipped }
 }

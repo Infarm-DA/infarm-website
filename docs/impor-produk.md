@@ -59,6 +59,28 @@ Nama berkas = SKU produk. Format JPG, PNG, atau WEBP; ukuran bebas (dikecilkan o
 Pemisah galeri **garis bawah** (`_`), bukan tanda hubung — `BNH-001-2` bisa saja SKU produk lain.
 Huruf besar/kecil tidak berpengaruh. Varian tidak punya foto sendiri.
 
+**Foto boleh menyusul.** Produk tanpa foto tetap disimpan dan tampil dengan **logo Infarm** (gambar
+yang sama dengan produk tanpa foto dari OMS). Laporan pemeriksaan menandainya "belum ada foto → logo
+Infarm". Begitu KV/foto siap, kirim lewat mode foto susulan di bawah.
+
+### Foto susulan (`--foto-saja`)
+
+Folder/ZIP berisi foto saja — tanpa spreadsheet. Nama berkas tetap `SKU.jpg`, `SKU_2.jpg`, … dan
+dicocokkan dengan produk yang **sudah ada** di database.
+
+```bash
+# 1. Periksa
+npm run impor-produk -- "C:\Users\...\Foto Susulan 30 Okt.zip" --foto-saja
+
+# 2. Pasang foto
+npm run impor-produk -- "C:\Users\...\Foto Susulan 30 Okt.zip" --foto-saja --simpan
+```
+
+- Hanya foto yang diubah; harga, stok, dan status tampil produk tidak disentuh.
+- Produk yang **sudah punya foto** dilewati. Tambahkan `--timpa` bila memang ingin menggantinya.
+- Foto yang SKU-nya tak ada di database dilaporkan dan diabaikan.
+- Satu per satu juga bisa: OMS → Produk → Edit → unggah foto.
+
 ## Menjalankan (admin)
 
 Dari folder repo, di terminal VS Code. Masukan boleh ZIP unduhan Drive, folder, atau berkas
@@ -77,6 +99,8 @@ npm run impor-produk -- "C:\Users\...\Impor Produk\Impor 14 Okt-20261014.zip" --
 | `--simpan` | Benar-benar menyimpan |
 | `--tampilkan` | Produk langsung tampil di toko (bawaan: disembunyikan) |
 | `--lewati-salah` | Simpan produk yang siap, lewati yang bermasalah |
+| `--foto-saja` | Foto susulan untuk produk yang sudah ada (lihat di atas) |
+| `--timpa` | Bersama `--foto-saja`: ganti juga foto produk yang sudah berfoto |
 
 Laporan juga ditulis ke `laporan-impor-<tanggal>.txt` di samping masukan — bisa diteruskan apa adanya
 ke tim sales. Produk muncul di toko ±1 menit setelah ditampilkan (cache storefront).
