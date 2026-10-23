@@ -38,6 +38,7 @@ import {
   ACCEPTED_IMAGE_ACCEPT,
   NAME_MAX,
   DESC_MAX,
+  MAX_PRODUCT_IMAGES,
 } from '@/lib/product-validation'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import type { ProductCategory, StoredProduct } from '@/types/product'
@@ -58,7 +59,7 @@ type Product = {
   berat?: number // berat satuan (GRAM); undefined = belum diisi admin → badge peringatan
   description?: string // deskripsi produk (tampil di halaman detail ecommerce)
   image: string // foto utama (thumbnail tabel) = images[0]
-  images?: string[] // galeri foto (maks 9)
+  images?: string[] // galeri foto (maks MAX_PRODUCT_IMAGES)
   archived: boolean // true = disembunyikan dari ecommerce, tetap ada di OMS
   createdAt?: string // ISO date dari DB; bila kosong, baris tersaring keluar saat filter tanggal aktif
 }
@@ -74,13 +75,13 @@ type EditForm = {
   minOrderQty: number | '' // minimum pembelian (pcs)
   berat: number | '' // berat satuan (gram) — dasar perhitungan ongkir
   description: string // deskripsi produk
-  images: string[] // galeri foto (maks 9); images[0] = foto utama
+  images: string[] // galeri foto (maks MAX_PRODUCT_IMAGES); images[0] = foto utama
 }
 
 // Ambang "stok menipis" = persen dari stok terakhir diisi, per gudang (setelan admin di
 // /oms/dashboard/pengaturan). Sel-sel menipisnya diambil dari GET /api/warehouses/stock/low —
 // fungsi yang sama dengan widget "Stok Rendah" di Dashboard, supaya jumlahnya selalu cocok.
-const MAX_IMAGES = 9 // maksimal foto per produk (sesuai slider detail produk)
+const MAX_IMAGES = MAX_PRODUCT_IMAGES // maksimal foto per produk (sama dengan slider detail produk)
 const PAGE_SIZE = 10 // baris per halaman (sama dengan halaman Pesanan)
 
 // Opsi filter status stok. Ambang batasnya mengikuti setelan admin agar konsisten dengan
@@ -638,7 +639,7 @@ function ProductsContent() {
     }
   }
 
-  // Menambahkan satu/lebih foto ke galeri (data URL), dibatasi maks 9
+  // Menambahkan satu/lebih foto ke galeri (data URL), dibatasi MAX_IMAGES
   function handleEditImage(fileList: FileList | null) {
     if (!fileList || !form) return
     const available = MAX_IMAGES - form.images.length
@@ -1417,7 +1418,7 @@ function ProductsContent() {
               Perubahan disimpan permanen &amp; tampil di ecommerce.
             </p>
 
-            {/* Galeri foto (maks 9). Foto pertama = foto utama. */}
+            {/* Galeri foto (maks MAX_IMAGES). Foto pertama = foto utama. */}
             <div className="mt-4">
               <label className="mb-1.5 block text-sm font-medium text-gray-700">
                 Foto Produk <span className="font-normal text-gray-400">(maks {MAX_IMAGES}, foto pertama = utama)</span>
@@ -1449,7 +1450,7 @@ function ProductsContent() {
                     </button>
                   </div>
                 ))}
-                {/* Tombol tambah foto (muncul selama < 9 foto) */}
+                {/* Tombol tambah foto (muncul selama < MAX_IMAGES foto) */}
                 {form.images.length < MAX_IMAGES && (
                   <label className="flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 text-gray-400 transition hover:border-emerald-400 hover:bg-emerald-50/40">
                     <span className="text-2xl leading-none">+</span>

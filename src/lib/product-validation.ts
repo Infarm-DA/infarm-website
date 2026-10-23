@@ -27,7 +27,9 @@ export const LOW_PRICE_THRESHOLD = 5_000
 export const SUGGESTED_LINE_TOTAL = 10_000
 // Ambang "stok menipis" kini PERSEN per gudang — lihat src/lib/low-stock.ts
 // (DEFAULT_LOW_STOCK_PERCENT), bukan lagi jumlah pcs di sini.
-export const MAX_PRODUCT_IMAGES = 9 // sesuai slider detail produk & constraint DB
+// 12 sejak 2026-10-23: slide KV benih tim sales sampai S10–S12. Kolom products.images (jsonb) tak
+// punya batas di database; batas ini dipakai form OMS, API produk, impor massal, dan slider toko.
+export const MAX_PRODUCT_IMAGES = 12
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024 // 2MB per file
 export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export const ACCEPTED_IMAGE_ACCEPT = '.jpg,.jpeg,.png,.webp' // untuk atribut input accept

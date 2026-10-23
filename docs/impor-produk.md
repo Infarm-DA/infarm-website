@@ -54,7 +54,7 @@ Nama berkas = SKU produk. Format JPG, PNG, atau WEBP; ukuran bebas (dikecilkan o
 | Berkas | Arti |
 |---|---|
 | `BNH-001.jpg` | Foto utama (tampil di katalog) |
-| `BNH-001_2.jpg`, `BNH-001_3.jpg`, … | Galeri, urut sesuai angka (maks. 9 foto) |
+| `BNH-001_2.jpg`, `BNH-001_3.jpg`, … | Galeri, urut sesuai angka (maks. 12 foto) |
 
 Pemisah galeri **garis bawah** (`_`), bukan tanda hubung — `BNH-001-2` bisa saja SKU produk lain.
 Huruf besar/kecil tidak berpengaruh. Varian tidak punya foto sendiri.
@@ -80,7 +80,7 @@ database. Unduh folder Drive apa adanya sebagai ZIP; tidak perlu mengganti nama 
 
 - Urutan 1 (Slide 1 / S1) = **foto utama** di katalog. Angka diurutkan sebagai angka (S10 setelah S9).
 - **Nama folder harus persis sama dengan SKU di spreadsheet.** Folder yang tak cocok dilaporkan.
-- Lebih dari 9 foto → **9 pertama dipasang**, sisanya dicatat di laporan bagian "Kelebihan foto"
+- Lebih dari 12 foto → **12 pertama dipasang**, sisanya dicatat di laporan bagian "Kelebihan foto"
   (mana yang dipasang dan mana yang tidak).
 - Foto ber-SKU lain di dalam folder SKU (salah taruh) → produk itu tidak diberi foto dan dilaporkan.
 - Foto **lebih dari 25 MB** atau rusak dilewati satu per satu dan dicatat di bagian **"Foto gagal

@@ -1,11 +1,12 @@
 'use client'
 
 // src/components/product/ProductImageSlider.tsx
-// Slider foto produk (maks 9) dengan geser horizontal (scroll-snap) + indikator bulat (dots).
+// Slider foto produk (maks MAX_PRODUCT_IMAGES) dengan geser horizontal (scroll-snap) + indikator bulat (dots).
 // Client Component karena memantau posisi scroll untuk menandai foto yang sedang aktif.
 
 import Image from 'next/image'
 import { useRef, useState } from 'react'
+import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 
 // Menampilkan galeri foto yang bisa digeser; dot bawah menandai & memilih foto aktif.
 export default function ProductImageSlider({
@@ -15,8 +16,8 @@ export default function ProductImageSlider({
   images: string[]
   alt: string
 }) {
-  // Batasi maksimal 9 foto sesuai kebutuhan
-  const photos = images.slice(0, 9)
+  // Batasi sesuai batas galeri produk (sama dengan form OMS & impor)
+  const photos = images.slice(0, MAX_PRODUCT_IMAGES)
   const trackRef = useRef<HTMLDivElement>(null)
   const [activeIndex, setActiveIndex] = useState(0)
 

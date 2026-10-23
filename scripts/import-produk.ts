@@ -15,7 +15,7 @@
 // - Slide 1.png", "… S1.png") atau dari nama berkas ("SKU.jpg", "SKU_2.jpg") — lib/product-import/
 // plan.ts → parsePhotoName/matchPhotos. ZIP yang sama aman dijalankan ulang: produk yang sudah
 // berfoto dilewati kecuali --timpa (semua) atau --timpa=SKU (produk tertentu). Lebih dari 9 slide →
-// 9 pertama dipasang, sisanya dicatat di laporan.
+// 12 pertama dipasang, sisanya dicatat di laporan.
 //
 // Tanpa --simpan skrip HANYA memeriksa (spreadsheet, foto, SKU ganda di database) dan tidak
 // mengubah apa pun. Laporan ditulis ke layar dan ke berkas laporan-impor-*.txt di samping masukan

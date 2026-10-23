@@ -121,7 +121,7 @@ export default function UploadProductPage() {
 
   // === Handler gambar ===
 
-  // Membaca file gambar terpilih → validasi tipe/ukuran → preview (data URL), maks 9 foto
+  // Membaca file gambar terpilih → validasi tipe/ukuran → preview (data URL), maks MAX_PRODUCT_IMAGES foto
   function handleFiles(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return
     markTouched('images')

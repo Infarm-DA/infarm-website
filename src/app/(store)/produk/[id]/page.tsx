@@ -30,6 +30,7 @@ import {
 import type { StoredProduct, ProductDetail, ProductReview } from '@/types/product'
 import { comboShowsOnProduct } from '@/types/combo'
 import ProductImageSlider from '@/components/product/ProductImageSlider'
+import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import ProductInfo from '@/components/product/ProductInfo'
 import VariantSelector from '@/components/product/VariantSelector'
 import BundleOffer from '@/components/product/BundleOffer'
@@ -42,7 +43,7 @@ import TrackProductView from '@/components/product/TrackProductView'
 import ProductAnalytics from '@/components/product/ProductAnalytics'
 
 // Membangun ProductDetail dari produk Supabase (StoredProduct) + ulasan & rating real.
-// Galeri memakai kolom images (maks 9); fallback ke foto utama bila galeri kosong.
+// Galeri memakai kolom images (maks MAX_PRODUCT_IMAGES); fallback ke foto utama bila galeri kosong.
 function toProductDetail(
   p: StoredProduct,
   reviews: ProductReview[],
@@ -58,7 +59,7 @@ function toProductDetail(
     imageUrl: p.imageUrl,
     category: p.category,
     badge: p.badge,
-    images: p.images.length > 0 ? p.images.slice(0, 9) : [p.imageUrl],
+    images: p.images.length > 0 ? p.images.slice(0, MAX_PRODUCT_IMAGES) : [p.imageUrl],
     rating: summary.rating,
     reviewCount: summary.reviewCount,
     description: p.description?.trim() || 'Belum ada deskripsi untuk produk ini.',
@@ -148,7 +149,7 @@ export default async function ProductDetailPage({
         {/* Bagian atas: 2 kolom sejajar di desktop (foto kiri, info kanan),
             stack vertikal di mobile (foto+thumbnail di atas, info di bawah) */}
         <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
-          {/* 2 — Slider foto produk (maks 9) + thumbnail + dots */}
+          {/* 2 — Slider foto produk (maks MAX_PRODUCT_IMAGES) + thumbnail + dots */}
           <div className="lg:sticky lg:top-16 lg:overflow-hidden lg:rounded-xl">
             <ProductImageSlider images={product.images} alt={product.name} />
           </div>

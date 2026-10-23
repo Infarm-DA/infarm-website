@@ -236,16 +236,16 @@ describe('matchPhotos', () => {
     expect(m.bySku.size).toBe(0)
   })
 
-  it('lebih dari 9 slide → 9 pertama dipasang, sisanya dicatat (bukan kesalahan)', () => {
-    const files = Array.from({ length: 11 }, (_, i) => ({ name: `BNH-TRG-RINGBRINJAL S${i + 1}.png`, folder: 'BNH-TRG-RINGBRINJAL' }))
+  it('lebih dari 12 slide → 12 pertama dipasang, sisanya dicatat (bukan kesalahan)', () => {
+    const files = Array.from({ length: 14 }, (_, i) => ({ name: `BNH-TRG-RINGBRINJAL S${i + 1}.png`, folder: 'BNH-TRG-RINGBRINJAL' }))
     const m = matchPhotos(files, ['BNH-TRG-RINGBRINJAL'])
     expect(m.issues).toEqual([])
-    expect(m.bySku.get('BNH-TRG-RINGBRINJAL')).toHaveLength(9)
+    expect(m.bySku.get('BNH-TRG-RINGBRINJAL')).toHaveLength(12)
     expect(m.overflow).toEqual([
       {
         sku: 'BNH-TRG-RINGBRINJAL',
-        kept: Array.from({ length: 9 }, (_, i) => `BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S${i + 1}.png`),
-        dropped: ['BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S10.png', 'BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S11.png'],
+        kept: Array.from({ length: 12 }, (_, i) => `BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S${i + 1}.png`),
+        dropped: ['BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S13.png', 'BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S14.png'],
       },
     ])
   })
