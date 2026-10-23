@@ -26,7 +26,7 @@ Template: [`scripts/templates/template-impor-produk.csv`](../scripts/templates/t
 | `sku_produk` | ✅ | Huruf kapital, angka, tanda hubung. Unik. |
 | `nama_produk` | ✅ | 3–200 karakter |
 | `kategori` | ✅ | Benih Premium · Pupuk Nutrisi · Peralatan Berkebun · Pot Polybag · Media Tanam · Paket Berkebun |
-| `deskripsi` | ✅ | 20–2000 karakter |
+| `deskripsi` | ✅ | 20–3000 karakter |
 | `berat_gram` | ✅ | Angka bulat, gram — dipakai menghitung ongkir |
 | `min_beli` | | Minimal pembelian (pcs), kosong = 1 |
 | `harga_coret` | | Harga sebelum diskon, harus lebih besar dari harga jual |

@@ -11,7 +11,9 @@ export const SKU_REGEX = /^[A-Z0-9-]+$/
 export const NAME_MIN = 3
 export const NAME_MAX = 200
 export const DESC_MIN = 20
-export const DESC_MAX = 2000
+// 3000 sejak 2026-10-23: deskripsi benih BCA tim sales (spesifikasi + legalitas benih + cara semai)
+// 2.006–2.516 karakter. Tak ada batas di kolom database (products.description = text).
+export const DESC_MAX = 3000
 export const PRICE_MIN = 100
 export const PRICE_MAX = 99_999_999
 export const STOCK_MIN = 0
@@ -99,7 +101,7 @@ export function validateDescription(description: string): string | undefined {
   const v = description.trim()
   if (!v) return 'Deskripsi tidak boleh kosong'
   if (v.length < DESC_MIN) return 'Deskripsi terlalu singkat, minimal 20 karakter'
-  if (v.length > DESC_MAX) return 'Deskripsi maksimal 2000 karakter'
+  if (v.length > DESC_MAX) return `Deskripsi maksimal ${DESC_MAX} karakter`
   return undefined
 }
 
