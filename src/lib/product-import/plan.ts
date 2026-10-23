@@ -293,13 +293,18 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
 
 // === Foto ===
 
-export type PhotoFile = { name: string } // nama berkas TANPA folder
+// `folder` = nama folder TEMPAT berkas berada (bukan path lengkap); `id` = kunci unik berkas di
+// masukan (path sumber) — dua folder SKU boleh berisi berkas bernama sama. Tanpa `id` dipakai `name`.
+export type PhotoFile = { name: string; folder?: string; id?: string }
+
+export type PhotoOverflow = { sku: string; kept: string[]; dropped: string[] }
 
 export type PhotoMatch = {
-  bySku: Map<string, string[]> // SKU → nama berkas, urut: utama, _2, _3, …
+  bySku: Map<string, string[]> // SKU → id berkas, urut: utama, 2, 3, …
   issues: ImportIssue[] // menggagalkan produk
   warnings: ImportIssue[] // hanya diberitahukan
   unmatched: string[] // berkas foto yang tak cocok dengan SKU mana pun
+  overflow: PhotoOverflow[] // produk yang fotonya lebih dari MAX_PRODUCT_IMAGES (sisanya tak dipasang)
 }
 
 // Berkas yang bukan foto produk (sampah sistem, spreadsheet, dsb.) diabaikan tanpa peringatan.
@@ -309,37 +314,73 @@ export function isPhotoName(name: string): boolean {
   return PHOTO_EXTENSIONS.includes(ext)
 }
 
+// Nama berkas → SKU yang tertulis di nama + urutan foto. Pola yang dikenali (huruf besar/kecil &
+// spasi bebas), dari unduhan folder Drive tim sales:
+//   "BCA-BNCS-SLIMBEEN - Slide 3.png"   → BCA-BNCS-SLIMBEEN, 3
+//   "BNH-TRG-RINGBRINJAL S10.png"       → BNH-TRG-RINGBRINJAL, 10
+//   "BNH-001_2.jpg"                     → BNH-001, 2
+//   "BNH-001.jpg"                       → BNH-001, 1
+//   "Slide 2.png", "S2.png", "2.png"     → (tanpa SKU, ikut nama foldernya), 2
+// Pola "S<angka>" mensyaratkan spasi sebelum S supaya SKU yang berakhiran "-S1" tak terbaca
+// sebagai nomor slide.
+export function parsePhotoName(name: string): { sku: string; order: number } {
+  const stem = name.slice(0, name.lastIndexOf('.')).trim().replace(/\s+/g, ' ').toUpperCase()
+  const m =
+    stem.match(/^(?:(.+?)\s*-?\s*)?SLIDE\s?(\d+)$/) ??
+    stem.match(/^(?:(.+?)\s)?S\s?(\d+)$/) ??
+    stem.match(/^(.+?)_(\d+)$/) ??
+    stem.match(/^()(\d+)$/)
+  return m ? { sku: (m[1] ?? '').trim(), order: Number(m[2]) } : { sku: stem, order: 1 }
+}
+
 // `reportMissing`: catat SKU yang tak punya foto sama sekali. Dimatikan di mode --foto-saja, di mana
 // daftar SKU adalah SELURUH produk di database dan wajar sebagian besar tak ikut dikirimi foto.
+//
+// SKU sebuah foto: nama FOLDER-nya bila folder itu bernama SKU yang dikenal (struktur Drive tim sales
+// 2026-10-23: satu folder per SKU), selain itu SKU di awal nama berkas. Folder SKU yang berisi foto
+// ber-SKU lain hampir pasti salah taruh → kesalahan, produk itu tidak diberi foto.
 export function matchPhotos(files: PhotoFile[], productSkus: string[], opts: { reportMissing?: boolean } = {}): PhotoMatch {
   const reportMissing = opts.reportMissing ?? true
   const skus = new Set(productSkus.map((s) => s.toUpperCase()))
-  const slots = new Map<string, Map<number, string>>() // SKU → (urutan → berkas)
+  const slots = new Map<string, Map<number, string>>() // SKU → (urutan → id berkas)
+  const labels = new Map<string, string>() // id berkas → nama untuk laporan
   const issues: ImportIssue[] = []
   const warnings: ImportIssue[] = []
   const unmatched: string[] = []
 
   for (const file of files) {
     if (!isPhotoName(file.name)) continue
-    const stem = file.name.slice(0, file.name.lastIndexOf('.')).trim().toUpperCase()
-    const m = stem.match(/^(.+?)_(\d+)$/)
-    const sku = m ? m[1] : stem
-    const order = m ? Number(m[2]) : 1
+    const id = file.id ?? file.name
+    const label = file.folder ? `${file.folder}/${file.name}` : file.name
+    labels.set(id, label)
+    const parsed = parsePhotoName(file.name)
+    const folderSku = file.folder?.trim().toUpperCase()
+    let sku = parsed.sku
+    if (folderSku && skus.has(folderSku)) {
+      // Nama berkas yang memuat SKU lain ("BCA-MLN-RINGMELO S1" di folder BCA-MLN-SUNMELO).
+      // Nama tanpa SKU sama sekali ("Slide 1.png", "1.jpg") tetap diterima mengikuti foldernya.
+      if (parsed.sku !== folderSku && skus.has(parsed.sku)) {
+        issues.push({ sku: folderSku, message: `${label}: nama berkas menyebut SKU ${parsed.sku}, tapi ada di folder ${folderSku}. Pindahkan ke folder yang benar.` })
+        continue
+      }
+      sku = folderSku
+    }
     if (!skus.has(sku)) {
-      unmatched.push(file.name)
+      unmatched.push(label)
       continue
     }
     const map = slots.get(sku) ?? new Map<number, string>()
-    const existing = map.get(order)
+    const existing = map.get(parsed.order)
     if (existing) {
-      issues.push({ sku, message: `Dua foto untuk urutan yang sama: ${existing} dan ${file.name}. Hapus salah satu.` })
+      issues.push({ sku, message: `Dua foto untuk urutan ${parsed.order}: ${labels.get(existing)} dan ${label}. Hapus salah satu.` })
       continue
     }
-    map.set(order, file.name)
+    map.set(parsed.order, id)
     slots.set(sku, map)
   }
 
   const bySku = new Map<string, string[]>()
+  const overflow: PhotoOverflow[] = []
   for (const sku of skus) {
     const map = slots.get(sku)
     if (!map || map.size === 0) {
@@ -347,25 +388,31 @@ export function matchPhotos(files: PhotoFile[], productSkus: string[], opts: { r
       if (reportMissing) {
         warnings.push({
           sku,
-          message: `Belum ada foto — tampil dengan logo Infarm. Susulkan ${sku}.jpg lewat mode --foto-saja atau OMS → Produk → Edit.`,
+          message: `Belum ada foto — tampil dengan logo Infarm. Susulkan fotonya lewat mode --foto-saja atau OMS → Produk → Edit.`,
         })
       }
       continue
     }
-    const ordered = [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, name]) => name)
+    const ordered = [...map.entries()].sort((a, b) => a[0] - b[0]).map(([, id]) => id)
+    // Lebih dari batas: urutan terkecil yang dipasang, sisanya dilaporkan (keputusan pemilik
+    // 2026-10-23) — menolak seluruh produk hanya karena satu slide berlebih tak sepadan.
     if (ordered.length > MAX_PRODUCT_IMAGES) {
-      issues.push({ sku, message: `Foto ${ordered.length} berkas, maksimal ${MAX_PRODUCT_IMAGES}.` })
-      continue
+      overflow.push({
+        sku,
+        kept: ordered.slice(0, MAX_PRODUCT_IMAGES).map((id) => labels.get(id)!),
+        dropped: ordered.slice(MAX_PRODUCT_IMAGES).map((id) => labels.get(id)!),
+      })
+      ordered.length = MAX_PRODUCT_IMAGES
     }
-    // Tanpa SKU.jpg, foto galeri terkecil naik menjadi foto utama — tak perlu menggagalkan produk,
+    // Tanpa foto urutan 1, foto berikutnya naik menjadi foto utama — tak perlu menggagalkan produk,
     // cukup diberitahukan supaya tim sales tahu foto mana yang tampil di katalog.
     if (!map.has(1)) {
-      warnings.push({ sku, message: `Foto utama ${sku}.jpg tidak ada; ${ordered[0]} dipakai sebagai foto utama.` })
+      warnings.push({ sku, message: `Foto urutan 1 tidak ada; ${labels.get(ordered[0])} dipakai sebagai foto utama.` })
     }
     bySku.set(sku, ordered)
   }
 
-  return { bySku, issues, warnings, unmatched }
+  return { bySku, issues, warnings, unmatched, overflow }
 }
 
 // === Mode --foto-saja: foto susulan untuk produk yang SUDAH ada ===
@@ -383,11 +430,12 @@ export function hasRealPhoto(p: Pick<ExistingProduct, 'image_url' | 'images'>): 
 
 // Memasangkan foto yang dikirim dengan produk di database (per SKU produk). Produk yang sudah
 // berfoto DILEWATI kecuali `overwrite` — mengganti foto yang sudah tampil di toko harus disengaja,
-// bukan efek samping folder foto yang tercampur.
+// bukan efek samping folder foto yang tercampur. `overwrite`: true = semua (--timpa), atau daftar
+// SKU tertentu (--timpa=SKU1,SKU2) supaya ZIP lengkap yang diunduh ulang hanya mengganti produk itu.
 export function planPhotoUpdates(
   bySku: Map<string, string[]>,
   existing: ExistingProduct[],
-  overwrite: boolean,
+  overwrite: boolean | Set<string>,
 ): { updates: PhotoUpdate[]; skipped: ImportIssue[] } {
   const bySkuDb = new Map(existing.map((p) => [p.sku.toUpperCase(), p]))
   const updates: PhotoUpdate[] = []
@@ -396,8 +444,9 @@ export function planPhotoUpdates(
     const p = bySkuDb.get(sku)
     if (!p) continue // tak mungkin: SKU berasal dari database
     const replacing = hasRealPhoto(p)
-    if (replacing && !overwrite) {
-      skipped.push({ sku, message: 'Sudah punya foto — dilewati. Tambahkan --timpa untuk mengganti fotonya.' })
+    const mayReplace = overwrite === true || (overwrite instanceof Set && overwrite.has(sku))
+    if (replacing && !mayReplace) {
+      skipped.push({ sku, message: `Sudah punya foto — dilewati. Tambahkan --timpa=${sku} untuk mengganti fotonya.` })
       continue
     }
     updates.push({ id: p.id, sku, files, replacing })

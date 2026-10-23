@@ -411,7 +411,8 @@ src/
 #   src/lib/product-import/ (teruji unit). Stok selalu 0 & produk disembunyikan (diisi tim gudang).
 #   Jalankan: npm run impor-produk -- "<paket.zip>" [--simpan [--tampilkan]] — panduan docs/impor-produk.md
 #   Foto boleh menyusul: tanpa foto → logo Infarm (/images/product-placeholder.png); foto susulan massal
-#   lewat --foto-saja [--simpan] [--timpa] (hanya image_url/images produk yang sudah ada yang diubah).
+#   lewat --foto-saja [--simpan] [--timpa[=SKU,…]] (hanya image_url/images produk yang sudah ada yang diubah);
+#   foto dikenali dari folder per SKU ("SKU/… - Slide N.png", "… SN.png") atau nama berkas; >9 → 9 pertama.
 # public/images/email/: aset gambar email (mis. logo-infarm.png) — lihat README di folder tsb
 # public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (CategoryGrid resolve fs)
 # public/images/icons/{cart,user}.png: ikon UI header (512px, PUTIH, transparan — latar header hijau)

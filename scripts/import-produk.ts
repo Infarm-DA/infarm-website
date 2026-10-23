@@ -6,12 +6,15 @@
 //   npm run impor-produk -- "<paket.zip | folder | produk.csv | produk.xlsx>" [masukan lain…]
 //   npm run impor-produk -- "<…>" --simpan            ← benar-benar menyimpan
 //   npm run impor-produk -- "<…>" --simpan --tampilkan  ← produk langsung tampil di toko
-//   npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa]
+//   npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa[=SKU1,SKU2]]
 //                                                   ← foto susulan untuk produk yang sudah ada
 //
 // Foto boleh menyusul: produk tanpa foto disimpan dengan logo Infarm sebagai foto, lalu fotonya
-// dikirim belakangan dengan --foto-saja (nama berkas = SKU, aturan sama). Produk yang sudah berfoto
-// dilewati kecuali --timpa.
+// dikirim belakangan dengan --foto-saja. Foto dikenali dari folder per SKU ("BCA-BNCS-SLIMBEEN/…
+// - Slide 1.png", "… S1.png") atau dari nama berkas ("SKU.jpg", "SKU_2.jpg") — lib/product-import/
+// plan.ts → parsePhotoName/matchPhotos. ZIP yang sama aman dijalankan ulang: produk yang sudah
+// berfoto dilewati kecuali --timpa (semua) atau --timpa=SKU (produk tertentu). Lebih dari 9 slide →
+// 9 pertama dipasang, sisanya dicatat di laporan.
 //
 // Tanpa --simpan skrip HANYA memeriksa (spreadsheet, foto, SKU ganda di database) dan tidak
 // mengubah apa pun. Laporan ditulis ke layar dan ke berkas laporan-impor-*.txt di samping masukan
@@ -44,8 +47,10 @@ import {
   PLACEHOLDER_IMAGE,
   type ExistingProduct,
   type ImportIssue,
+  type PhotoOverflow,
   type PlannedProduct,
 } from '@/lib/product-import/plan'
+import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import { readSheet } from '@/lib/product-import/sheet-reader'
 
 const BUCKET = 'product-images'
@@ -62,7 +67,13 @@ const SAVE = args.includes('--simpan')
 const SHOW = args.includes('--tampilkan')
 const SKIP_INVALID = args.includes('--lewati-salah')
 const PHOTOS_ONLY = args.includes('--foto-saja')
-const OVERWRITE = args.includes('--timpa')
+// --timpa = ganti foto SEMUA produk yang dikirimi foto; --timpa=SKU1,SKU2 = hanya produk itu.
+const OVERWRITE: boolean | Set<string> = (() => {
+  const flag = args.find((a) => a === '--timpa' || a.startsWith('--timpa='))
+  if (!flag) return false
+  if (flag === '--timpa') return true
+  return new Set(flag.slice('--timpa='.length).split(',').map((s) => s.trim().toUpperCase()).filter(Boolean))
+})()
 const inputs = args.filter((a) => !a.startsWith('--'))
 
 // === Laporan ===
@@ -80,7 +91,8 @@ function kb(n: number): string {
 }
 
 // === Masukan: ZIP, folder, atau berkas ===
-type Entry = { name: string; source: string; read: () => Uint8Array }
+// `folder` = nama folder tempat berkas berada — di struktur Drive tim sales, nama folder = SKU.
+type Entry = { name: string; folder?: string; source: string; read: () => Uint8Array }
 
 function collect(path: string): Entry[] {
   const abs = resolve(path)
@@ -90,16 +102,19 @@ function collect(path: string): Entry[] {
       .filter((d) => d.isFile())
       .map((d) => {
         const full = join(d.parentPath, d.name)
-        return { name: d.name, source: full, read: () => new Uint8Array(readFileSync(full)) }
+        return { name: d.name, folder: basename(d.parentPath), source: full, read: () => new Uint8Array(readFileSync(full)) }
       })
   }
   if (extname(abs).toLowerCase() === '.zip') {
     const files = unzipSync(new Uint8Array(readFileSync(abs)))
     return Object.entries(files)
       .filter(([p]) => !p.endsWith('/') && !p.startsWith('__MACOSX/'))
-      .map(([p, bytes]) => ({ name: basename(p), source: `${basename(abs)}/${p}`, read: () => bytes }))
+      .map(([p, bytes]) => {
+        const dir = dirname(p)
+        return { name: basename(p), folder: dir === '.' ? undefined : basename(dir), source: `${basename(abs)}/${p}`, read: () => bytes }
+      })
   }
-  return [{ name: basename(abs), source: abs, read: () => new Uint8Array(readFileSync(abs)) }]
+  return [{ name: basename(abs), folder: basename(dirname(abs)), source: abs, read: () => new Uint8Array(readFileSync(abs)) }]
 }
 
 function loadEnv() {
@@ -144,7 +159,7 @@ async function main() {
   }
   const sheet = sheets[0]
   const photoEntries = new Map<string, Entry>()
-  for (const e of entries) if (isPhotoName(e.name)) photoEntries.set(e.name, e)
+  for (const e of entries) if (isPhotoName(e.name)) photoEntries.set(e.source, e)
   say(`Spreadsheet: ${sheet.source}`)
   say(`Foto ditemukan: ${photoEntries.size} berkas`)
   say()
@@ -152,7 +167,7 @@ async function main() {
   // 2. Rencana dari spreadsheet + pencocokan foto
   const { products, issues } = buildPlan(readSheet(sheet.name, sheet.read()))
   const photos = matchPhotos(
-    [...photoEntries.keys()].map((name) => ({ name })),
+    [...photoEntries.values()].map((e) => ({ name: e.name, folder: e.folder, id: e.source })),
     products.map((p) => p.sku),
   )
   const blocked = new Map<string, ImportIssue[]>() // SKU → kesalahan
@@ -228,6 +243,7 @@ async function main() {
     say('Catatan:')
     photos.warnings.forEach((i) => say(formatIssue(i)))
   }
+  reportOverflow(photos.overflow)
   if (photos.unmatched.length > 0) {
     say()
     say(`Foto yang tidak cocok dengan SKU mana pun (diabaikan): ${photos.unmatched.join(', ')}`)
@@ -271,11 +287,11 @@ async function main() {
 // images yang diubah — harga, stok, dan status tampil produk tidak disentuh.
 async function photosOnly() {
   say(`Foto susulan — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
-  say(SAVE ? `Mode: SIMPAN${OVERWRITE ? ' (foto lama DITIMPA)' : ''}` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
+  say(SAVE ? `Mode: SIMPAN${OVERWRITE === true ? ' (foto lama DITIMPA)' : OVERWRITE ? ` (foto lama DITIMPA untuk ${[...OVERWRITE].join(', ')})` : ''}` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
   say()
 
   const photoEntries = new Map<string, Entry>()
-  for (const e of inputs.flatMap(collect)) if (isPhotoName(e.name)) photoEntries.set(e.name, e)
+  for (const e of inputs.flatMap(collect)) if (isPhotoName(e.name)) photoEntries.set(e.source, e)
   say(`Foto ditemukan: ${photoEntries.size} berkas`)
   if (photoEntries.size === 0) {
     say('❌ Tidak ada foto (.jpg / .jpeg / .png / .webp) di masukan.')
@@ -294,7 +310,7 @@ async function photosOnly() {
   const existing = (data ?? []) as ExistingProduct[]
 
   const photos = matchPhotos(
-    [...photoEntries.keys()].map((name) => ({ name })),
+    [...photoEntries.values()].map((e) => ({ name: e.name, folder: e.folder, id: e.source })),
     existing.map((p) => p.sku),
     { reportMissing: false },
   )
@@ -326,6 +342,7 @@ async function photosOnly() {
     say('Catatan:')
     ;[...skipped, ...photos.warnings].forEach((i) => say(formatIssue(i)))
   }
+  reportOverflow(photos.overflow)
   if (photos.unmatched.length > 0) {
     say()
     say(`Foto yang tidak cocok dengan SKU produk mana pun (diabaikan): ${photos.unmatched.join(', ')}`)
@@ -358,6 +375,19 @@ async function photosOnly() {
 }
 
 type Supabase = SupabaseClient
+
+// Produk yang slide-nya melebihi batas foto: dicatat mana yang dipasang dan mana yang tidak,
+// supaya tim sales bisa memilih ulang slide terbaik bila perlu.
+function reportOverflow(list: PhotoOverflow[]) {
+  if (list.length === 0) return
+  say()
+  say(`Kelebihan foto (${list.length} produk) — hanya ${MAX_PRODUCT_IMAGES} foto pertama yang dipasang:`)
+  for (const o of list) {
+    const names = (l: string[]) => l.map((s) => s.split('/').pop()).join(', ')
+    say(`  - ${o.sku}: dipasang ${o.kept.length} (${names(o.kept)})`)
+    say(`      TIDAK dimasukkan ${o.dropped.length}: ${names(o.dropped)}`)
+  }
+}
 
 // Mengunggah foto hasil olahan ke Storage. Path yang sudah terunggah dicatat ke `uploaded` supaya
 // pemanggil bisa menghapusnya bila langkah berikutnya gagal.

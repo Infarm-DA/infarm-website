@@ -10,6 +10,7 @@ import {
   hasRealPhoto,
   IMPORT_COLUMNS,
   matchPhotos,
+  parsePhotoName,
   parseWholeNumber,
   PLACEHOLDER_IMAGE,
   planPhotoUpdates,
@@ -197,7 +198,73 @@ describe('matchPhotos', () => {
 
   it('dua foto berurutan sama (jpg & png) → kesalahan', () => {
     const m = matchPhotos([{ name: 'BNH-001.jpg' }, { name: 'BNH-001.png' }], ['BNH-001'])
-    expect(m.issues[0].message).toContain('Dua foto untuk urutan yang sama')
+    expect(m.issues[0].message).toContain('Dua foto untuk urutan 1')
+  })
+
+  it('folder per SKU (struktur Drive tim sales): "SKU - Slide N" & "SKU SN", angka diurutkan sebagai angka', () => {
+    const files = [
+      { name: 'BCA-BNCS-SLIMBEEN - Slide 2.png', folder: 'BCA-BNCS-SLIMBEEN', id: 'z/BCA-BNCS-SLIMBEEN/2' },
+      { name: 'BCA-BNCS-SLIMBEEN - Slide 1.png', folder: 'BCA-BNCS-SLIMBEEN', id: 'z/BCA-BNCS-SLIMBEEN/1' },
+      { name: 'BNH-TRG-RINGBRINJAL S10.png', folder: 'BNH-TRG-RINGBRINJAL', id: 'b10' },
+      { name: 'BNH-TRG-RINGBRINJAL S2.png', folder: 'BNH-TRG-RINGBRINJAL', id: 'b2' },
+      { name: 'BNH-TRG-RINGBRINJAL S1.png', folder: 'BNH-TRG-RINGBRINJAL', id: 'b1' },
+    ]
+    const m = matchPhotos(files, ['BCA-BNCS-SLIMBEEN', 'BNH-TRG-RINGBRINJAL'])
+    expect(m.issues).toEqual([])
+    expect(m.bySku.get('BCA-BNCS-SLIMBEEN')).toEqual(['z/BCA-BNCS-SLIMBEEN/1', 'z/BCA-BNCS-SLIMBEEN/2'])
+    expect(m.bySku.get('BNH-TRG-RINGBRINJAL')).toEqual(['b1', 'b2', 'b10'])
+  })
+
+  it('berkas langsung di folder induk (bukan folder SKU) → SKU dari nama berkas', () => {
+    const m = matchPhotos([{ name: 'BNH-TRG-RINGBRINJAL S1.png', folder: '[BENIH BCA INFARM]' }], ['BNH-TRG-RINGBRINJAL'])
+    expect(m.bySku.get('BNH-TRG-RINGBRINJAL')).toEqual(['BNH-TRG-RINGBRINJAL S1.png'])
+  })
+
+  it('nama berkas tanpa SKU ("Slide 3.png") ikut folder SKU-nya', () => {
+    const m = matchPhotos([{ name: 'Slide 3.png', folder: 'BCA-MLN-SUNMELO' }, { name: 'S1.png', folder: 'BCA-MLN-SUNMELO' }], ['BCA-MLN-SUNMELO'])
+    expect(m.bySku.get('BCA-MLN-SUNMELO')).toEqual(['S1.png', 'Slide 3.png'])
+  })
+
+  it('foto ber-SKU lain di folder SKU → kesalahan, tidak dipasang ke produk mana pun', () => {
+    const m = matchPhotos(
+      [{ name: 'BCA-MLN-RINGMELO S1.png', folder: 'BCA-MLN-SUNMELO' }],
+      ['BCA-MLN-SUNMELO', 'BCA-MLN-RINGMELO'],
+    )
+    expect(m.issues[0]).toMatchObject({ sku: 'BCA-MLN-SUNMELO' })
+    expect(m.issues[0].message).toContain('Pindahkan ke folder yang benar')
+    expect(m.bySku.size).toBe(0)
+  })
+
+  it('lebih dari 9 slide → 9 pertama dipasang, sisanya dicatat (bukan kesalahan)', () => {
+    const files = Array.from({ length: 11 }, (_, i) => ({ name: `BNH-TRG-RINGBRINJAL S${i + 1}.png`, folder: 'BNH-TRG-RINGBRINJAL' }))
+    const m = matchPhotos(files, ['BNH-TRG-RINGBRINJAL'])
+    expect(m.issues).toEqual([])
+    expect(m.bySku.get('BNH-TRG-RINGBRINJAL')).toHaveLength(9)
+    expect(m.overflow).toEqual([
+      {
+        sku: 'BNH-TRG-RINGBRINJAL',
+        kept: Array.from({ length: 9 }, (_, i) => `BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S${i + 1}.png`),
+        dropped: ['BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S10.png', 'BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S11.png'],
+      },
+    ])
+  })
+})
+
+describe('parsePhotoName', () => {
+  it.each([
+    ['BCA-BNCS-SLIMBEEN - Slide 1.png', 'BCA-BNCS-SLIMBEEN', 1],
+    ['bca-bncs-slimbeen - slide 12.PNG', 'BCA-BNCS-SLIMBEEN', 12],
+    ['BCA-BNCS-SLIMBEEN Slide3.png', 'BCA-BNCS-SLIMBEEN', 3],
+    ['BNH-TRG-RINGBRINJAL S10.png', 'BNH-TRG-RINGBRINJAL', 10],
+    ['BNH-TRG-RINGBRINJAL  s 2.png', 'BNH-TRG-RINGBRINJAL', 2],
+    ['BNH-001_2.jpg', 'BNH-001', 2],
+    ['BNH-001.jpg', 'BNH-001', 1],
+    ['ABC-S1.jpg', 'ABC-S1', 1], // SKU berakhiran -S1, bukan slide 1
+    ['Slide 4.png', '', 4],
+    ['S5.png', '', 5],
+    ['6.png', '', 6],
+  ])('%s → %s urutan %i', (name, sku, order) => {
+    expect(parsePhotoName(name)).toEqual({ sku, order })
   })
 })
 
@@ -228,6 +295,13 @@ describe('planPhotoUpdates (mode --foto-saja)', () => {
       ['LAMA-1', true],
     ])
     expect(skipped).toEqual([])
+  })
+
+  it('--timpa=SKU → hanya SKU itu yang diganti', () => {
+    const { updates, skipped } = planPhotoUpdates(bySku, db, new Set(['PPK-010']))
+    expect(updates.map((u) => u.sku)).toEqual(['BNH-001', 'PPK-010'])
+    expect(skipped.map((s) => s.sku)).toEqual(['LAMA-1'])
+    expect(skipped[0].message).toContain('--timpa=LAMA-1')
   })
 
   it('hasRealPhoto: logo Infarm / kosong = belum berfoto', () => {

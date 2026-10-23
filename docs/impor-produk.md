@@ -65,8 +65,24 @@ Infarm". Begitu KV/foto siap, kirim lewat mode foto susulan di bawah.
 
 ### Foto susulan (`--foto-saja`)
 
-Folder/ZIP berisi foto saja — tanpa spreadsheet. Nama berkas tetap `SKU.jpg`, `SKU_2.jpg`, … dan
-dicocokkan dengan produk yang **sudah ada** di database.
+Folder/ZIP berisi foto saja — tanpa spreadsheet — dicocokkan dengan produk yang **sudah ada** di
+database. Unduh folder Drive apa adanya sebagai ZIP; tidak perlu mengganti nama berkas.
+
+**Struktur yang dikenali** (boleh campur):
+
+| Letak & nama berkas | SKU | Urutan |
+|---|---|---|
+| `BCA-BNCS-SLIMBEEN/BCA-BNCS-SLIMBEEN - Slide 3.png` | nama folder | 3 |
+| `BNH-TRG-RINGBRINJAL/BNH-TRG-RINGBRINJAL S10.png` | nama folder | 10 |
+| `BCA-MLN-SUNMELO/Slide 2.png` | nama folder | 2 |
+| `BNH-TRG-RINGBRINJAL S1.png` (tidak di folder SKU) | awal nama berkas | 1 |
+| `BNH-001.jpg`, `BNH-001_2.jpg` | awal nama berkas | 1, 2 |
+
+- Urutan 1 (Slide 1 / S1) = **foto utama** di katalog. Angka diurutkan sebagai angka (S10 setelah S9).
+- **Nama folder harus persis sama dengan SKU di spreadsheet.** Folder yang tak cocok dilaporkan.
+- Lebih dari 9 foto → **9 pertama dipasang**, sisanya dicatat di laporan bagian "Kelebihan foto"
+  (mana yang dipasang dan mana yang tidak).
+- Foto ber-SKU lain di dalam folder SKU (salah taruh) → produk itu tidak diberi foto dan dilaporkan.
 
 ```bash
 # 1. Periksa
@@ -77,7 +93,9 @@ npm run impor-produk -- "C:\Users\...\Foto Susulan 30 Okt.zip" --foto-saja --sim
 ```
 
 - Hanya foto yang diubah; harga, stok, dan status tampil produk tidak disentuh.
-- Produk yang **sudah punya foto** dilewati. Tambahkan `--timpa` bila memang ingin menggantinya.
+- Produk yang **sudah punya foto** dilewati, jadi ZIP lengkap yang diunduh ulang aman dijalankan lagi: hanya
+  produk yang masih berlogo Infarm yang diisi. Untuk mengganti foto produk tertentu: `--timpa=SKU1,SKU2`;
+  `--timpa` saja mengganti semua.
 - Foto yang SKU-nya tak ada di database dilaporkan dan diabaikan.
 - Satu per satu juga bisa: OMS → Produk → Edit → unggah foto.
 
@@ -100,7 +118,7 @@ npm run impor-produk -- "C:\Users\...\Impor Produk\Impor 14 Okt-20261014.zip" --
 | `--tampilkan` | Produk langsung tampil di toko (bawaan: disembunyikan) |
 | `--lewati-salah` | Simpan produk yang siap, lewati yang bermasalah |
 | `--foto-saja` | Foto susulan untuk produk yang sudah ada (lihat di atas) |
-| `--timpa` | Bersama `--foto-saja`: ganti juga foto produk yang sudah berfoto |
+| `--timpa[=SKU1,SKU2]` | Bersama `--foto-saja`: ganti juga foto produk yang sudah berfoto (semua, atau SKU tertentu) |
 
 Laporan juga ditulis ke `laporan-impor-<tanggal>.txt` di samping masukan — bisa diteruskan apa adanya
 ke tim sales. Produk muncul di toko ±1 menit setelah ditampilkan (cache storefront).
