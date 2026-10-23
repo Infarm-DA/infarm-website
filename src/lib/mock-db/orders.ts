@@ -24,6 +24,8 @@ import {
 } from '@/lib/order-issues'
 import type { RevenueOrderRow } from '@/lib/dashboard-revenue'
 import { paymentMethodLabel } from '@/lib/payment-method'
+import { parseAppliedPromos } from '@/lib/applied-promos'
+import { providerOfOrder } from '@/lib/payment-provider'
 import type { OmsSearchResult } from '@/types/oms-search'
 import type {
   Order,
@@ -56,6 +58,10 @@ export type OrderFilterOptions = {
   // Hanya pesanan yang PERLU TINDAKAN jenis ini (lihat src/lib/order-issues.ts). Tujuan tautan
   // dari kotak "Perlu tindakan" di dashboard & notifikasi lonceng.
   masalah?: OrderIssueKind
+  // Hanya paket yang menunggu kurir TANPA jadwal jemput tercatat: Diproses, resi terbit (BOOKED),
+  // pickup_date kosong — dibooking sebelum kolomnya ada. Tujuan tombol kuning di kartu penjemputan;
+  // definisinya sama dengan lib/pickup-summary-aggregate.ts.
+  tanpaJadwal?: boolean
 }
 
 // === Pemetaan enum DB <-> app ===
@@ -123,11 +129,18 @@ type OrderRow = {
   // Penanda GA4 pembeli (migration 20260923120000 & 20260924120000) — optional, alasan sama.
   ga_client_id?: string | null
   ga_session_id?: string | null
+  // Penanda Meta Pixel pembeli (migration 20261015120000) — optional, alasan sama.
+  meta_fbp?: string | null
+  meta_fbc?: string | null
   // Estimasi lama pengiriman dari Mengantar (migration 20260924130000) — optional, alasan sama.
   estimasi_kirim?: string | null
   // Kolom baru (migration 20260827120000). Optional di tipe ini supaya kode tetap jalan bila
   // migration belum di-apply — PostgREST tak mengembalikan kolom yang belum ada.
   ongkos_kirim?: number | null
+  // Angka & snapshot promo (migration 20260907130000) — optional, alasan sama.
+  diskon?: number | null
+  ongkos_kirim_ditanggung?: number | null
+  promo_terpakai?: unknown
   // Metode pembayaran dari callback Xendit (migration 20260828120000) — optional, alasan sama.
   metode_pembayaran?: string | null
   order_status: string
@@ -159,6 +172,7 @@ type OrderItemRow = {
   is_promo_item?: boolean // penanda produk gratis promo (kolom baru; opsional untuk baris warisan)
   promotion_id?: string | null // id promosi penyebab gratis (kolom baru)
   variant_id?: string | null // varian produk yang dipilih (kolom baru; null bila tak bervarian)
+  combo_id?: string | null // paket asal baris ini (migration 20260907130000) — dibaca untuk GA4 purchase
 }
 
 // === Error khusus stok tidak cukup (dilempar dari saveOrder) ===
@@ -226,7 +240,7 @@ function generateInvoiceNumber(): string {
 }
 
 // Info produk yang di-resolve saat baca order (order_items hanya simpan id/harga/qty).
-type ResolvedProduct = { name: string; imageUrl: string }
+type ResolvedProduct = { name: string; imageUrl: string; sku?: string }
 
 // Mengambil nama + foto produk untuk sekumpulan product_id (order_items tak menyimpannya).
 // Hanya query id ber-format UUID (produk OMS); id dummy dilewati (fallback nama/foto generik).
@@ -237,24 +251,25 @@ async function resolveProductInfo(
   const ids = [...new Set(productIds)].filter((id) => UUID_RE.test(id))
   const map = new Map<string, ResolvedProduct>()
   if (ids.length === 0) return map
-  const { data } = await supabase.from('products').select('id, name, image_url').in('id', ids)
-  for (const p of (data as { id: string; name: string; image_url: string | null }[] | null) ?? []) {
-    map.set(p.id, { name: p.name, imageUrl: p.image_url ?? '' })
+  const { data } = await supabase.from('products').select('id, name, image_url, sku').in('id', ids)
+  for (const p of (data as { id: string; name: string; image_url: string | null; sku: string | null }[] | null) ?? []) {
+    map.set(p.id, { name: p.name, imageUrl: p.image_url ?? '', ...(p.sku ? { sku: p.sku } : {}) })
   }
   return map
 }
 
-// Mengambil nama varian untuk sekumpulan variant_id (order_items hanya simpan id). Map id→nama_varian.
+// Mengambil nama + SKU varian untuk sekumpulan variant_id (order_items hanya simpan id).
+type ResolvedVariant = { name: string; sku?: string }
 async function resolveVariantNames(
   supabase: ReturnType<typeof createAdminClient>,
   variantIds: (string | null | undefined)[],
-): Promise<Map<string, string>> {
+): Promise<Map<string, ResolvedVariant>> {
   const ids = [...new Set(variantIds)].filter((id): id is string => Boolean(id) && UUID_RE.test(id as string))
-  const map = new Map<string, string>()
+  const map = new Map<string, ResolvedVariant>()
   if (ids.length === 0) return map
-  const { data } = await supabase.from('product_variants').select('id, nama_varian').in('id', ids)
-  for (const v of (data as { id: string; nama_varian: string }[] | null) ?? []) {
-    map.set(v.id, v.nama_varian)
+  const { data } = await supabase.from('product_variants').select('id, nama_varian, sku').in('id', ids)
+  for (const v of (data as { id: string; nama_varian: string; sku: string | null }[] | null) ?? []) {
+    map.set(v.id, { name: v.nama_varian, ...(v.sku ? { sku: v.sku } : {}) })
   }
   return map
 }
@@ -263,7 +278,7 @@ async function resolveVariantNames(
 function itemRowToItem(
   row: OrderItemRow,
   info: Map<string, ResolvedProduct>,
-  variantInfo?: Map<string, string>,
+  variantInfo?: Map<string, ResolvedVariant>,
 ): OrderItem {
   const resolved = info.get(row.product_id)
   const item: OrderItem = {
@@ -273,12 +288,16 @@ function itemRowToItem(
     price: row.price_at_purchase,
   }
   if (resolved?.imageUrl) item.imageUrl = resolved.imageUrl
+  if (resolved?.sku) item.sku = resolved.sku
   if (row.is_promo_item) item.isPromoItem = true
   if (row.promotion_id) item.promotionId = row.promotion_id
+  if (row.combo_id) item.comboId = row.combo_id
   if (row.variant_id) {
     item.variantId = row.variant_id
-    const vname = variantInfo?.get(row.variant_id)
-    if (vname) item.variantName = vname
+    const variant = variantInfo?.get(row.variant_id)
+    if (variant?.name) item.variantName = variant.name
+    // SKU varian lebih spesifik daripada SKU produk induknya.
+    if (variant?.sku) item.sku = variant.sku
   }
   return item
 }
@@ -341,6 +360,8 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
   if (row.id_transaksi) order.transactionId = row.id_transaksi
   if (row.ga_client_id) order.gaClientId = row.ga_client_id
   if (row.ga_session_id) order.gaSessionId = row.ga_session_id
+  if (row.meta_fbp) order.metaFbp = row.meta_fbp
+  if (row.meta_fbc) order.metaFbc = row.meta_fbc
   if (row.estimasi_kirim) order.deliveryEstimate = row.estimasi_kirim
   if (row.invoice_url) order.invoiceUrl = row.invoice_url
   if (row.invoice_expires_at) order.invoiceExpiresAt = row.invoice_expires_at
@@ -367,6 +388,13 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
   // `typeof number`, bukan truthy: ongkir 0 (promo gratis ongkir) sah dan harus tetap terbawa.
   // `if (row.ongkos_kirim)` akan membuangnya dan menyamakannya dengan "tak pernah dicatat".
   if (typeof row.ongkos_kirim === 'number') order.shippingCost = row.ongkos_kirim
+  // Promo yang dipakai — ditampilkan di Detail Pesanan OMS.
+  const promos = parseAppliedPromos(row.promo_terpakai)
+  if (promos.length > 0) order.appliedPromos = promos
+  if (typeof row.diskon === 'number' && row.diskon > 0) order.discount = row.diskon
+  if (typeof row.ongkos_kirim_ditanggung === 'number' && row.ongkos_kirim_ditanggung > 0) {
+    order.shippingSubsidy = row.ongkos_kirim_ditanggung
+  }
   // Gudang pemenuh — dipakai saat pembatalan untuk mengembalikan stok ke gudang yang benar
   if (row.warehouse_id) {
     order.warehouseId = row.warehouse_id
@@ -388,27 +416,6 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
 }
 
 // === Baca ===
-
-// Mengambil daftar unik kurir (nama_ekspedisi) untuk dropdown filter.
-export async function getDistinctCouriers(): Promise<string[]> {
-  const supabase = createAdminClient()
-  const { data, error } = await supabase
-    .from('orders')
-    .select('nama_ekspedisi')
-    .not('nama_ekspedisi', 'is', null)
-    .order('nama_ekspedisi', { ascending: true })
-
-  if (error) {
-    console.error('Gagal ambil kurir dari Supabase:', error.message)
-    return []
-  }
-
-  const couriers = new Set<string>()
-  for (const row of (data as { nama_ekspedisi: string | null }[]) ?? []) {
-    if (row.nama_ekspedisi) couriers.add(row.nama_ekspedisi)
-  }
-  return Array.from(couriers)
-}
 
 // Membaca pesanan dengan filter (tanggal, kurir, status pembayaran) & sorting.
 // Query dijalankan di Supabase (server-side), bukan fetch-all-then-filter.
@@ -468,6 +475,10 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
     query = query.or(ORDER_ISSUE_CANDIDATE_FILTER)
   }
 
+  if (opts.tanpaJadwal) {
+    query = query.eq('order_status', 'PROCESSING').eq('shipment_status', 'BOOKED').is('pickup_date', null)
+  }
+
   // Sorting
   const sortColumn = opts.sortBy === 'total' ? 'jumlah_total' : 'created_at'
   const ascending = opts.order === 'asc'
@@ -491,7 +502,7 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
   // Ambil items & resolve produk (sama seperti readOrders)
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .in('order_id', rows.map((r) => r.id))
   const itemRows = (itemData as OrderItemRow[]) ?? []
 
@@ -528,7 +539,7 @@ export async function readOrders(): Promise<Order[]> {
   // Ambil semua item untuk order-order ini dalam satu query, lalu kelompokkan
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .in('order_id', rows.map((r) => r.id))
   const itemRows = (itemData as OrderItemRow[]) ?? []
 
@@ -629,7 +640,7 @@ export async function getOrderByOrderId(orderId: string): Promise<Order | null> 
   const row = data as OrderRow
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .eq('order_id', row.id)
   const itemRows = (itemData as OrderItemRow[]) ?? []
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
@@ -910,7 +921,7 @@ async function readOrdersByColumn(
   // Ambil item semua order tsekaligus lalu kelompokkan (sama pola readOrders)
   const { data: itemData } = await supabase
     .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id')
+    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
     .in('order_id', rows.map((r) => r.id))
   const itemRows = (itemData as OrderItemRow[]) ?? []
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
@@ -1083,7 +1094,8 @@ export async function getOrderUuidByInvoice(invoice: string): Promise<string | n
 // Menyimpan pesanan baru + item + kurangi stok, ATOMIK lewat Postgres RPC
 // create_order_with_items (lihat supabase/migrations). Mengembalikan Order tersimpan.
 // Melempar OrderStockError bila stok salah satu produk tidak cukup (transaksi di-rollback DB).
-// Menitipkan penanda GA4 (client_id & session_id) ke pesanan yang BARU tersimpan.
+// Menitipkan penanda analitik — GA4 (client_id & session_id) dan Meta Pixel (_fbp & _fbc) — ke
+// pesanan yang BARU tersimpan.
 //
 // UPDATE terpisah, bukan parameter RPC create_order_with_items. Menambah parameter ke RPC berarti
 // overload baru, dan overload RPC di project ini punya riwayat panjang (20260922110000) untuk
@@ -1096,16 +1108,18 @@ export async function getOrderUuidByInvoice(invoice: string): Promise<string | n
 // Sengaja mengembalikan boolean dan TIDAK melempar: pemanggilnya ada di jalur checkout, tepat
 // setelah pesanan berhasil dibuat. Tak ada kegagalan analitik yang boleh membatalkan pesanan yang
 // stoknya sudah dipotong.
-export async function attachGaIdentifiers(
+export async function attachAnalyticsIdentifiers(
   invoice: string,
-  ids: { clientId?: string; sessionId?: string },
+  ids: { clientId?: string; sessionId?: string; metaFbp?: string; metaFbc?: string },
 ): Promise<boolean> {
   // `session_id` bisa terbaca tanpa `client_id` (mis. cookie `_ga` diblokir tapi `_ga_<id>`
-  // tidak), jadi keduanya opsional dan yang kosong tidak ikut ditulis — jangan menimpa nilai yang
-  // sudah ada dengan null.
+  // tidak), dan `_fbc` hanya ada bila pembeli datang dari iklan — jadi semuanya opsional dan yang
+  // kosong tidak ikut ditulis: jangan menimpa nilai yang sudah ada dengan null.
   const patch: Record<string, string> = {}
   if (ids.clientId) patch.ga_client_id = ids.clientId
   if (ids.sessionId) patch.ga_session_id = ids.sessionId
+  if (ids.metaFbp) patch.meta_fbp = ids.metaFbp
+  if (ids.metaFbc) patch.meta_fbc = ids.metaFbc
   if (Object.keys(patch).length === 0) return true
 
   const supabase = createAdminClient()
@@ -1113,7 +1127,7 @@ export async function attachGaIdentifiers(
 
   if (error) {
     // Termasuk kasus "kolomnya belum ada" (migration belum di-apply). Dicatat, tidak dilempar.
-    console.error(`[orders] gagal menyimpan penanda GA4 untuk ${invoice}:`, error.message)
+    console.error(`[orders] gagal menyimpan penanda analitik untuk ${invoice}:`, error.message)
     return false
   }
   return true
@@ -1121,7 +1135,7 @@ export async function attachGaIdentifiers(
 
 // Menyimpan estimasi lama pengiriman dari Mengantar ("2-4 hari") ke pesanan yang BARU tersimpan.
 //
-// UPDATE terpisah, bukan parameter RPC — alasan sama dengan attachGaIdentifiers di atas: ini bukan
+// UPDATE terpisah, bukan parameter RPC — alasan sama dengan attachAnalyticsIdentifiers di atas: ini bukan
 // uang, tak perlu atomik, dan menambah parameter berarti overload RPC baru. Kegagalan di sini
 // paling buruk membuat halaman sukses jatuh ke perkiraan lama 2–4 hari.
 //
@@ -1834,6 +1848,7 @@ export async function readOrdersNeedingRefund(limit = 200): Promise<RefundWorkIt
     ...(r.refund_reference ? { refundReference: r.refund_reference } : {}),
     ...(r.refund_at ? { refundAt: r.refund_at } : {}),
     ...(r.refund_by ? { refundBy: r.refund_by } : {}),
+    gateway: providerOfOrder({ invoiceUrl: r.invoice_url ?? undefined, transactionId: r.id_transaksi ?? undefined }),
   }))
 }
 

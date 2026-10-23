@@ -7,10 +7,11 @@
 // sebagai barang berbeda — funnel view_item → purchase terputus tepat di tengah, dan tak ada
 // satu pun pesan galat yang muncul.
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   trackAddShippingInfo,
   trackBeginCheckout,
+  trackSearch,
   trackViewItem,
   type AnalyticsLineItem,
   type AnalyticsProduct,
@@ -103,6 +104,110 @@ describe('trackAddShippingInfo', () => {
     const calls = pasangGtag()
     trackAddShippingInfo(92000, 'J&T Reguler', 66720, baris)
     expect(calls[0].params.value).toBe(92000)
+  })
+})
+
+describe('penyebaran ke Meta Pixel', () => {
+  it('satu panggilan helper → GA4 DAN Meta menerima event yang setara', () => {
+    const calls = pasangGtag()
+    const fbqCalls: unknown[][] = []
+    ;(globalThis as { window?: { fbq?: unknown } }).window!.fbq = (...args: unknown[]) => fbqCalls.push(args)
+
+    trackBeginCheckout(92000, baris)
+
+    expect(calls[0].name).toBe('begin_checkout')
+    expect(fbqCalls).toHaveLength(1)
+    expect(fbqCalls[0][1]).toBe('InitiateCheckout')
+    expect(fbqCalls[0][2]).toMatchObject({ content_ids: ['SPR-2L'], value: 92000 })
+  })
+
+  it('GA4 tetap terkirim walau fbq tidak ada (pemblokir iklan sering menahan Meta saja)', () => {
+    const calls = pasangGtag()
+    expect(() => trackViewItem(sprayer)).not.toThrow()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('Meta tetap terkirim walau gtag tidak ada', () => {
+    const fbqCalls: unknown[][] = []
+    ;(globalThis as { window?: unknown }).window = { fbq: (...args: unknown[]) => fbqCalls.push(args) }
+    trackViewItem(sprayer)
+    expect(fbqCalls).toHaveLength(1)
+    expect(fbqCalls[0][1]).toBe('ViewContent')
+  })
+})
+
+describe('trackSearch', () => {
+  it('mengirim search_term, results_count, dan item hasilnya', () => {
+    const calls = pasangGtag()
+    trackSearch('bayam', [{ id: 'prod-1', name: 'Benih Bayam', category: 'benih-premium', price: 15000 }])
+
+    expect(calls[0].name).toBe('search')
+    expect(calls[0].params).toMatchObject({ search_term: 'bayam', results_count: 1 })
+    expect(calls[0].params.items).toEqual([
+      { item_id: 'prod-1', item_name: 'Benih Bayam', item_category: 'benih-premium', price: 15000, quantity: 1 },
+    ])
+  })
+
+  it('tanpa hasil: results_count 0 dan items kosong — bukan dilewati', () => {
+    // Pencarian tanpa hasil adalah data yang paling dicari dari event ini (produk yang diminta tapi
+    // tak dijual). Kalau helper diam saat kosong, laporan itu tak pernah bisa dibuat.
+    const calls = pasangGtag()
+    trackSearch('durian', [])
+    expect(calls).toHaveLength(1)
+    expect(calls[0].params).toMatchObject({ search_term: 'durian', results_count: 0, items: [] })
+  })
+})
+
+describe('event yang tiba SEBELUM skrip GA/Meta siap', () => {
+  // Kasus production 19 Okt 2026: halaman produk mengirim view_item saat hidrasi, sedangkan GA &
+  // Meta dimuat afterInteractive — sesudahnya. Event itu dulu dibuang, sehingga pengunjung yang
+  // mendarat langsung di halaman produk (pengunjung dari iklan) tak pernah tercatat melihat produk.
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('ditunda lalu terkirim ke KEDUA tujuan begitu skripnya muncul', () => {
+    vi.useFakeTimers()
+    const w: { gtag?: unknown; fbq?: unknown } = {}
+    ;(globalThis as { window?: unknown }).window = w
+
+    trackViewItem(sprayer) // gtag & fbq belum ada
+
+    const gaCalls: unknown[][] = []
+    const fbqCalls: unknown[][] = []
+    vi.advanceTimersByTime(600) // skrip selesai dimuat setelah hidrasi
+    w.gtag = (...args: unknown[]) => gaCalls.push(args)
+    w.fbq = (...args: unknown[]) => fbqCalls.push(args)
+    vi.advanceTimersByTime(400)
+
+    expect(gaCalls).toHaveLength(1)
+    expect(gaCalls[0][1]).toBe('view_item')
+    expect(fbqCalls).toHaveLength(1)
+    expect(fbqCalls[0][1]).toBe('ViewContent')
+  })
+
+  it('tiap tujuan menunggu sendiri: Meta yang diblokir tak menahan GA4', () => {
+    vi.useFakeTimers()
+    const gaCalls: unknown[][] = []
+    ;(globalThis as { window?: unknown }).window = { gtag: (...args: unknown[]) => gaCalls.push(args) }
+
+    trackViewItem(sprayer)
+    expect(gaCalls).toHaveLength(1) // langsung, tanpa menunggu fbq
+  })
+
+  it('skrip yang tak pernah datang (OMS, pemblokir): berhenti mencoba, tidak mengirim, tidak melempar', () => {
+    vi.useFakeTimers()
+    const w: { gtag?: unknown } = {}
+    ;(globalThis as { window?: unknown }).window = w
+    trackViewItem(sprayer)
+
+    vi.advanceTimersByTime(10_000) // batas tunggu habis
+    const gaCalls: unknown[][] = []
+    w.gtag = (...args: unknown[]) => gaCalls.push(args)
+    vi.advanceTimersByTime(5_000)
+
+    expect(gaCalls).toHaveLength(0) // terlambat → dibuang, bukan dikirim belakangan tanpa batas
+    expect(vi.getTimerCount()).toBe(0) // tak ada timer yang tertinggal berputar
   })
 })
 

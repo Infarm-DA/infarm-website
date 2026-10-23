@@ -216,9 +216,33 @@ export async function getQuoteOriginId(warehouseId?: string): Promise<string> {
 
 // === Stok efektif ===
 
+// Gudang NONAKTIF tidak memenuhi pesanan (pemilihan gudang, ongkir & slot jemput hanya memakai
+// gudang aktif), jadi stoknya TIDAK BOLEH ikut dihitung sebagai stok yang bisa dibeli. Sebelum ini
+// stok efektif menjumlahkan semua gudang: 20 Okt 2026 Gudang Jakarta yang sudah dinonaktifkan masih
+// menyimpan 892 pcs, sehingga pembeli melihat mis. Paket Perawatan Cabe 849 padahal Gudang Utama
+// hanya punya 69 — pesanan di atas 69 baru ditolak saat bayar.
+//
+// Barisnya DINOLKAN, bukan dibuang: produk yang stoknya hanya ada di gudang nonaktif harus terbaca
+// 0, bukan "tak punya baris stok" (yang membuat pemanggil jatuh ke kolom stok lama yang usang).
+// Datanya sendiri tetap utuh di database — mengaktifkan gudang lagi langsung mengembalikannya.
+export function zeroInactiveWarehouseRows<T extends { warehouseId: string; stok: number }>(
+  rows: readonly T[],
+  inactiveIds: ReadonlySet<string>,
+): T[] {
+  if (inactiveIds.size === 0) return [...rows]
+  return rows.map((r) => (inactiveIds.has(r.warehouseId) ? { ...r, stok: 0 } : r))
+}
+
+// Id gudang nonaktif. Gagal membaca tabel gudang → set kosong (perilaku lama: semua dihitung),
+// supaya gangguan baca gudang tak membuat seluruh katalog mendadak tampil habis.
+async function readInactiveWarehouseIds(): Promise<Set<string>> {
+  const all = await readWarehouses()
+  return new Set(all.filter((w) => !w.isActive).map((w) => w.id))
+}
+
 // Stok yang "berlaku" untuk satu produk/varian.
 //
-// Mode single : JUMLAH stok produk itu di SEMUA gudang → satu angka, seperti yang dilihat
+// Mode single : JUMLAH stok produk itu di semua gudang AKTIF → satu angka, seperti yang dilihat
 //               pembeli sekarang (tak ada konsep gudang di UI).
 // Mode multi  : stok di gudang tertentu; `warehouseId` wajib diisi. Bila tidak diisi, nilainya
 //               dijumlahkan seperti mode single agar pemanggil lama tidak mendadak dapat 0.
@@ -229,8 +253,12 @@ export async function getEffectiveStock(
   productId: string,
   options?: { variantId?: string; warehouseId?: string },
 ): Promise<number | null> {
-  const rows = await readStockRows({ productIds: [productId] })
-  if (rows.length === 0) return null
+  const [allRows, inactive] = await Promise.all([
+    readStockRows({ productIds: [productId] }),
+    readInactiveWarehouseIds(),
+  ])
+  if (allRows.length === 0) return null
+  const rows = zeroInactiveWarehouseRows(allRows, inactive)
 
   const wantVariant = options?.variantId
   const relevant = rows.filter((r) =>
@@ -250,29 +278,63 @@ export async function getEffectiveStock(
 // Versi BATCH dari getEffectiveStock — wajib dipakai untuk daftar produk (katalog, keranjang,
 // tabel OMS). Tanpa ini, memanggil getEffectiveStock per produk = N+1 query ke Supabase.
 //
-// Mengembalikan dua peta: `byProduct` (stok produk tanpa varian) dan `byVariant` (per varian).
+// Mengembalikan tiga peta: `byProduct` (stok produk tanpa varian), `byVariant` (per varian), dan
+// `variantTotalByProduct` (jumlah stok SEMUA varian satu produk).
 // Peta kosong bila tabel belum di-migrate → pemanggil memakai kolom stok lama.
 export async function getEffectiveStockMaps(
   productIds?: string[],
   options?: { warehouseId?: string },
-): Promise<{ byProduct: Map<string, number>; byVariant: Map<string, number> }> {
-  const rows = await readStockRows(productIds ? { productIds } : undefined)
+): Promise<EffectiveStockMaps> {
+  const [rows, inactive] = await Promise.all([
+    readStockRows(productIds ? { productIds } : undefined),
+    readInactiveWarehouseIds(),
+  ])
+  const warehouseId = (await isMultiWarehouse()) ? options?.warehouseId : undefined
+  return aggregateStockRows(zeroInactiveWarehouseRows(rows, inactive), warehouseId)
+}
+
+export type EffectiveStockMaps = {
+  byProduct: Map<string, number>
+  byVariant: Map<string, number>
+  variantTotalByProduct: Map<string, number>
+}
+
+// Bagian murni getEffectiveStockMaps (tanpa database) — dipisah supaya bisa di-unit-test.
+export function aggregateStockRows(
+  rows: readonly { productId: string; variantId?: string | null; warehouseId: string; stok: number }[],
+  warehouseId?: string,
+): EffectiveStockMaps {
   const byProduct = new Map<string, number>()
   const byVariant = new Map<string, number>()
-
-  const warehouseId = (await isMultiWarehouse()) ? options?.warehouseId : undefined
+  const variantTotalByProduct = new Map<string, number>()
 
   for (const row of rows) {
     // Mode multi dengan gudang spesifik → abaikan baris gudang lain.
     if (warehouseId && row.warehouseId !== warehouseId) continue
     if (row.variantId) {
       byVariant.set(row.variantId, (byVariant.get(row.variantId) ?? 0) + row.stok)
+      variantTotalByProduct.set(
+        row.productId,
+        (variantTotalByProduct.get(row.productId) ?? 0) + row.stok,
+      )
     } else {
       byProduct.set(row.productId, (byProduct.get(row.productId) ?? 0) + row.stok)
     }
   }
 
-  return { byProduct, byVariant }
+  return { byProduct, byVariant, variantTotalByProduct }
+}
+
+// Stok efektif SATU PRODUK (bukan varian) dari peta di atas; undefined = belum ada baris gudang,
+// pemanggil jatuh ke kolom products.stock.
+//
+// Produk bervarian → total stok semua variannya. Stoknya hanya tersimpan per varian, jadi tanpa
+// cabang ini ia jatuh ke products.stock: angka lama milik produk induk dari sebelum ia punya
+// varian, yang tak pernah diperbarui lagi (temuan 2026-10-15: INF-SM-045 tampil 120 di modal Edit
+// Produk, padahal 3 varian × 100 = 300 di Kelola Stok). Didahulukan atas baris tanpa varian karena
+// baris semacam itu pada produk bervarian juga sisa masa sebelum varian.
+export function productStockFrom(maps: EffectiveStockMaps, productId: string): number | undefined {
+  return maps.variantTotalByProduct.get(productId) ?? maps.byProduct.get(productId)
 }
 
 // Menyimpan stok absolut ke gudang. Mode single → selalu gudang default (admin tak perlu

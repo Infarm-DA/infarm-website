@@ -9,7 +9,7 @@
 // membiarkan urutan itu apa adanya, tapi memberi jalan langsung ke satu jenis peringatan.
 
 // Sejajar dengan NotificationType di lib/mock-db/notifications.ts.
-export type NotificationTypeKey = 'stok_habis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
+export type NotificationTypeKey = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
 
 export type NotificationGroup = 'semua' | 'pesanan' | 'stok' | 'ulasan'
 
@@ -21,7 +21,8 @@ export const NOTIFICATION_GROUPS: { key: NotificationGroup; label: string }[] = 
   { key: 'ulasan', label: 'Ulasan' },
 ]
 
-// Kelompok sebuah jenis notifikasi. Stok hadiah promo ikut "Stok": tindakannya sama — isi stok.
+// Kelompok sebuah jenis notifikasi. Stok menipis & stok hadiah promo ikut "Stok": tindakannya sama
+// — isi stok.
 export function groupOfType(type: NotificationTypeKey): Exclude<NotificationGroup, 'semua'> {
   if (type === 'pesanan_bermasalah') return 'pesanan'
   if (type === 'ulasan_baru') return 'ulasan'

@@ -46,6 +46,7 @@ import {
 import OmsHeader from '@/components/oms/OmsHeader'
 import GudangTabs from '@/components/oms/GudangTabs'
 import { validateStock } from '@/lib/product-validation'
+import StockCsvImport from '@/components/oms/StockCsvImport'
 
 // === Tipe payload /api/warehouses/stock/matrix ===
 
@@ -138,6 +139,8 @@ function KelolaStokContent() {
   const [toast, setToast] = useState('')
   const [undoOffer, setUndoOffer] = useState<UndoOffer | null>(null)
   const [undoing, setUndoing] = useState(false)
+  // Dinaikkan setelah impor CSV → efek pemuatan matrix berjalan ulang dengan stok terbaru.
+  const [reloadKey, setReloadKey] = useState(0)
 
   // Pemuatan awal matrix.
   //
@@ -177,7 +180,7 @@ function KelolaStokContent() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [reloadKey])
 
   // Toast & tawaran undo hilang sendiri. 12 detik: cukup untuk menyadari "lho, salah angka",
   // tanpa membuat tombol berbahaya menetap di layar sepanjang sesi.
@@ -438,6 +441,20 @@ function KelolaStokContent() {
             className="w-full rounded-lg border border-gray-300 bg-white py-2.5 pl-10 pr-3 text-sm text-gray-700 placeholder-gray-400 outline-none transition focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100 disabled:cursor-not-allowed disabled:bg-gray-50"
           />
         </div>
+
+        {/* Pembaruan massal lewat CSV: unduh template (stok sekarang), isi stok_akhir ATAU
+            jumlah_masuk, unggah → pratinjau → simpan. Dikunci selama ada baris yang diedit. */}
+        {!loading && !loadError && (
+          <StockCsvImport
+            canEdit={canEdit}
+            disabled={editingId !== null}
+            onImported={(message) => {
+              setUndoOffer(null)
+              if (message) setToast(message)
+              setReloadKey((k) => k + 1)
+            }}
+          />
+        )}
       </div>
 
       {/* Peran staff: halaman tetap berguna untuk melihat stok, tapi tanpa jalan mengubahnya. */}

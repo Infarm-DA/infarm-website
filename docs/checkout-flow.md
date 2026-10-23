@@ -290,7 +290,11 @@ perantara yang diisi cron, dan checkout hanya **membaca**.
 - **Jadwal jemput DICATAT per pesanan** (`orders.pickup_date`, migration `20261009120000`): nilai
   `pickup.date`/`time_id` yang dikirim ke `POST /order`, ditulis `updateShipment`. Dipakai (1) kartu
   **Penjemputan kurir** di atas daftar Pesanan — hari ini ada penjemputan atau tidak (Minggu/libur,
-  dengan labelnya), jumlah paket per gudang, jadwal berikutnya; (2) alarm lonceng
+  dengan labelnya), tabel paket per **gudang × kurir** (semua gudang aktif, yang kosong "—"), tombol
+  "terlewat jadwal" (`?masalah=jadwal_jemput_terlewat[&gudang=]`) dan "tanpa jadwal tercatat"
+  (`?jadwal=belum`), jadwal berikutnya — desain ulang 2026-10-14, hitungan di
+  `lib/pickup-summary-aggregate.ts`, tampilan `PickupScheduleView` (pratinjau dev
+  `/dev/kartu-penjemputan`), `?gudang=` di API disiapkan untuk admin per gudang; (2) alarm lonceng
   `jadwal_jemput_terlewat` (order-issues.ts) — jadwal lewat tapi masih Diproses, tepat ke hari dan
   **menggantikan** tebakan 2 hari untuk pesanan berjadwal (tebakan itu berbunyi palsu saat libur
   panjang); (3) estimasi tiba di halaman sukses dihitung dari tanggal jemput 17.00 WIB, bukan dari
@@ -326,7 +330,10 @@ perantara yang diisi cron, dan checkout hanya **membaca**.
   (satu slot per tanggal; slot tanggal yang jamnya berubah dibuang lewat `slotDatesToReset`) dan tab
   Jam Penjemputan menampilkan peringatan; cutoff per ekspedisi tetap berlaku. Paket yang sudah
   terbooking tetap pada jam lamanya (tak ada reschedule di API); jumlahnya dihitung per ekspedisi
-  (`countOrdersOnChangedHour`) dan dilaporkan ke admin.
+  (`countOrdersOnChangedHour`) dan dilaporkan ke admin. Yang dibandingkan adalah **jam slot yang
+  benar-benar dipakai paket** (`orders.pickup_time_id` → `mengantar_daily_pickup.pickup_hour`)
+  dengan jam baru, bukan jadwal sebelum vs sesudah: mengubah jam lalu mengembalikannya
+  (15 → 17 → 15) tidak memunculkan peringatan palsu pada simpan kedua (temuan uji 2026-10-14).
 - Lewat cutoff, pesanan memakai `time_id` **hari kerja berikutnya**. Sabtu sore →
   Senin. **Hari Minggu, jam berapa pun, juga → Senin** — cabang `bukan-hari-pickup` di
   `resolvePickupDate`; tanpa itu pesanan Minggu pagi meminta slot untuk hari yang kurirnya tidak
@@ -772,7 +779,7 @@ validasi server di `src/lib/*-validation.ts`, UI lewat API Routes (BUKAN server 
   - `deal_price` NULL = paket lama; **tidak** diisi oleh migration (menuliskan hasil pembagian
     proporsional ke DB berisiko meleset dari perhitungan kode). Terisi sendiri saat paket disimpan
     ulang lewat OMS.
-  - Form OMS jadi dua kolom: **Produk Utama** (kiri) dan **Produk yang Dicombokan** (kanan), tiap
+  - Form OMS jadi dua kolom: **Produk Utama** (kiri) dan **Pasangan Produk** (kanan), tiap
     baris punya qty + harga di paket + subtotal; ringkasan bawah menampilkan harga gabungan satuan
     (dicoret), harga combo hasil penjumlahan, lalu hemat.
 
@@ -977,8 +984,13 @@ migration + perubahan client tanpa manfaat.
 - **`allowed_payment_channels` hanya bila `XENDIT_ALLOWED_CHANNELS` diisi.** Kosong = semua kanal
   aktif di akun tampil (perilaku lama). Kanal yang disebut tapi belum aktif di akun membuat Xendit
   menolak SELURUH sesi (`INVALID_PAYMENT_CHANNEL`) — checkout mati total. Isi hanya bila daftar
-  di dashboard sudah pasti (kesepakatan 2026-09-28: VA semua bank, QRIS, DANA/OVO/ShopeePay,
-  direct debit BRI).
+  di dashboard sudah pasti. **Metode bayar terbaru — keputusan pemilik 2026-10-21 (berlaku juga untuk
+  Midtrans):** QRIS, e-wallet GoPay/ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, dan **VA**
+  (kembali dipakai; refund VA tetap manual). Menggantikan keputusan 2026-10-20 (tanpa VA) dan
+  kesepakatan 2026-09-28. Lihat CLAUDE.md → "Metode bayar yang dipakai".
+  Batas refund QRIS lewat `POST /refunds` = 7 hari sejak bayar (docs.xendit.co/qr-codes; terbukti
+  2026-10-20: INV-20261009-GF0NDJSZ ditolak `INELIGIBLE_TRANSACTION` di hari ke-11, sedangkan
+  INV-20261020-STKV9YEJ di hari yang sama berhasil sampai SUDAH_REFUND).
 
 ### Notifikasi lewat EMAIL
 

@@ -16,6 +16,7 @@ export type OrderItem = {
   variantId?: string | null // varian produk yang dipilih (null bila produk tak bervarian)
   comboId?: string | null // paket asal baris ini → order_items.combo_id (dasar laporan penjualan combo)
   variantName?: string // nama varian di-resolve saat baca (mis. "50 Biji") — untuk tampilan invoice
+  sku?: string // di-resolve saat baca: SKU varian bila ada, selain itu SKU produk (id item Midtrans)
 }
 
 // Status pembayaran pesanan (app-facing). DB: PENDING→Menunggu, PAID→Lunas, FAILED→Gagal.
@@ -54,6 +55,9 @@ export type RefundWorkItem = {
   refundReference?: string
   refundAt?: string
   refundBy?: string
+  // Gateway yang menerbitkan tagihan pesanan ini (providerOfOrder) — menentukan label tombol dan
+  // petunjuk di halaman Pengembalian Dana. Server tetap memilih gateway-nya sendiri saat refund.
+  gateway?: 'xendit' | 'midtrans'
 }
 
 // Status alur (fulfillment) pesanan (app-facing) — dipakai tab filter di OMS.
@@ -96,6 +100,12 @@ export type Order = {
   // dengan tagihan Mengantar. `undefined` untuk pesanan yang dibuat sebelum kolomnya ada — itu
   // BUKAN berarti gratis ongkir (nilai 0 yang berarti gratis).
   shippingCost?: number
+  // Promo yang diterapkan saat checkout — snapshot orders.promo_terpakai (nama tetap terbaca meski
+  // promonya sudah dihapus). `value` = nilai MAKSUD promo (lihat AppliedPromo di promo-cart.ts);
+  // angka penagihan yang otoritatif adalah `discount` dan `shippingSubsidy`. undefined/[] = tanpa promo.
+  appliedPromos?: { id: string; name: string; type: string; value: number }[]
+  discount?: number // = orders.diskon, potongan harga barang
+  shippingSubsidy?: number // = orders.ongkos_kirim_ditanggung, ongkir yang ditanggung promo
   paymentStatus: OrderPaymentStatus
   status?: OrderFulfillmentStatus
   logistics?: OrderLogistics
@@ -111,6 +121,12 @@ export type Order = {
   // pendapatan mendarat di baris "Unassigned" laporan Akuisisi traffic, dan kanal asal pembeli
   // tak bisa diketahui. `undefined` bila cookie tak terbaca; pesanan tetap sah.
   gaSessionId?: string
+  // Penanda Meta Pixel pembeli, dititipkan checkout dari cookie `_fbp` (browser) dan `_fbc` (klik
+  // iklan; hanya ada bila pembeli tiba lewat ?fbclid=…) — migration 20261015120000. Dipakai webhook
+  // Xendit untuk mengirim `Purchase` lewat Conversions API (src/lib/meta-capi.ts). `undefined`
+  // = pixel diblokir / bukan dari iklan / pesanan lama; semuanya normal.
+  metaFbp?: string
+  metaFbc?: string
   // Estimasi lama pengiriman dari Mengantar saat pesanan dibuat, teks mentah ("2-4 hari").
   // Diurai oleh src/lib/delivery-estimate.ts. Kosong = pesanan lama → perkiraan 2–4 hari.
   deliveryEstimate?: string

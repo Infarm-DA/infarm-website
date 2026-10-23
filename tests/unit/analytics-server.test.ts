@@ -184,3 +184,48 @@ describe('buildPurchasePayload — session_id', () => {
     expect(params.transaction_id).toBe('INV-20260923-ABCD1234')
   })
 })
+
+describe('buildPurchasePayload — penanda paket', () => {
+  const denganPaket: Order = {
+    ...pesanan,
+    items: [
+      { productId: 'prod-1', name: 'Sprayer 2L', quantity: 2, price: 40000, comboId: 'c-1' },
+      { productId: 'prod-2', name: 'Polybag 20x20', quantity: 1, price: 15000 },
+    ],
+  }
+
+  it('item dari paket membawa item_list_name "Paket: <nama>", item satuan tidak', () => {
+    // Inilah yang membuat GA4 bisa menjawab "produk mana terjual lewat paket mana" (permintaan
+    // tim sales). Nilainya harus sama dengan add_to_cart combo, atau dua baris terpisah muncul.
+    const [paket, satuan] = buildPurchasePayload(
+      denganPaket,
+      '1.2',
+      meta,
+      new Map([['c-1', 'Paket Semprot Hemat']]),
+    ).events[0].params.items
+    expect(paket.item_list_id).toBe('combo_c-1')
+    expect(paket.item_list_name).toBe('Paket: Paket Semprot Hemat')
+    expect(satuan).not.toHaveProperty('item_list_name')
+  })
+
+  it('paket yang namanya tak ditemukan tetap ditandai dengan id-nya', () => {
+    const [paket] = buildPurchasePayload(denganPaket, '1.2', meta).events[0].params.items
+    expect(paket.item_list_name).toBe('Paket: c-1')
+  })
+})
+
+describe('buildPurchasePayload — coupon promo', () => {
+  it('membawa nama promo sebagai coupon; pesanan tanpa promo tidak', () => {
+    const denganPromo: Order = {
+      ...pesanan,
+      appliedPromos: [
+        { id: 'p1', name: 'Gratis Ongkir 150rb', type: 'free_shipping', value: 20000 },
+        { id: 'p2', name: 'Diskon 10rb', type: 'discount_nominal', value: 10000 },
+      ],
+    }
+    expect(buildPurchasePayload(denganPromo, '1.2', meta).events[0].params.coupon).toBe(
+      'Gratis Ongkir 150rb, Diskon 10rb',
+    )
+    expect(buildPurchasePayload(pesanan, '1.2', meta).events[0].params).not.toHaveProperty('coupon')
+  })
+})

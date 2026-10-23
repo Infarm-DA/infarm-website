@@ -86,7 +86,7 @@ export default function BundleOffer({
     // GA4 add_to_cart: SATU event berisi semua item combo (nama dari snapshot, harga hasil alokasi).
     // Dikirim SETELAH item masuk cookie keranjang (konsisten dengan jalur produk tunggal).
     trackComboAddToCart(
-      combo.comboPrice,
+      { id: combo.id, name: combo.name, price: combo.comboPrice },
       allocated.map((a) => ({
         productId: a.productId,
         name: combo.items.find((it) => it.productId === a.productId)?.name ?? '',

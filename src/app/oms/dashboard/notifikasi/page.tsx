@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Gift,
   MessageSquare,
+  PackageMinus,
   PackageX,
   ShoppingCart,
 } from 'lucide-react'
@@ -26,7 +27,7 @@ import NotificationTabs from '@/components/oms/NotificationTabs'
 import { parseNotificationGroup, type NotificationGroup } from '@/lib/notification-groups'
 
 // Hanya PERINGATAN — pesanan baru yang normal tidak lagi masuk notifikasi (pemilik, 23 Sep 2026).
-type NotificationType = 'stok_habis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
+type NotificationType = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
 
 type NotificationItem = {
   id: string
@@ -189,6 +190,8 @@ function NotifikasiContent() {
                       ? 'bg-orange-50 text-orange-600'
                       : n.type === 'stok_habis' || n.type === 'stok_hadiah'
                         ? 'bg-red-50 text-red-600'
+                        : n.type === 'stok_menipis'
+                          ? 'bg-amber-50 text-amber-600'
                         : n.type === 'ulasan_baru'
                           ? 'bg-amber-50 text-amber-600'
                           : 'bg-emerald-50 text-emerald-700'
@@ -200,6 +203,8 @@ function NotifikasiContent() {
                     <Gift className="h-4 w-4" aria-hidden />
                   ) : n.type === 'stok_habis' ? (
                     <PackageX className="h-4 w-4" aria-hidden />
+                  ) : n.type === 'stok_menipis' ? (
+                    <PackageMinus className="h-4 w-4" aria-hidden />
                   ) : n.type === 'ulasan_baru' ? (
                     <MessageSquare className="h-4 w-4" aria-hidden />
                   ) : (

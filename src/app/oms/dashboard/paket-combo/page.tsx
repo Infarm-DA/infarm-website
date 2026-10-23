@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import { Plus, Pencil, Power, PowerOff, Trash2, Boxes, CheckCircle2 } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import ComboPerformancePanel from '@/components/oms/ComboPerformancePanel'
 import { formatRupiah } from '@/lib/format'
 import { calcNormalPrice, primaryItem, type ProductCombo } from '@/types/combo'
 
@@ -31,7 +32,8 @@ function summarizeProducts(combo: ProductCombo): string {
 
 export default function PaketComboPage() {
   const [combos, setCombos] = useState<ProductCombo[]>([])
-  // Jumlah paket terjual per combo, HANYA dari pesanan Lunas (lihat getComboSalesCount).
+  // Jumlah paket terjual per combo sepanjang masa, HANYA dari pesanan Lunas yang tidak dibatalkan,
+  // dihitung per jumlah paket (lihat lib/combo-performance.ts).
   // Kosong bila migration combo_id belum dijalankan → kolomnya menampilkan 0, bukan error.
   const [salesCount, setSalesCount] = useState<Record<string, number>>({})
   const [loading, setLoading] = useState(true)
@@ -283,6 +285,9 @@ export default function PaketComboPage() {
             </div>
           )}
         </section>
+
+        {/* === Performa Paket (per periode) === */}
+        <ComboPerformancePanel />
       </div>
 
       {/* === Modal Konfirmasi Hapus === */}

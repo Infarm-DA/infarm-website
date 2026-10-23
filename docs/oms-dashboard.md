@@ -113,7 +113,8 @@ sejak 2026-10-13).
   **Jam Khusus per Tanggal** (Tambah/Hapus langsung tersimpan, pola tab Hari Libur). Pilihan jemput
   hanya 09–18 (yang diterima Mengantar), pilihan cutoff otomatis dibatasi ≤ jemput − 2 jam.
   `GET/PATCH /api/settings/pickup-schedule` (PATCH = seluruh jadwal, peran admin). Form menampilkan
-  peringatan berapa paket sudah terbooking di jam lama (harus diatur manual di Mengantar). Tanggal
+  peringatan berapa paket sudah terbooking di jam yang berbeda dari jam baru (harus diatur manual di
+  Mengantar) — dihitung dari jam slot paket, jadi mengembalikan jam semula tidak memicunya. Tanggal
   berjam khusus yang kemudian dijadikan libur ditandai "Tidak berlaku".
   **Per ekspedisi** (sejak 2026-10-14): kedua kartu punya dropdown **"Berlaku untuk"** berlogo
   (`src/components/oms/CourierSelect.tsx`, Headless UI Listbox — `<select>` native tak bisa memuat
@@ -148,14 +149,16 @@ sejak 2026-10-13).
   + tautan ke `/oms/dashboard/gudang`. Sumber kebenarannya tabel `warehouses`. Menyalinnya ke
   `store_settings` = dua sumber kebenaran, kesalahan yang sama seperti env `WAREHOUSE_MODE` yang
   sudah dibuang. **Jangan jadikan field yang bisa diedit di sini.**
-- **`LOW_STOCK_THRESHOLD` SUDAH DIGANTI `DEFAULT_LOW_STOCK_THRESHOLD`** (`product-validation.ts`).
-  Konstanta itu kini hanya **nilai cadangan**; angka sebenarnya dibaca `getLowStockThreshold()`
-  (server) atau `GET /api/settings/low-stock-threshold` (client, `requireAdmin`).
-  Pemakainya: Dashboard (widget Stok Rendah, `await` di `Promise.all`), halaman Produk (state hasil
-  fetch, nilai awal = konstanta bawaan), dan notifikasi stok. **Kalau menambah tempat baru yang
-  membandingkan stok, ambil dari sini — jangan hardcode 10 lagi.**
-  Minimal 1 (stok 0 selalu "habis"), maksimal `MAX_LOW_STOCK_THRESHOLD` (1.000) — ambang setinggi
-  stok maksimum akan menandai seluruh katalog "menipis" dan peringatannya kehilangan arti.
+- **Ambang stok menipis = PERSEN per gudang (sejak 19 Okt 2026)**, bukan lagi jumlah pcs
+  (`low_stock_threshold` & `DEFAULT_LOW_STOCK_THRESHOLD` sudah dibuang). Setting
+  `store_settings.low_stock_percent` (1–99, bawaan 20) lewat `getLowStockPercent()` /
+  `GET|PATCH /api/settings/low-stock-percent`. Patokan 100% = stok sesudah pengisian terakhir per
+  produk/varian × gudang (view `stock_restock_baseline`, migration `20261019120000`; hanya
+  `manual_update`/`product_form` yang NAIK — pembatalan & koreksi turun bukan pengisian).
+  Aturannya di `src/lib/low-stock.ts`; daftar selnya dari SATU fungsi `readLowStockCells()`
+  (`src/lib/mock-db/low-stock.ts`) yang dipakai widget Stok Rendah di Dashboard dan
+  `GET /api/warehouses/stock/low` (halaman Produk). **Tempat baru yang menandai stok menipis wajib
+  memakai fungsi itu juga.** Sel tanpa patokan (belum pernah diisi lewat OMS) hanya ditandai habis.
 
 ## Dashboard OMS (`/oms/dashboard`) — Revenue Dashboard
 
@@ -343,9 +346,9 @@ berlaku untuk tempat lain**. `REVENUE_COLORS`: `#35577E` (lunas) · `#8FB4DE` (p
     constraint, jadi tak ada ejaan bebas yang perlu di-`ilike`).
   - Tanggal pakai `<input type="date">` native + pintasan (hari ini/7/30 hari/bulan ini) — **tanpa
     library date-picker**.
-  - Ambang "Stok Menipis" = setelan admin (`GET /api/settings/low-stock-threshold`, state di
-    komponen dengan nilai awal `DEFAULT_LOW_STOCK_THRESHOLD`), satu angka dengan kartu ringkasan
-    di atas tabel dan widget Stok Rendah di Dashboard.
+  - "Stok Menipis" = produk yang belum habis total tapi minimal satu gudangnya di bawah ambang
+    persen (`GET /api/warehouses/stock/low`, dikelompokkan per produk); badge kuningnya punya
+    `title` berisi gudang & sisa persennya. Sumbernya sama dengan widget Stok Rendah di Dashboard.
   - **Kartu ringkasan (Total Produk / Stok Menipis / Stok Habis) = PINTASAN filter status stok.**
     Dirender sebagai `<button>` ber-`aria-pressed`, memanggil `toggleStockFilter()` yang menulis
     param `stok` lewat `updateFilters` — **sumber state yang sama persis dengan dropdown "Status
@@ -479,3 +482,50 @@ Migration `20260819120000_add_products_berat.sql`. **NULL-able tanpa DEFAULT —
   `IntersectionObserver` native + `/api/products/best-selling-catalog` (cached). "N terjual"
   di detail produk (di samping rating).
 
+
+## Performa Paket (`/oms/dashboard/paket-combo`)
+
+Panel di bawah daftar combo, permintaan tim sales 2026-10-21. Per paket: **paket terjual**,
+pesanan, omzet, porsi omzet, terakhir terjual; klik baris → produk di paket dengan **terjual lewat
+paket vs terjual satuan**. Periode 7/30/90 hari/Semua (tanggal pesanan, WIB).
+
+- Data: `GET /api/combos/performance?dari=&sampai=` → `getComboPerformance` (`lib/mock-db/combos.ts`)
+  → hitungan murni `lib/combo-performance.ts` (diuji di `tests/unit/combo-performance.test.ts`).
+- **Aturan (keputusan pemilik):** hanya pesanan **Lunas yang tidak dibatalkan**; dihitung **per
+  jumlah paket**, bukan per pesanan (3 paket dalam satu pesanan = 3). Jumlah paket diturunkan dari
+  kuantitas dengan `comboMultiplier` terhadap isi paket sekarang; paket yang isinya sudah diedit
+  atau terhapus jatuh ke FPB kuantitas. Kolom "Terjual (Lunas)" di tabel combo memakai aturan yang
+  sama (sepanjang masa).
+- **Omzet** = `price_at_purchase × qty` baris paket — harga hasil alokasi paket, tanpa ongkir/diskon pesanan.
+- Data paket baru ada sejak 2026-09-07 (kolom `order_items.combo_id`).
+
+**GA4:** item yang dibeli lewat paket membawa `item_list_id = combo_<id>` dan
+`item_list_name = "Paket: <nama>"` — di `add_to_cart` combo (browser) dan `purchase` (server,
+`lib/payment-settlement.ts`), aturannya satu di `lib/ga-combo.ts`. Laporan: GA4 Explore → dimensi
+*Item list name* × metrik *Items added to cart* / *Items purchased* / *Item revenue*. Item non-paket
+terbaca "(not set)". Berlaku untuk pembelian SETELAH kode ini di-deploy.
+
+## Performa Promo (`/oms/dashboard/promosi`)
+
+Panel di bawah daftar promo (2026-10-21), bentuk & periode sama dengan Performa Paket. Per promo:
+pesanan, omzet pesanan, **biaya promo**, biaya ÷ omzet, rata-rata belanja, **pembeli baru**, terakhir
+dipakai; ringkasan: pesanan pakai promo (dari total), total biaya, rata-rata belanja **tanpa** promo
+sebagai pembanding.
+
+- Data: `GET /api/promotions/performance?dari=&sampai=` → `getPromoPerformance`
+  (`lib/mock-db/promotions.ts`) → hitungan murni `lib/promo-performance.ts`
+  (`tests/unit/promo-performance.test.ts`).
+- **Aturan:** pesanan **Lunas yang tidak dibatalkan** — sengaja beda dari kolom Kuota (usage_count),
+  yang ikut menghitung pesanan belum dibayar. Omzet = `jumlah_total − ongkos_kirim +
+  ongkos_kirim_ditanggung` (nilai barang tanpa ongkir). Biaya = `value` di snapshot
+  `orders.promo_terpakai`; hadiah dinilai **harga jual** (HPP tak tercatat).
+- Pesanan berpromo ganda: omzetnya masuk ke kedua promo → omzet antar-promo **tak boleh
+  dijumlahkan**; ringkasan memakai pesanan unik. Biaya boleh dijumlahkan.
+- **Pembeli baru** = pesanan Lunas pertama email itu sepanjang masa (email lowercase/trim). Karena itu
+  fungsi membaca SEMUA pesanan Lunas lalu menyaring periode di JS; pindahkan ke view DB bila volume
+  membesar. Email tak pernah dikirim ke browser.
+- Snapshot promo ada sejak 2026-09-07 (diskon/ongkir) & PR #37 (hadiah); hadiah lebih lama hanya di
+  `order_items.promotion_id` dan tak dihitung.
+
+**GA4:** `purchase` membawa `coupon` = nama promo yang dipakai (dipisah ", "). Laporan: Explore →
+dimensi *Order coupon* × sumber/kanal sesi. Berlaku untuk pembayaran setelah deploy.

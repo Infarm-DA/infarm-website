@@ -29,6 +29,7 @@
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { requireAdminRole, getAdminIdentity } from '@/lib/oms-guard'
+import { logAdminActivity } from '@/lib/admin-activity'
 import {
   getOrderByOrderId,
   claimRefundForProcessing,
@@ -41,6 +42,9 @@ import { paymentMethodInfo } from '@/lib/payment-method'
 import { normalizeInvoiceId } from '@/lib/invoice-id'
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 import { reportRefundToGa } from '@/lib/ga-refund'
+import { providerOfOrder } from '@/lib/payment-provider'
+import { getTransactionStatusByAny, refundTransaction } from '@/lib/midtrans/transaction'
+import type { Order } from '@/types/order'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -103,12 +107,16 @@ export async function POST(request: Request) {
   if (info?.family === 'transfer-bank') {
     return NextResponse.json(
       {
-        error: `Pembayaran ${info.channel} tidak bisa dikembalikan lewat Xendit. Transfer manual ke rekening pembeli, lalu catat lewat tombol "Catat pengembalian".`,
+        error: `Pembayaran ${info.channel} (Virtual Account / transfer bank) tidak bisa dikembalikan otomatis oleh payment gateway. Transfer manual ke rekening pembeli, lalu catat lewat tombol "Catat pengembalian".`,
         code: 'BANK_TRANSFER',
       },
       { status: 422 },
     )
   }
+
+  // Pesanan yang ditagih Midtrans dikembalikan lewat Midtrans. Path endpoint ini sengaja tak diubah
+  // (tombol OMS sudah memanggilnya); gateway-nya dipilih dari tagihan pesanan, bukan dari env.
+  if (providerOfOrder(order) === 'midtrans') return refundViaMidtrans(order, dryRun)
 
   if (!order.transactionId) {
     return NextResponse.json(
@@ -211,6 +219,25 @@ export async function POST(request: Request) {
     reason: 'CANCELLATION',
     referenceId: orderId,
     idempotencyKey,
+  })
+
+  // Dicatat TEPAT setelah panggilan ke Xendit, apa pun hasilnya: inilah titik uang (mungkin)
+  // berpindah atas perintah admin ini. Cabang-cabang sesudahnya hanya soal mencatat hasilnya.
+  await logAdminActivity({
+    action: 'refund.xendit',
+    entityType: 'order',
+    entityId: orderId,
+    entityLabel: orderId,
+    details: {
+      amount: order.totalAmount,
+      channel: info?.channel ?? null,
+      paymentRequestId: claimReference,
+      berhasil: hasil.ok,
+      ...(hasil.ok
+        ? { status: hasil.status, reference: hasil.reference || null }
+        : { alasan: hasil.reason, errorCode: hasil.errorCode ?? null }),
+    },
+    actor: identity,
   })
 
   if (!hasil.ok) {
@@ -341,6 +368,156 @@ export async function POST(request: Request) {
     pesan: tuntas
       ? 'Dana sudah dikembalikan.'
       : `Permintaan diterima Xendit (${hasil.status}). Hasilnya menyusul lewat callback, biasanya 1 hari kerja. JANGAN diulang.`,
+    order: updated,
+  })
+}
+
+// === Midtrans ===
+//
+// Urutan & penjaganya SAMA dengan jalur Xendit di atas: klaim atomik dulu (PERLU_REFUND →
+// SEDANG_DIPROSES), baru uang disentuh. Bedanya:
+//   - Referensi klaim = `refund_key` buatan kita. Midtrans memakainya sebagai kunci idempoten (sampai
+//     7 hari) dan mengembalikannya di notifikasi refund, jadi pencocokan & anti-kirim-ganda memakai
+//     satu nilai yang sama.
+//   - Refund Midtrans dijawab SINKRON: 200 = disetujui → langsung SUDAH_REFUND.
+//   - Hanya transaksi `settlement` yang bisa dikembalikan (docs Refund); status lain ditolak sebelum
+//     klaim supaya baris tak tertahan SEDANG_DIPROSES tanpa alasan.
+async function refundViaMidtrans(order: Order, dryRun: boolean) {
+  const LOG = '[oms/refunds/midtrans]'
+  const orderId = order.orderId
+  const info = paymentMethodInfo(order.paymentMethod)
+
+  // id_transaksi pesanan Lunas = transaction_id Midtrans (ditulis claimPaidTransition). Dicoba dulu
+  // karena DANA tak bisa dicari lewat order_id; order_id tetap jadi cadangan.
+  const status = await getTransactionStatusByAny([order.transactionId, orderId])
+  if (!status.ok) {
+    return NextResponse.json(
+      { error: `Gagal membaca transaksi di Midtrans: ${status.detail}`, code: 'INVOICE_READ_FAILED' },
+      { status: status.reason === 'not-found' ? 422 : 502 },
+    )
+  }
+  if (status.transaction.transactionStatus !== 'settlement') {
+    return NextResponse.json(
+      {
+        error: `Transaksi Midtrans berstatus ${status.transaction.transactionStatus} — hanya transaksi settlement yang bisa dikembalikan lewat API.`,
+        code: 'NOT_SETTLED',
+      },
+      { status: 422 },
+    )
+  }
+
+  if (dryRun) {
+    return NextResponse.json({
+      dryRun: true,
+      catatan: 'Tidak ada panggilan pengembalian dana. Ulangi tanpa dryRun untuk menjalankannya.',
+      orderId,
+      gateway: 'midtrans',
+      transactionId: status.transaction.transactionId ?? null,
+      paymentType: status.transaction.paymentType ?? null,
+      metode: METODE,
+      jumlah: order.totalAmount,
+    })
+  }
+
+  const identity = await getAdminIdentity()
+  const by = identity?.name?.trim() || 'admin'
+  const batasAdmin = enforceRateLimit(`refund-exec:admin:${identity?.id ?? 'tanpa-id'}`, RATE_LIMITS.REFUND_EXECUTE_ADMIN)
+  if (batasAdmin) return batasAdmin
+  const batasInvoice = enforceRateLimit(`refund-exec:invoice:${orderId}`, RATE_LIMITS.REFUND_EXECUTE_INVOICE)
+  if (batasInvoice) return batasInvoice
+
+  // Hanya huruf, angka, `-`, `_` (aturan refund_key Midtrans).
+  const refundKey = `${orderId}-rf-${randomUUID().replace(/-/g, '').slice(0, 10)}`
+  const claimed = await claimRefundForProcessing(orderId, {
+    reference: refundKey,
+    by,
+    amount: order.totalAmount,
+    note: `Pengembalian lewat Midtrans sedang dikirim — diklaim oleh ${by}`,
+  })
+  if (!claimed) {
+    console.warn(`${LOG} ${orderId} klaim KALAH — permintaan kembar, tidak dikirim.`)
+    return NextResponse.json(
+      {
+        error: 'Pengembalian dana pesanan ini sedang diproses permintaan lain. JANGAN diulang — muat ulang halaman untuk melihat statusnya.',
+        code: 'CLAIM_LOST',
+      },
+      { status: 409 },
+    )
+  }
+
+  const hasil = await refundTransaction({ orderId, transactionId: status.transaction.transactionId, refundKey, amount: order.totalAmount, reason: `Pembatalan pesanan ${orderId}` })
+
+  await logAdminActivity({
+    action: 'refund.midtrans',
+    entityType: 'order',
+    entityId: orderId,
+    entityLabel: orderId,
+    details: {
+      amount: order.totalAmount,
+      channel: info?.channel ?? null,
+      refundKey,
+      berhasil: hasil.ok,
+      ...(hasil.ok ? { status: hasil.status } : { alasan: hasil.reason, errorCode: hasil.errorCode ?? null }),
+    },
+    actor: identity,
+  })
+
+  if (!hasil.ok) {
+    // Penolakan PASTI (Midtrans menjawab dengan status yang jelas) → klaim dilepas, boleh dicoba lagi.
+    // Gangguan jaringan → klaim DIPERTAHANKAN: permintaannya mungkin sudah sampai; refund_key yang sama
+    // membuat pengulangan dari dashboard aman, tapi admin harus memeriksanya dulu.
+    const pasti = hasil.reason !== 'network'
+    if (pasti) await releaseRefundClaim(orderId, refundKey, `${hasil.reason} ${hasil.detail}`)
+    console.error(
+      `${LOG} ${orderId} GAGAL: ${hasil.reason} ${hasil.detail} — ` +
+        (pasti ? 'klaim dilepas, kembali ke daftar kerja.' : `klaim DIPERTAHANKAN (ref ${refundKey}); PERIKSA DASHBOARD MIDTRANS.`),
+    )
+    return NextResponse.json(
+      {
+        error:
+          hasil.reason === 'not-refundable'
+            ? `Midtrans menolak: transaksi ini tidak bisa dikembalikan lewat API (${hasil.detail}). Kembalikan manual, lalu catat lewat "Catat pengembalian".`
+            : `Pengembalian dana gagal: ${hasil.detail}`,
+        code: hasil.reason,
+        metode: METODE,
+        periksaDashboard: !pasti,
+        ...(pasti ? {} : { reference: refundKey }),
+      },
+      { status: hasil.reason === 'not-refundable' ? 422 : 502 },
+    )
+  }
+
+  const updated = await finalizeClaimedRefund(orderId, refundKey, {
+    status: 'SUDAH_REFUND',
+    note: `Dikembalikan lewat Midtrans ke ${info?.channel ?? 'sumber pembayaran'} — status ${hasil.status}`,
+    reference: refundKey,
+  })
+  if (!updated) {
+    const terkini = await getOrderByOrderId(orderId)
+    if (terkini?.refundStatus === 'SUDAH_REFUND') {
+      return NextResponse.json({ success: true, metode: METODE, reference: refundKey, status: hasil.status, tuntas: true, pesan: 'Dana sudah dikembalikan.', order: terkini })
+    }
+    console.error(`${LOG} ${orderId} UANG SUDAH DIKEMBALIKAN (ref ${refundKey}) TAPI HASILNYA GAGAL DICATAT — tutup manual.`)
+    return NextResponse.json(
+      {
+        error:
+          'Dana SUDAH dikembalikan, tapi hasilnya gagal dicatat. Pesanan ini terkunci sebagai "sedang diproses" sehingga tak akan terkirim dua kali — tutup manual lewat "Catat pengembalian" setelah dicek di dashboard.',
+        code: 'REFUNDED_BUT_NOT_SAVED',
+        reference: refundKey,
+      },
+      { status: 500 },
+    )
+  }
+
+  console.log(`${LOG} ${orderId} ref=${refundKey} status=${hasil.status} → SUDAH_REFUND oleh ${by}`)
+  await reportRefundToGa(updated, LOG)
+  return NextResponse.json({
+    success: true,
+    metode: METODE,
+    reference: refundKey,
+    status: hasil.status,
+    tuntas: true,
+    pesan: 'Dana sudah dikembalikan.',
     order: updated,
   })
 }

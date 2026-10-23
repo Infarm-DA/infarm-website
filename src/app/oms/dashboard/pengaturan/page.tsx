@@ -3,7 +3,7 @@
 // src/app/oms/dashboard/pengaturan/page.tsx
 // Halaman Pengaturan Toko OMS — empat section lewat tab horizontal (pola sama GudangTabs):
 //   1. Profil Toko        → store_settings.store_name / store_description
-//   2. Threshold Stok     → store_settings.low_stock_threshold (ambang "stok menipis")
+//   2. Threshold Stok     → store_settings.low_stock_percent (ambang "stok menipis", % per gudang)
 //   3. Minimum Belanja    → store_settings.min_order_amount
 //   4. Hari Libur         → store_settings.pickup_holidays (gudang tutup, kurir tak dijadwalkan)
 //   5. Jam Penjemputan    → store_settings.pickup_schedule (jam jemput & batas pesanan, rutin dan
@@ -19,6 +19,7 @@ import { useEffect, useState } from 'react'
 import Link from 'next/link'
 import {
   CalendarClock,
+  Layers,
   CalendarOff,
   CheckCircle2,
   Clock,
@@ -35,6 +36,11 @@ import CourierLogo from '@/components/checkout/CourierLogo'
 import CourierSelect, { SEMUA_EKSPEDISI, type CourierOption } from '@/components/oms/CourierSelect'
 import { formatRupiah } from '@/lib/format'
 import { SPX_COURIER_ID as SPX_ID } from '@/lib/mengantar-estimate'
+import {
+  DEFAULT_LOW_STOCK_PERCENT,
+  MAX_LOW_STOCK_PERCENT,
+  MIN_LOW_STOCK_PERCENT,
+} from '@/lib/low-stock'
 import {
   DEFAULT_PICKUP_SCHEDULE,
   MAX_PICKUP_HOLIDAYS,
@@ -385,10 +391,10 @@ function ThresholdStokSection({
 
   useEffect(() => {
     let active = true
-    fetch('/api/settings/low-stock-threshold', { cache: 'no-store' })
+    fetch('/api/settings/low-stock-percent', { cache: 'no-store' })
       .then((res) => res.json())
-      .then((data: { lowStockThreshold?: number }) => {
-        if (active && typeof data.lowStockThreshold === 'number') setValue(data.lowStockThreshold)
+      .then((data: { lowStockPercent?: number }) => {
+        if (active && typeof data.lowStockPercent === 'number') setValue(data.lowStockPercent)
       })
       .catch(() => {
         if (active) setError('Gagal memuat pengaturan.')
@@ -402,27 +408,27 @@ function ThresholdStokSection({
   }, [])
 
   async function handleSave() {
-    if (value === '' || value < 1) {
-      setError('Ambang minimal 1.')
+    if (value === '' || value < MIN_LOW_STOCK_PERCENT || value > MAX_LOW_STOCK_PERCENT) {
+      setError(`Ambang harus ${MIN_LOW_STOCK_PERCENT}–${MAX_LOW_STOCK_PERCENT}%.`)
       return
     }
     setSaving(true)
     setError('')
     try {
-      const res = await fetch('/api/settings/low-stock-threshold', {
+      const res = await fetch('/api/settings/low-stock-percent', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ lowStockThreshold: Number(value) }),
+        body: JSON.stringify({ lowStockPercent: Number(value) }),
       })
       const data = (await res.json().catch(() => ({}))) as {
-        lowStockThreshold?: number
+        lowStockPercent?: number
         error?: string
       }
       if (!res.ok) {
         setError(data.error ?? 'Gagal menyimpan pengaturan.')
         return
       }
-      if (typeof data.lowStockThreshold === 'number') setValue(data.lowStockThreshold)
+      if (typeof data.lowStockPercent === 'number') setValue(data.lowStockPercent)
       onSaved('Ambang stok menipis tersimpan.')
     } catch {
       setError('Gagal menyimpan pengaturan. Periksa koneksi lalu coba lagi.')
@@ -434,35 +440,42 @@ function ThresholdStokSection({
   return (
     <SettingCard
       title="Ambang Stok Menipis"
-      description="Produk dengan stok efektif di bawah angka ini ditandai “Stok Menipis”."
+      description="Stok di satu gudang ditandai “Stok Menipis” bila sisanya di bawah persentase ini dari stok terakhir kali gudang itu diisi."
     >
       <div className="mt-4">
         <label htmlFor="low-stock" className="mb-1.5 block text-sm font-medium text-gray-700">
-          Ambang Stok Menipis (pcs)
+          Ambang Stok Menipis (%)
         </label>
-        <input
-          id="low-stock"
-          type="text"
-          inputMode="numeric"
-          value={value}
-          disabled={loading || saving || !canEdit}
-          onChange={(e) => {
-            const digits = e.target.value.replace(/\D/g, '')
-            setValue(digits === '' ? '' : Number(digits))
-            setError('')
-          }}
-          placeholder={loading ? 'Memuat…' : '10'}
-          className="w-full rounded-xl border border-gray-300 px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:bg-gray-50 disabled:text-gray-500"
-        />
+        <div className="relative">
+          <input
+            id="low-stock"
+            type="text"
+            inputMode="numeric"
+            value={value}
+            disabled={loading || saving || !canEdit}
+            onChange={(e) => {
+              const digits = e.target.value.replace(/\D/g, '').slice(0, 2)
+              setValue(digits === '' ? '' : Number(digits))
+              setError('')
+            }}
+            placeholder={loading ? 'Memuat…' : String(DEFAULT_LOW_STOCK_PERCENT)}
+            className="w-full rounded-xl border border-gray-300 py-2.5 pl-3 pr-9 text-sm text-gray-900 placeholder:text-gray-400 outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-primary/20 disabled:bg-gray-50 disabled:text-gray-500"
+          />
+          <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-gray-400">
+            %
+          </span>
+        </div>
         {error && <p className="mt-1 text-xs font-medium text-red-600">{error}</p>}
       </div>
 
       <div className="mt-4 flex gap-2 rounded-xl bg-orange-50 px-3 py-2.5 text-xs leading-relaxed text-orange-700">
         <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
         <p>
-          Berlaku serentak di kartu ringkasan &amp; filter “Stok Menipis” halaman Produk, widget
-          “Stok Rendah” di Dashboard, dan notifikasi stok. Stok 0 selalu dihitung{' '}
-          <strong>Stok Habis</strong> terlepas dari angka ini, jadi ambang minimal 1.
+          Dihitung <strong>per gudang</strong>. Contoh: Gudang A terakhir diisi jadi 100 pcs dan
+          ambangnya {value === '' ? DEFAULT_LOW_STOCK_PERCENT : value}% → ditandai menipis saat
+          sisanya di bawah {value === '' ? DEFAULT_LOW_STOCK_PERCENT : value} pcs. Berlaku di kartu
+          &amp; filter “Stok Menipis” halaman Produk dan widget “Stok Rendah” di Dashboard. Stok yang
+          belum pernah diisi lewat OMS belum punya patokan, jadi hanya ditandai saat habis.
         </p>
       </div>
 
@@ -1150,14 +1163,23 @@ function JamPenjemputanSection({
     ) : null
 
   // Logo + nama ekspedisi untuk baris daftar.
+  // Warna teks WAJIB eksplisit: tanpa itu nama ekspedisi mewarisi warna teks body, yang menjadi
+  // putih saat OS dalam mode gelap — tak terbaca di kartu putih (masalah yang sama dengan PR #57).
   const labelKurir = (id?: string) =>
     id ? (
       <span className="inline-flex items-center gap-1.5">
         <CourierLogo courier={id} label={namaKurir(id)} size="xs" />
-        <span>{namaKurir(id)}</span>
+        <span className="font-medium text-gray-800">{namaKurir(id)}</span>
       </span>
     ) : (
-      <span className="text-gray-500">Semua ekspedisi</span>
+      // Ikon tumpuk yang sama dengan opsi "Semua ekspedisi" di dropdown (CourierSelect), supaya baris
+      // jam khusus umum sejajar dengan baris berlogo ekspedisi.
+      <span className="inline-flex items-center gap-1.5">
+        <span className="flex h-4 w-10 flex-none items-center" aria-hidden>
+          <Layers className="h-4 w-4 text-gray-500" />
+        </span>
+        <span className="font-medium text-gray-800">Semua ekspedisi</span>
+      </span>
     )
 
   return (
@@ -1241,7 +1263,7 @@ function JamPenjemputanSection({
               {couriers.map((c) => {
                 const h = rutinTersimpan(c.id)
                 return (
-                  <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <li key={c.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-gray-700">
                     {labelKurir(c.id)}
                     <span className="text-gray-700">
                       jemput {formatPickupHour(h.pickupHour)} · batas {formatPickupHour(h.cutoffHour)}

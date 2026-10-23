@@ -19,6 +19,7 @@ import { formatRupiah } from '@/lib/format'
 import { formatArrivalRange, parseEstimateDays } from '@/lib/delivery-estimate'
 import type { Order } from '@/types/order'
 import PayNowButton from '@/components/payment/PayNowButton'
+import PaymentStatusWatcher from '@/components/payment/PaymentStatusWatcher'
 
 // Order contoh bila halaman dibuka tanpa ?order= (mis. preview langsung)
 const FALLBACK_ORDER: Order = {
@@ -69,11 +70,27 @@ function estimasiTiba(
 export default async function CheckoutSuccessPage({
   searchParams,
 }: {
-  searchParams: Promise<{ invoice?: string; order?: string; pay_error?: string }>
+  searchParams: Promise<{
+    invoice?: string
+    order?: string
+    order_id?: string
+    pay_error?: string
+    transaction_status?: string
+  }>
 }) {
-  // Utamakan ?invoice= (baru); ?order= tetap didukung untuk tautan lama
-  const { invoice, order: orderParam, pay_error: payError } = await searchParams
-  const key = invoice ?? orderParam
+  // Utamakan ?invoice= (baru); ?order= tetap didukung untuk tautan lama.
+  // ?order_id= datang dari redirect Midtrans yang diatur di DASHBOARD (Finish/Unfinish/Error) —
+  // Midtrans hanya menambahkan order_id (= nomor invoice) ke URL itu. Tanpa ini, pembeli yang
+  // menutup halaman Snap tanpa membayar mendarat di halaman yang tak mengenali pesanannya.
+  // Statusnya tetap dibaca dari Supabase, parameter URL hanya dipakai untuk MENCARI pesanan.
+  const {
+    invoice,
+    order: orderParam,
+    order_id: midtransOrderId,
+    pay_error: payError,
+    transaction_status: midtransStatus,
+  } = await searchParams
+  const key = invoice ?? orderParam ?? midtransOrderId
 
   // Ambil order asli dari Supabase berdasarkan nomor_invoice; fallback ke contoh bila tak ketemu
   let order: Order | null = null
@@ -94,22 +111,33 @@ export default async function CheckoutSuccessPage({
   // Tombol bayar hanya bermakna untuk pesanan sungguhan yang masih menunggu — bukan untuk
   // FALLBACK_ORDER (halaman dibuka tanpa parameter).
   const canPay = awaitingPayment && Boolean(order)
+  // Baru kembali dari Midtrans yang bilang SUDAH dibayar, tapi webhook-nya belum tercatat di DB.
+  // `transaction_status` dari URL HANYA mengubah tampilan menjadi "sedang dikonfirmasi" — tak
+  // pernah menandai Lunas, menampilkan estimasi tiba, atau mengubah apa pun di database. Siapa pun
+  // yang mengetiknya sendiri hanya akan melihat halaman yang menunggu (lalu kembali normal).
+  const confirming = canPay && (midtransStatus === 'settlement' || midtransStatus === 'capture')
 
   const heading = isCancelled
     ? 'Pesanan Dibatalkan'
     : isPaid
       ? 'Yeay! Pesananmu Sedang Disiapkan'
-      : 'Selesaikan Pembayaran'
+      : confirming
+        ? 'Mengonfirmasi Pembayaran'
+        : 'Selesaikan Pembayaran'
   const headerTitle = isCancelled
     ? 'Pesanan Dibatalkan'
     : isPaid
       ? 'Pesanan Berhasil'
-      : 'Menunggu Pembayaran'
+      : confirming
+        ? 'Memproses Pembayaran'
+        : 'Menunggu Pembayaran'
   const subheading = isCancelled
     ? 'Pesanan ini sudah dibatalkan. Stok produk telah dilepas kembali.'
     : isPaid
       ? 'Terima kasih telah berbelanja!'
-      : 'Pesananmu sudah tersimpan. Selesaikan pembayaran agar segera kami proses.'
+      : confirming
+        ? 'Terima kasih! Pembayaranmu sedang kami terima.'
+        : 'Pesananmu sudah tersimpan. Selesaikan pembayaran agar segera kami proses.'
   const invoiceLabel = data.orderId.startsWith('#') ? data.orderId : `#${data.orderId}`
   // Token keamanan untuk tautan pembatalan (guest tidak login → tautan dilindungi token)
   const cancelToken = generateCancelToken(data.orderId)
@@ -193,6 +221,8 @@ export default async function CheckoutSuccessPage({
                   Jika Anda tetap ingin memesan, silakan buat pesanan baru.
                 </p>
               </div>
+            ) : confirming ? (
+              <PaymentStatusWatcher confirming />
             ) : (
               <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 p-5">
                 <div className="flex items-center gap-2 text-amber-900">
@@ -203,6 +233,9 @@ export default async function CheckoutSuccessPage({
                   Pesanan diproses setelah pembayaran kami terima. Selesaikan dalam 24 jam —
                   setelah itu pesanan dibatalkan otomatis dan stok dilepas kembali.
                 </p>
+                {/* Diam-diam memeriksa ulang: pembeli yang membayar QRIS dari HP sambil membiarkan
+                    halaman ini terbuka melihatnya berubah sendiri. */}
+                {canPay && <PaymentStatusWatcher confirming={false} />}
               </div>
             )}
           </section>
@@ -235,7 +268,7 @@ export default async function CheckoutSuccessPage({
                           : 'text-amber-600'
                     }`}
                   >
-                    {isCancelled ? 'Dibatalkan' : isPaid ? 'Lunas' : 'Belum Dibayar'}
+                    {isCancelled ? 'Dibatalkan' : isPaid ? 'Lunas' : confirming ? 'Dikonfirmasi…' : 'Belum Dibayar'}
                   </p>
                 </div>
               </div>
@@ -326,8 +359,9 @@ export default async function CheckoutSuccessPage({
               </div>
             )}
 
-            {/* Tombol bayar hanya muncul untuk pesanan yang MASIH menunggu pembayaran */}
-            {canPay && <PayNowButton invoice={data.orderId} />}
+            {/* Tombol bayar hanya muncul untuk pesanan yang MASIH menunggu pembayaran — dan TIDAK
+                saat pembayarannya sedang dikonfirmasi: menawarkannya di sana mengundang bayar dobel. */}
+            {canPay && !confirming && <PayNowButton invoice={data.orderId} />}
 
             <Link
               href="/pesanan-saya"

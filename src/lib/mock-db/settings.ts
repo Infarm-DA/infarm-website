@@ -4,7 +4,7 @@
 // storefront mengambil nilainya lewat endpoint publik read-only (/api/settings/min-order).
 
 import { createAdminClient } from '@/lib/supabase/server'
-import { DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/product-validation'
+import { DEFAULT_LOW_STOCK_PERCENT, parseLowStockPercent } from '@/lib/low-stock'
 import {
   parsePickupHolidays,
   parsePickupSchedule,
@@ -15,7 +15,9 @@ import {
 // Kunci setting yang dikenal aplikasi
 export const MIN_ORDER_AMOUNT_KEY = 'min_order_amount'
 export const WAREHOUSE_MODE_KEY = 'warehouse_mode'
-export const LOW_STOCK_THRESHOLD_KEY = 'low_stock_threshold'
+// Ambang stok menipis dalam PERSEN dari stok terakhir diisi, per gudang (sejak 19 Okt 2026).
+// Kunci lama 'low_stock_threshold' (satuan pcs) tak dibaca lagi.
+export const LOW_STOCK_PERCENT_KEY = 'low_stock_percent'
 export const PICKUP_HOLIDAYS_KEY = 'pickup_holidays'
 export const MAX_DISCOUNT_PERCENT_KEY = 'max_discount_percent'
 export const STORE_NAME_KEY = 'store_name'
@@ -130,25 +132,18 @@ export async function setMaxDiscountPercent(percent: number): Promise<number> {
 
 // === Ambang stok menipis ===
 
-// Batas atas yang wajar untuk input admin. Ambang setinggi stok maksimum (999.999) akan menandai
-// SELURUH katalog "menipis" sehingga peringatannya kehilangan arti.
-export const MAX_LOW_STOCK_THRESHOLD = 1_000
-
-// Membaca ambang "stok menipis" (produk dianggap menipis bila stok efektif < angka ini).
+// Membaca ambang "stok menipis" dalam persen (sel stok menipis bila stok < patokan × persen).
 // Selalu mengembalikan angka valid — gangguan setting tidak boleh mematikan peringatan stok.
-export async function getLowStockThreshold(): Promise<number> {
-  const raw = await getSetting(LOW_STOCK_THRESHOLD_KEY)
-  const parsed = Number.parseInt(raw ?? '', 10)
-  if (!Number.isFinite(parsed) || parsed < 1 || parsed > MAX_LOW_STOCK_THRESHOLD) {
-    return DEFAULT_LOW_STOCK_THRESHOLD
-  }
-  return parsed
+// Aturan lengkapnya di src/lib/low-stock.ts.
+export async function getLowStockPercent(): Promise<number> {
+  return parseLowStockPercent(await getSetting(LOW_STOCK_PERCENT_KEY)) ?? DEFAULT_LOW_STOCK_PERCENT
 }
 
-// Menyimpan ambang "stok menipis". Nilai di-clamp ke rentang wajar; mengembalikan nilai tersimpan.
-export async function setLowStockThreshold(value: number): Promise<number> {
-  const safe = Math.min(MAX_LOW_STOCK_THRESHOLD, Math.max(1, Math.floor(value)))
-  await setSetting(LOW_STOCK_THRESHOLD_KEY, String(safe))
+// Menyimpan ambang "stok menipis" (persen). Pemanggil sudah memvalidasi lewat parseLowStockPercent;
+// mengembalikan nilai tersimpan.
+export async function setLowStockPercent(percent: number): Promise<number> {
+  const safe = parseLowStockPercent(percent) ?? DEFAULT_LOW_STOCK_PERCENT
+  await setSetting(LOW_STOCK_PERCENT_KEY, String(safe))
   return safe
 }
 

@@ -168,13 +168,30 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
 - **Package Manager**: npm
 
 ### Integrasi yang sudah terpasang (sebagian)
+- **Payment gateway — Xendit ATAU Midtrans** (sejak 2026-10-21), dipilih env `PAYMENT_PROVIDER`
+  (bawaan xendit). Midtrans: Snap mode redirect (`lib/midtrans/snap.ts`), notifikasi
+  `POST /api/webhooks/midtrans` yang memverifikasi `signature_key` lalu membaca status TERKINI lewat
+  Get Status API (`lib/midtrans/notification.ts`, `transaction.ts`), expire saat pesanan dibatalkan,
+  refund dari OMS lewat endpoint yang sama `/api/oms/refunds/xendit` (cabang Midtrans). Efek bayar —
+  kunci Lunas sekali, booking kurir, purchase GA4/Meta — tinggal SATU di `lib/payment-settlement.ts`,
+  dipakai kedua webhook; JANGAN menyalin efek ke webhook masing-masing. Pesanan ditutup/di-refund
+  lewat gateway PENERBIT tagihannya (`providerOfOrder`). ⚠️ Midtrans menolak order_id yang sudah
+  pernah dipakai — satu pesanan satu tagihan; dijaga pemakaian ulang tagihan hidup di
+  `/api/payments/invoice`. Token Snap tak bisa dimatikan lewat API: expire hanya menutup transaksi yang
+  SUDAH dibuat (metode sudah dipilih). Bayar sandbox terbukti 2026-10-21 (QRIS → Lunas → kurir).
+  Cron `expire-orders` MEMBACA status Midtrans dulu sebelum menutup pesanan Midtrans
+  (`lib/midtrans/reconcile.ts`): yang sudah Settlement ditandai Lunas lewat `handlePaid`, bukan
+  dibatalkan; status tak terbaca → dilewati, dicoba besok. Alasannya INV-20261021-S6W6VGX9: Settlement
+  di Midtrans, PENDING di DB karena notifikasinya tak pernah terkirim (dashboard tak bisa mengirim ulang).
 - **Logistik / Pengiriman**: Mengantar — **search alamat + cek ongkir di checkout sudah jalan**
   (client-side via `src/lib/mengantar.ts`). Tracking/booking kurir masih roadmap.
 - **Analytics**: Google Analytics 4 via `@next/third-parties` — dipasang lewat
   `<GoogleAnalyticsGate>` (`src/components/analytics/`) di `src/app/layout.tsx`: render kondisional
   bila `NEXT_PUBLIC_GA_ID` terisi, dan di-gate agar TIDAK aktif di area `/oms` (tak melacak admin).
   Event GA4 sisi klien (`view_item`, `add_to_cart`, `begin_checkout`, `add_shipping_info`) via
-  `src/lib/analytics.ts`. Event `purchase` TIDAK dikirim dari browser: pembayaran Xendit asinkron,
+  `src/lib/analytics.ts` (plus `search` dari `HeaderSearch`, hanya untuk kata kunci FINAL — saran
+  dipilih / Enter / diam 1,5 dtk — bukan tiap ketukan; `results_count` = custom metric, 0 berarti
+  "dicari tapi tak ada"). Event `purchase` TIDAK dikirim dari browser: pembayaran Xendit asinkron,
   jadi ia dikirim dari webhook lewat Measurement Protocol (`src/lib/analytics-server.ts`, butuh
   `GA_API_SECRET` + kolom `orders.ga_client_id` & `orders.ga_session_id`). Keduanya dititipkan
   checkout dari cookie `_ga` dan `_ga_<measurement-id>`: `client_id` menjawab SIAPA yang membeli,
@@ -188,6 +205,25 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
   `<head>` root layout (`src/lib/ga-referrer-override.ts`) SEBELUM GA dimuat — aturan "rujukan yang
   tidak diinginkan" di GA4 (xendit.co, xen.to) sudah terpasang dan hit sudah membawa `ir=1`, tapi
   data final GA4 tetap mencatat `checkout-staging.xendit.co / referral` (terukur 12 Okt 2026).
+- **Meta Pixel (iklan FB/IG)**: `<MetaPixelGate>` (`src/components/analytics/`) di root layout, hanya
+  bila `NEXT_PUBLIC_META_PIXEL_ID` terisi DAN berbentuk angka (`isValidMetaPixelId`, karena nilainya
+  masuk ke `<script>` inline); pengecualian path sama dengan GA (`/oms`, `/maintenance`). Gate juga
+  mengirim `PageView` tiap pathname berubah — snippet Meta hanya mengirimnya sekali saat load.
+  ⚠️ Event yang dikirim saat mount/hidrasi tiba SEBELUM gtag/fbq ada (keduanya `afterInteractive`):
+  `sendEvent` menahannya lewat `whenReady` (coba ulang tiap 200 ms, maks. 10 dtk, per tujuan). Jangan
+  kembali ke "kirim kalau ada, buang kalau tidak" — itu membuat view_item/ViewContent hilang untuk
+  pengunjung yang mendarat langsung di halaman produk (terukur di production 19 Okt 2026).
+  Event TIDAK dipanggil langsung dari komponen: `sendEvent` di `lib/analytics.ts` menyebarkan payload
+  GA4 ke gtag DAN ke Meta lewat penerjemah murni `lib/meta-pixel.ts` (`view_item`→ViewContent,
+  `add_to_cart`→AddToCart, `begin_checkout`→InitiateCheckout, `add_shipping_info`→AddPaymentInfo,
+  `search`→Search; `content_ids` = `item_id` GA4). Tiap event membawa `eventID` unik untuk
+  deduplikasi browser↔server. `Purchase` SENGAJA tidak ada di browser: ia dikirim dari webhook Xendit
+  lewat **Conversions API** (`src/lib/meta-capi.ts`, tepat setelah purchase GA4) dengan `event_id` =
+  nomor invoice, email & telepon pembeli di-hash SHA-256 setelah dinormalisasi (08xx → 62xx), plus
+  cookie `_fbp`/`_fbc` yang dititipkan checkout ke `orders.meta_fbp/meta_fbc` (migration
+  20261015120000, `attachAnalyticsIdentifiers` — UPDATE terpisah seperti GA). Butuh
+  `META_CAPI_TOKEN`; tanpa pengenal pembeli sama sekali event dilewati. Domain Meta sudah masuk CSP
+  report-only di `next.config.ts`.
 
 ### Roadmap integrasi (belum terpasang)
 
@@ -287,7 +323,8 @@ src/
 ├── components/
 │   ├── home/                     # Homepage: HeroSection (dual-image bg + CTA), HeroStats (3 indicator
 │   │                             #   box + count-up native), ValuePropositionBanner (grid desktop/carousel
-│   │                             #   mobile), CategoryGrid (foto latar per kategori), BestSellingProducts.
+│   │                             #   mobile), CategoryGrid (foto latar per kategori), StoreBanner (banner toko
+│   │                             #   mitra AZKO/Trubus), BestSellingProducts.
 │   │                             #   (HeroSearchBar DIHAPUS — search kini di header)
 │   ├── product/                  # ProductCard (harga hijau + coret inline + rating|terjual),
 │   │                             #   ProductCatalog (filter lengkap: sidebar/sheet, multi-kategori, harga,
@@ -382,6 +419,7 @@ src/
 #   di folder tsb
 # public/images/value-props/<slug>.png: ikon 4 keunggulan beranda (512px, BERWARNA, transparan —
 #   lingkaran latar #E8F5E0 terang; nama file = slug judul, lihat ValuePropositionBanner)
+# public/images/banners/: banner beranda (1080×400, dipakai StoreBanner di bawah Kategori Produk)
 # public/images/hero-background(.jpg) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
 #   (desktop landscape 16:9 / mobile portrait 9:16; HeroSection resolve fs, fallback ke desktop)
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)
@@ -846,6 +884,20 @@ MENGANTAR_ORIGIN_ID              # server-only, OPSIONAL; alias non-public dari 
                                  # Gudang (berlaku seketika, tanpa redeploy). Jangan hidupkan
                                  # kembali env ini — dua sumber kebenaran = bug menunggu terjadi.
 
+# Sudah dipakai sekarang (Meta Pixel — iklan Facebook/Instagram)
+NEXT_PUBLIC_META_PIXEL_ID        # PUBLIC/client, OPSIONAL. Pixel ID Meta (deretan angka) dari Events
+                                 # Manager akun iklan PEMILIK. Dipasang di src/app/layout.tsx via
+                                 # <MetaPixelGate> hanya bila terisi & berbentuk angka; nilai lain
+                                 # diabaikan (pixel tak terpasang). Set di Vercel + redeploy.
+META_CAPI_TOKEN                  # server-only, OPSIONAL. Access token Conversions API (Events Manager →
+                                 # pixel → Settings → Generate access token). Dipakai webhook Xendit
+                                 # mengirim `Purchase` dari SERVER (src/lib/meta-capi.ts) dengan email &
+                                 # telepon pembeli di-hash SHA-256 + cookie orders.meta_fbp/meta_fbc.
+                                 # HANYA di Vercel Production. Kosong = Purchase ke Meta dilewati.
+META_CAPI_TEST_EVENT_CODE        # server-only, OPSIONAL, HANYA saat uji. Kode dari Events Manager →
+                                 # Test Events; event muncul di tab itu & tak dihitung data iklan.
+                                 # WAJIB dikosongkan lagi sebelum iklan jalan.
+
 # Sudah dipakai sekarang (Google Analytics 4)
 NEXT_PUBLIC_GA_ID                # PUBLIC/client; Measurement ID GA4 (format G-XXXXXXXXXX). Dipasang di
                                  # src/app/layout.tsx via <GoogleAnalytics> (@next/third-parties). Render
@@ -939,13 +991,48 @@ XENDIT_SECRET_KEY                # server-only, WAJIB agar pembayaran bisa dibua
                                  # lingkungan adalah KUNCINYA, beda dari Mengantar yang punya host
                                  # sandbox tersendiri.
 XENDIT_ALLOWED_CHANNELS          # server-only, OPSIONAL. Daftar kanal yang boleh tampil di halaman
-                                 # pembayaran Xendit, dipisah koma (mis. BCA_VIRTUAL_ACCOUNT,QRIS,
-                                 # DANA,OVO,SHOPEEPAY,BRI_DIRECT_DEBIT). KOSONG = tidak dikirim =
+                                 # pembayaran Xendit, dipisah koma (nilai untuk metode bayar sekarang: QRIS,SHOPEEPAY,GOPAY,OVO,
+                                 # DANA,CARDS — kode dari docs.xendit.co/docs/available-payment-channels).
+                                 # KOSONG = tidak dikirim =
                                  # semua kanal yang aktif di akun tampil. ⚠️ Kanal yang disebut di
                                  # sini tapi belum diaktifkan di akun membuat Xendit menolak SELURUH
                                  # sesi (INVALID_PAYMENT_CHANNEL) — checkout mati total. Isi hanya
                                  # setelah daftar kanal aktif di dashboard dipastikan.
+
+# Midtrans (payment gateway pengganti Xendit — kode masuk 2026-10-21, AKTIF hanya bila dipilih)
+PAYMENT_PROVIDER                 # server-only, OPSIONAL. 'midtrans' = tagihan BARU diterbitkan Midtrans
+                                 # (Snap redirect). Kosong/nilai lain = xendit (bawaan, perilaku lama).
+                                 # Pesanan lama tetap ditutup/di-refund lewat gateway PENERBITNYA
+                                 # (lib/payment-provider.ts → providerOfOrder), apa pun nilai env ini.
+MIDTRANS_SERVER_KEY              # server-only, WAJIB bila midtrans. Dashboard Midtrans → Settings →
+                                 # Access Keys (pilih Environment yang sesuai). Juga dipakai memverifikasi
+                                 # signature_key notifikasi. Client key TIDAK dibutuhkan (mode redirect).
+MIDTRANS_IS_PRODUCTION           # server-only, OPSIONAL. 'true' = host production (app/api.midtrans.com,
+                                 # uang sungguhan), DIBLOKIR di luar deployment produksi. Kosong = SANDBOX.
+                                 # ⚠️ Lingkungan TIDAK ditebak dari awalan kunci: akun Midtrans baru memakai
+                                 # kunci sandbox tanpa `SB-` (`Mid-server-…`) — menebaknya membuat kunci
+                                 # sandbox terkirim ke host production → 401 (terukur 2026-10-21).
+MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
+                                 # keputusan 2026-10-21 (QRIS, e-wallet, kartu, VA):
+                                 #   other_qris,gopay,shopeepay,credit_card,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
+                                 # (echannel = Mandiri Bill; tambah dana,ovo bila akun menyediakannya).
+                                 # KOSONG = semua metode yang aktif di akun tampil. Set di Production &
+                                 # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
+                                 # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
+                                 #   https://shop.infarm.co.id/api/webhooks/midtrans
 ```
+
+> **Metode bayar yang dipakai (keputusan pemilik 2026-10-21, menggantikan keputusan 2026-10-20):**
+> **QRIS**; e-wallet **GoPay, ShopeePay** (+ **OVO, DANA** bila tersedia di akun Midtrans); **kartu
+> kredit**; dan **Virtual Account** (BARU — BCA, BNI, BRI, Mandiri, Permata, CIMB, bank lain). Direct
+> debit, gerai retail, dan paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
+> `MIDTRANS_ENABLED_PAYMENTS` (kode `enabled_payments`, lihat env di bawah); di Xendit lewat
+> `XENDIT_ALLOWED_CHANNELS`.
+> ⚠️ **VA tidak bisa direfund lewat API** (Xendit maupun Midtrans — refund Midtrans hanya kartu,
+> GoPay, ShopeePay, DANA, OVO, QRIS, Kredivo, Akulaku). OMS memblokir tombol refund otomatis untuk VA;
+> pengembaliannya transfer manual ke rekening pembeli lalu dicatat lewat "Catat pengembalian" — CS
+> perlu meminta nomor rekening. Karena itu pembatalan pesanan VA yang BELUM dibayar wajib menutup
+> tagihannya (expire), supaya uang tak terlanjur masuk.
 
 > **Xendit memakai Payments API v3 (Payment Sessions + Refunds) sejak 2026-09-28.** Invoice API v2
 > dan eWallets API dilepas karena digolongkan legacy oleh Xendit (biaya USD 250/bulan mulai
