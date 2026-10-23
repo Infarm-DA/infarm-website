@@ -83,6 +83,9 @@ database. Unduh folder Drive apa adanya sebagai ZIP; tidak perlu mengganti nama 
 - Lebih dari 9 foto → **9 pertama dipasang**, sisanya dicatat di laporan bagian "Kelebihan foto"
   (mana yang dipasang dan mana yang tidak).
 - Foto ber-SKU lain di dalam folder SKU (salah taruh) → produk itu tidak diberi foto dan dilaporkan.
+- Foto **lebih dari 25 MB** atau rusak dilewati satu per satu dan dicatat di bagian **"Foto gagal
+  diunggah"** (nama berkas + ukurannya); foto lain produk itu tetap dipasang. Karena produknya kini
+  sudah berfoto, foto perbaikannya dikirim ulang dengan `--timpa=SKU` (laporan menuliskan perintahnya).
 
 ```bash
 # 1. Periksa

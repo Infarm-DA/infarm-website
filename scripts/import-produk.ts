@@ -125,13 +125,61 @@ function loadEnv() {
   }
 }
 
+function mb(n: number): string {
+  return `${(n / 1024 / 1024).toLocaleString('id-ID', { maximumFractionDigits: 1 })} MB`
+}
+
 async function processPhoto(bytes: Uint8Array): Promise<Buffer> {
-  if (bytes.byteLength > PHOTO_INPUT_MAX_BYTES) throw new Error('lebih dari 25 MB')
+  if (bytes.byteLength > PHOTO_INPUT_MAX_BYTES) {
+    throw new Error(`terlalu besar (${mb(bytes.byteLength)}, maks. ${mb(PHOTO_INPUT_MAX_BYTES)}) — kecilkan/ekspor ulang lalu kirim lagi`)
+  }
   return sharp(bytes, { failOn: 'error' })
     .rotate() // ikuti orientasi EXIF dari kamera HP
     .resize({ width: PHOTO_MAX_PX, height: PHOTO_MAX_PX, fit: 'inside', withoutEnlargement: true })
     .webp({ quality: PHOTO_QUALITY })
     .toBuffer()
+}
+
+// === Foto yang gagal diolah ===
+// Satu foto yang gagal (terlalu besar / rusak) TIDAK menggagalkan produknya: foto itu dilewati,
+// dicatat di laporan bagian "Foto gagal diunggah", dan foto lain produk itu tetap dipasang. Bila
+// semua fotonya gagal, produk tetap masuk dengan logo Infarm (impor) / dibiarkan (foto susulan).
+type FailedPhoto = { sku: string; file: string; reason: string; wasMain: boolean }
+const failedPhotos: FailedPhoto[] = []
+const sizes = { before: 0, after: 0 }
+
+async function processFiles(sku: string, ids: string[], entries: Map<string, Entry>): Promise<Buffer[]> {
+  const out: Buffer[] = []
+  for (const [i, id] of ids.entries()) {
+    const entry = entries.get(id)!
+    const label = entry.folder ? `${entry.folder}/${entry.name}` : entry.name
+    try {
+      const bytes = entry.read()
+      const webp = await processPhoto(bytes)
+      sizes.before += bytes.byteLength
+      sizes.after += webp.byteLength
+      out.push(webp)
+    } catch (err) {
+      const msg = (err as Error).message
+      const reason = msg.startsWith('terlalu besar') ? msg : `tidak bisa dibaca (${msg}) — simpan ulang sebagai JPG/PNG`
+      failedPhotos.push({ sku, file: label, reason, wasMain: i === 0 })
+    }
+  }
+  return out
+}
+
+function reportFailed() {
+  if (failedPhotos.length === 0) return
+  say()
+  say(`Foto gagal diunggah (${failedPhotos.length}) — dilewati, foto lain produknya tetap dipasang:`)
+  for (const f of failedPhotos) {
+    const utama = f.wasMain ? ' (foto utama — foto berikutnya dipakai sebagai foto utama)' : ''
+    say(`  - [${f.sku}] ${f.file}: ${f.reason}${utama}`)
+  }
+  // Produk yang sebagian fotonya masuk dianggap SUDAH berfoto pada jalankan berikutnya, jadi foto
+  // perbaikannya hanya terpasang dengan --timpa untuk SKU itu.
+  const skus = [...new Set(failedPhotos.map((f) => f.sku))].join(',')
+  say(`  Setelah fotonya diperbaiki, kirim ulang dengan: --foto-saja --simpan --timpa=${skus}`)
 }
 
 async function main() {
@@ -202,24 +250,10 @@ async function main() {
 
   // 4. Olah foto (juga saat periksa saja: foto rusak/format salah ketahuan sebelum menyimpan)
   const processed = new Map<string, Buffer[]>()
-  let before = 0
-  let after = 0
   for (const p of products) {
     const files = photos.bySku.get(p.sku)
     if (!files || blocked.has(p.sku)) continue
-    const out: Buffer[] = []
-    for (const file of files) {
-      const bytes = photoEntries.get(file)!.read()
-      try {
-        const webp = await processPhoto(bytes)
-        before += bytes.byteLength
-        after += webp.byteLength
-        out.push(webp)
-      } catch (err) {
-        block({ sku: p.sku, message: `Foto ${file} tidak bisa dibaca (${(err as Error).message}). Simpan ulang sebagai JPG/PNG.` })
-      }
-    }
-    processed.set(p.sku, out)
+    processed.set(p.sku, await processFiles(p.sku, files, photoEntries))
   }
 
   // 5. Laporan pemeriksaan
@@ -229,7 +263,7 @@ async function main() {
   say(`Produk siap: ${ready.length} · bermasalah: ${problemKeys.size}`)
   for (const p of ready) {
     const v = p.variants.length > 0 ? `${p.variants.length} varian` : 'tanpa varian'
-    const n = photos.bySku.get(p.sku)?.length ?? 0
+    const n = processed.get(p.sku)?.length ?? 0
     say(`  ✓ ${p.sku} — ${p.name} (${v}, ${n > 0 ? `${n} foto` : 'belum ada foto → logo Infarm'})`)
   }
   if (errorCount > 0) {
@@ -248,11 +282,18 @@ async function main() {
     say()
     say(`Foto yang tidak cocok dengan SKU mana pun (diabaikan): ${photos.unmatched.join(', ')}`)
   }
-  if (before > 0) say(`\nUkuran foto: ${kb(before)} → ${kb(after)} setelah dikompres.`)
+  reportFailed()
+  if (sizes.before > 0) say(`\nUkuran foto: ${kb(sizes.before)} → ${kb(sizes.after)} setelah dikompres.`)
 
   if (!SAVE) {
     say()
-    say(errorCount === 0 ? 'Semua beres. Jalankan ulang dengan --simpan untuk menyimpan.' : 'Belum ada yang disimpan.')
+    say(
+      errorCount > 0
+        ? 'Belum ada yang disimpan.'
+        : failedPhotos.length > 0
+          ? `Siap disimpan, tapi ${failedPhotos.length} foto gagal (lihat "Foto gagal diunggah"). Jalankan ulang dengan --simpan bila tetap ingin lanjut.`
+          : 'Semua beres. Jalankan ulang dengan --simpan untuk menyimpan.',
+    )
     return finish(errorCount === 0 ? 0 : 1)
   }
   if (errorCount > 0 && !SKIP_INVALID) {
@@ -320,18 +361,14 @@ async function photosOnly() {
   const processed = new Map<string, Buffer[]>()
   for (const u of updates) {
     if (problems.some((i) => i.sku === u.sku)) continue
-    const out: Buffer[] = []
-    try {
-      for (const file of u.files) out.push(await processPhoto(photoEntries.get(file)!.read()))
-      processed.set(u.sku, out)
-    } catch (err) {
-      problems.push({ sku: u.sku, message: `Foto tidak bisa dibaca (${(err as Error).message}). Simpan ulang sebagai JPG/PNG.` })
-    }
+    const out = await processFiles(u.sku, u.files, photoEntries)
+    // Semua fotonya gagal → produk dibiarkan apa adanya (masih logo / foto lama), tercatat di laporan.
+    if (out.length > 0) processed.set(u.sku, out)
   }
   const ready = updates.filter((u) => processed.has(u.sku))
 
   say(`Produk siap diberi foto: ${ready.length}`)
-  for (const u of ready) say(`  ✓ ${u.sku} (${u.files.length} foto${u.replacing ? ', MENGGANTI foto lama' : ''})`)
+  for (const u of ready) say(`  ✓ ${u.sku} (${processed.get(u.sku)!.length} foto${u.replacing ? ', MENGGANTI foto lama' : ''})`)
   if (problems.length > 0) {
     say()
     say(`Kesalahan (${problems.length}):`)
@@ -343,6 +380,7 @@ async function photosOnly() {
     ;[...skipped, ...photos.warnings].forEach((i) => say(formatIssue(i)))
   }
   reportOverflow(photos.overflow)
+  reportFailed()
   if (photos.unmatched.length > 0) {
     say()
     say(`Foto yang tidak cocok dengan SKU produk mana pun (diabaikan): ${photos.unmatched.join(', ')}`)
