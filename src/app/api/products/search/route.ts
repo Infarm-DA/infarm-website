@@ -33,7 +33,7 @@ export async function GET(request: Request) {
       badge: p.badge,
     }))
 
-  // Cocokkan nama atau kategori (termasuk kategori tanpa tanda hubung: "pupuk-nutrisi" → "pupuk nutrisi")
+  // Cocokkan nama atau kategori (termasuk kategori tanpa tanda hubung: "garden-tools" → "garden tools")
   const products = pool
     .filter((p) => {
       const name = p.name.toLowerCase()
