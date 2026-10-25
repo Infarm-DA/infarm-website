@@ -3,16 +3,20 @@
 // Permintaan tim gudang 19 Okt 2026: pembaruan stok sekali unggah, bukan diketik satu per satu.
 //
 // === Bentuk file ===
-//   sku;gudang;stok_akhir;jumlah_masuk
+//   sku;nama_produk;varian;gudang;stok_sekarang;stok_akhir;jumlah_masuk
 // Satu baris = satu produk (atau varian) di satu gudang. Per baris isi SALAH SATU:
 //   stok_akhir   → stok disetel ke angka ini (hasil hitung fisik / stock opname)
 //   jumlah_masuk → angka ini DITAMBAHKAN ke stok saat disimpan (penerimaan barang)
-// Keduanya kosong → baris dilewati. Sasaran ditentukan sku + gudang saja — nama produk sengaja
-// tak dimuat (keputusan pemilik 19 Okt 2026: tim gudang bekerja dengan SKU). Kolom lain di file
-// (nama_produk, varian, catatan, …) diabaikan; stok_sekarang bila ada dipakai untuk peringatan.
+// Keduanya kosong → baris dilewati. Sasaran ditentukan sku + gudang saja; nama_produk & varian
+// hanya bacaan dan diabaikan saat impor; stok_sekarang dipakai untuk peringatan.
 //
-// Template sengaja KOSONG (keputusan pemilik 19 Okt 2026): header + satu baris contoh ber-SKU
-// CONTOH-… yang selalu diabaikan saat diunggah, jadi tak masalah bila lupa dihapus.
+// Template TERISI (keputusan pemilik 25 Okt 2026, menggantikan template kosong 19 Okt): satu baris
+// per produk/varian × gudang aktif, dengan stok database saat diunduh di kolom stok_sekarang.
+// Tim tinggal mengisi jumlah_masuk. Stok database SENGAJA tidak ditaruh di stok_akhir: stok_akhir
+// menimpa, sehingga pesanan yang masuk di antara unduh dan unggah akan ikut terhapus, dan baris
+// yang jumlah_masuk-nya diisi akan ditolak karena dua kolom terisi. Produk arsip ikut dimuat
+// (ditandai [arsip]) karena produk hasil impor masuk sebagai arsip berstok 0 dan stok awalnya
+// diisi gudang lewat file ini.
 //
 // Pemisah `;` + BOM UTF-8: Excel berbahasa Indonesia memakai `;` sebagai pemisah daftar dan baru
 // membaca huruf non-ASCII dengan benar bila ada BOM. Saat membaca, `;`, `,` dan tab dikenali.
@@ -20,7 +24,15 @@
 import { validateStock } from '@/lib/product-validation'
 
 // Kolom template, berurutan.
-export const STOCK_CSV_COLUMNS = ['sku', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const
+export const STOCK_CSV_COLUMNS = [
+  'sku',
+  'nama_produk',
+  'varian',
+  'gudang',
+  'stok_sekarang',
+  'stok_akhir',
+  'jumlah_masuk',
+] as const
 
 // Kolom yang dikenali saat membaca: kolom template + stok_sekarang (opsional, untuk peringatan).
 type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_sekarang'
@@ -61,14 +73,42 @@ function csvCell(value: string | number): string {
   return /[;",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-// Template kosong: header + satu baris contoh (SKU CONTOH-001 — selalu dilewati, boleh dihapus).
-// Gudang contoh = gudang aktif pertama, supaya tim gudang melihat ejaan nama gudang yang benar.
-// Daftar SKU ada di halaman Kelola Stok Gudang.
-export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses'>): string {
-  const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
-  const example = [`${EXAMPLE_SKU_PREFIX}001`, gudang, 50, '']
-  const lines = [STOCK_CSV_COLUMNS.join(';'), example.map(csvCell).join(';')]
-  return `\uFEFF${lines.join('\r\n')}\r\n`
+// Penanda produk arsip di kolom nama_produk (kolom itu diabaikan saat impor).
+export const ARCHIVED_LABEL = '[arsip]'
+
+// Template terisi: satu baris per produk/varian × gudang aktif, urut produk aktif dulu lalu arsip,
+// masing-masing menurut nama produk & varian. stok_akhir & jumlah_masuk dibiarkan kosong — file
+// yang diunggah tanpa diubah tidak mengubah apa pun. Katalog tanpa produk → satu baris contoh
+// (SKU CONTOH-001, selalu dilewati) supaya ejaan nama gudang tetap terlihat.
+export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses' | 'items'>): string {
+  const items = [...catalog.items].sort(
+    (a, b) =>
+      Number(a.archived) - Number(b.archived) ||
+      a.productName.localeCompare(b.productName, 'id') ||
+      (a.variantName ?? '').localeCompare(b.variantName ?? '', 'id'),
+  )
+
+  const rows: (string | number)[][] = []
+  for (const item of items) {
+    for (const w of catalog.warehouses) {
+      rows.push([
+        item.sku,
+        item.archived ? `${item.productName} ${ARCHIVED_LABEL}` : item.productName,
+        item.variantName ?? '',
+        w.nama,
+        item.cells[w.id] ?? 0,
+        '',
+        '',
+      ])
+    }
+  }
+  if (rows.length === 0) {
+    const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
+    rows.push([`${EXAMPLE_SKU_PREFIX}001`, 'Contoh produk', '', gudang, 0, '', 50])
+  }
+
+  const lines = [STOCK_CSV_COLUMNS.join(';'), ...rows.map((r) => r.map(csvCell).join(';'))]
+  return `﻿${lines.join('\r\n')}\r\n`
 }
 
 // "stok_gudang_20261019.csv" — tanggal WIB, pola sama dengan ekspor pesanan.
