@@ -30,7 +30,7 @@ function row(v: Partial<Record<(typeof IMPORT_COLUMNS)[number], string>>): strin
 const simple = row({
   sku_produk: 'BNH-001',
   nama_produk: 'Benih Selada Keriting',
-  kategori: 'Benih Premium',
+  kategori: 'Benih BCA',
   deskripsi: DESC,
   berat_gram: '50',
   harga_jual: 'Rp 15.000',
@@ -52,9 +52,16 @@ describe('parseWholeNumber', () => {
 
 describe('resolveCategory', () => {
   it('menerima slug maupun label, tanpa peduli huruf besar', () => {
-    expect(resolveCategory('benih-premium')).toBe('benih-premium')
+    expect(resolveCategory('benih-bca')).toBe('benih-bca')
+    expect(resolveCategory('GARDENTOOLS')).toBe('garden-tools')
+    expect(resolveCategory('Garden Tools')).toBe('garden-tools')
+    expect(resolveCategory('BENIH BCA')).toBe('benih-bca')
+    // Label lama dari spreadsheet sebelum PR #111 dipetakan seperti migration-nya.
+    expect(resolveCategory('Benih Premium')).toBe('benih-bca')
+    expect(resolveCategory('Pupuk Nutrisi')).toBe('fertilizer')
+    expect(resolveCategory('Pot Polybag')).toBe('pot')
     expect(resolveCategory('Media Tanam')).toBe('media-tanam')
-    expect(resolveCategory('POT POLYBAG')).toBe('pot-polybag')
+    expect(resolveCategory('POT')).toBe('pot')
     expect(resolveCategory('Bibit')).toBeNull()
   })
 })
@@ -66,7 +73,7 @@ describe('buildPlan', () => {
     expect(products).toHaveLength(1)
     expect(products[0]).toMatchObject({
       sku: 'BNH-001',
-      category: 'benih-premium',
+      category: 'benih-bca',
       price: 15000,
       berat: 50,
       minOrderQty: 1,
@@ -80,7 +87,7 @@ describe('buildPlan', () => {
       row({
         sku_produk: 'PPK-010',
         nama_produk: 'Pupuk NPK Mutiara',
-        kategori: 'pupuk-nutrisi',
+        kategori: 'fertilizer',
         deskripsi: 'Pupuk NPK 16-16-16 untuk pertumbuhan daun dan buah yang seimbang.',
         berat_gram: '250',
         harga_coret: '30000',

@@ -25,7 +25,7 @@ Template: [`scripts/templates/template-impor-produk.csv`](../scripts/templates/t
 |---|---|---|
 | `sku_produk` | ✅ | Huruf kapital, angka, tanda hubung. Unik. |
 | `nama_produk` | ✅ | 3–200 karakter |
-| `kategori` | ✅ | Benih Premium · Pupuk Nutrisi · Peralatan Berkebun · Pot Polybag · Media Tanam · Paket Berkebun |
+| `kategori` | ✅ | Paket · Media Tanam · Fertilizer · Garden Tools · Hidroponik · Bag · Benih BCA · Pot (huruf besar/kecil & spasi bebas: `GARDENTOOLS` diterima; label lama seperti "Benih Premium" dipetakan otomatis) |
 | `deskripsi` | ✅ | 20–3000 karakter |
 | `berat_gram` | ✅ | Angka bulat, gram — dipakai menghitung ongkir |
 | `min_beli` | | Minimal pembelian (pcs), kosong = 1 |

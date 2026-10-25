@@ -108,11 +108,26 @@ function normalizeLabel(s: string): string {
   return s.trim().toLowerCase().replace(/[\s_]+/g, '-')
 }
 
-// Menerima slug ("benih-premium") maupun label ("Benih Premium"), tanpa peduli huruf besar.
+// Kategori lama (sebelum PR #111) → kategori baru, sama dengan pemetaan migration
+// 20261023120000_kategori_produk_baru. Spreadsheet lama tim sales masih memakai label lama.
+const LEGACY_CATEGORY: Record<string, ProductCategory> = {
+  'benih-premium': 'benih-bca',
+  'pupuk-nutrisi': 'fertilizer',
+  'peralatan-berkebun': 'garden-tools',
+  'pot-polybag': 'pot',
+  'paket-berkebun': 'paket',
+}
+
+// Menerima slug ("garden-tools"), label ("Garden Tools"), tulisan rapat tim ("GARDENTOOLS"), maupun
+// label lama ("Peralatan Berkebun"), tanpa peduli huruf besar.
 export function resolveCategory(raw: string): ProductCategory | null {
   const key = normalizeLabel(raw)
-  const found = PRODUCT_CATEGORIES.find((c) => c.slug === key || normalizeLabel(c.label) === key)
-  return found ? (found.slug as ProductCategory) : null
+  const rapat = key.replace(/-/g, '')
+  const found = PRODUCT_CATEGORIES.find(
+    (c) => c.slug.replace(/-/g, '') === rapat || normalizeLabel(c.label).replace(/-/g, '') === rapat,
+  )
+  if (found) return found.slug as ProductCategory
+  return LEGACY_CATEGORY[key] ?? null
 }
 
 // === Header ===
