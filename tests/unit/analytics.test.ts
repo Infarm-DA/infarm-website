@@ -39,7 +39,7 @@ const sprayer: AnalyticsProduct = {
   id: 'prod-1',
   sku: 'SPR-2L',
   name: 'Sprayer 2L',
-  category: 'peralatan-berkebun',
+  category: 'garden-tools',
   price: 46000,
 }
 
@@ -65,7 +65,7 @@ describe('trackBeginCheckout', () => {
       {
         item_id: 'SPR-2L',
         item_name: 'Sprayer 2L',
-        item_category: 'peralatan-berkebun',
+        item_category: 'garden-tools',
         price: 46000,
         quantity: 2,
       },
@@ -139,12 +139,12 @@ describe('penyebaran ke Meta Pixel', () => {
 describe('trackSearch', () => {
   it('mengirim search_term, results_count, dan item hasilnya', () => {
     const calls = pasangGtag()
-    trackSearch('bayam', [{ id: 'prod-1', name: 'Benih Bayam', category: 'benih-premium', price: 15000 }])
+    trackSearch('bayam', [{ id: 'prod-1', name: 'Benih Bayam', category: 'benih-bca', price: 15000 }])
 
     expect(calls[0].name).toBe('search')
     expect(calls[0].params).toMatchObject({ search_term: 'bayam', results_count: 1 })
     expect(calls[0].params.items).toEqual([
-      { item_id: 'prod-1', item_name: 'Benih Bayam', item_category: 'benih-premium', price: 15000, quantity: 1 },
+      { item_id: 'prod-1', item_name: 'Benih Bayam', item_category: 'benih-bca', price: 15000, quantity: 1 },
     ])
   })
 

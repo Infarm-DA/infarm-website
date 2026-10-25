@@ -59,7 +59,7 @@ const prod = await supabase
     original_price: 1000,
     promo_price: 1000,
     image_url: '/images/product-placeholder.png',
-    category: 'benih-premium',
+    category: 'benih-bca',
     sku: `DIAG-REV-${Date.now()}`,
     stock: 1,
   })

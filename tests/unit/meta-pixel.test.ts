@@ -11,8 +11,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { isValidMetaPixelId, metaEventId, sendMetaEvent, toMetaEvent } from '@/lib/meta-pixel'
 
 const items = [
-  { item_id: 'SPR-2L', item_name: 'Sprayer 2L', item_category: 'peralatan-berkebun', price: 46000, quantity: 2 },
-  { item_id: 'prod-9', item_name: 'Polybag 30', item_category: 'pot-polybag', price: 12000, quantity: 1 },
+  { item_id: 'SPR-2L', item_name: 'Sprayer 2L', item_category: 'garden-tools', price: 46000, quantity: 2 },
+  { item_id: 'prod-9', item_name: 'Polybag 30', item_category: 'pot', price: 12000, quantity: 1 },
 ]
 
 describe('toMetaEvent', () => {
@@ -23,7 +23,7 @@ describe('toMetaEvent', () => {
       content_type: 'product',
       content_ids: ['SPR-2L'],
       content_name: 'Sprayer 2L',
-      content_category: 'peralatan-berkebun',
+      content_category: 'garden-tools',
       currency: 'IDR',
       value: 46000,
     })

@@ -3,12 +3,14 @@
 
 // Slug kategori produk. Dipakai untuk filter di URL (?category=...) — bukan untuk ditampilkan.
 export type ProductCategory =
-  | 'benih-premium'
-  | 'pupuk-nutrisi'
-  | 'peralatan-berkebun'
-  | 'pot-polybag'
+  | 'paket'
   | 'media-tanam'
-  | 'paket-berkebun'
+  | 'fertilizer'
+  | 'garden-tools'
+  | 'hidroponik'
+  | 'bag'
+  | 'benih-bca'
+  | 'pot'
 
 export type Product = {
   id: string
