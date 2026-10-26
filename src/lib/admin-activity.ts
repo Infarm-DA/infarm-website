@@ -41,6 +41,8 @@ export type AdminActivityAction =
   | 'product.update'
   | 'product.delete'
   | 'product.bulk'
+  // Ditulis skrip scripts/impor-harga.ts langsung ke tabel (pelaku 'Skrip impor-harga'), bukan lewat fungsi ini.
+  | 'product.price_import'
   | 'variant.create'
   | 'variant.update'
   | 'variant.delete'
