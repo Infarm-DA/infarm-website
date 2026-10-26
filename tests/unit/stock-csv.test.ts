@@ -59,13 +59,13 @@ describe('buildStockTemplateCsv', () => {
     expect(out.startsWith('﻿')).toBe(true)
     const lines = out.replace('﻿', '').trim().split('\r\n')
     expect(lines).toEqual([
-      'sku;nama_produk;varian;gudang;stok_sekarang;stok_akhir;jumlah_masuk',
-      'INF-BN-050;Benih Selada;50 Biji;Gudang Utama;20;;',
-      'INF-BN-050;Benih Selada;50 Biji;Gudang Jakarta;0;;',
-      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;;',
-      'INF-HD-001;Hidroton 1 liter;;Gudang Jakarta;3;;',
-      'INF-OLD-1;Produk Lama [arsip];;Gudang Utama;0;;',
-      'INF-OLD-1;Produk Lama [arsip];;Gudang Jakarta;0;;',
+      'sku;nama_produk;varian;gudang;stok_sekarang;jumlah_masuk',
+      'INF-BN-050;Benih Selada;50 Biji;Gudang Utama;20;',
+      'INF-BN-050;Benih Selada;50 Biji;Gudang Jakarta;0;',
+      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;',
+      'INF-HD-001;Hidroton 1 liter;;Gudang Jakarta;3;',
+      'INF-OLD-1;Produk Lama [arsip];;Gudang Utama;0;',
+      'INF-OLD-1;Produk Lama [arsip];;Gudang Jakarta;0;',
     ])
   })
 
@@ -79,8 +79,8 @@ describe('buildStockTemplateCsv', () => {
 
   it('cukup isi jumlah_masuk di baris template → stok ditambah, baris lain dilewati', () => {
     const text = buildStockTemplateCsv(catalog).replace(
-      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;;',
-      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;;12',
+      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;',
+      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;12',
     )
     const plan = planStockImport(text, catalog)
     expect(plan.errors).toEqual([])
@@ -92,8 +92,8 @@ describe('buildStockTemplateCsv', () => {
 
   it('stok berubah sejak diunduh (ada pesanan) → jumlah_masuk ditambahkan ke stok TERKINI, tanpa peringatan', () => {
     const text = buildStockTemplateCsv(catalog).replace(
-      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;;',
-      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;;12',
+      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;',
+      'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;12',
     )
     const now: StockCatalog = {
       ...catalog,
@@ -107,7 +107,7 @@ describe('buildStockTemplateCsv', () => {
   it('katalog tanpa produk → satu baris contoh yang selalu dilewati', () => {
     const empty: StockCatalog = { ...catalog, items: [] }
     const out = buildStockTemplateCsv(empty)
-    expect(out).toContain('CONTOH-001;Contoh produk;;Gudang Utama;0;;50')
+    expect(out).toContain('CONTOH-001;Contoh produk;;Gudang Utama;0;50')
     const plan = planStockImport(out, empty)
     expect(plan.errors).toEqual([])
     expect(plan.changes).toEqual([])
@@ -187,6 +187,18 @@ describe('planStockImport', () => {
     expect(plan.changes).toEqual([])
     expect(plan.unchanged).toBe(1)
     expect(plan.skipped).toBe(1)
+  })
+
+  it('kolom stok_akhir yang ditambahkan sendiri tetap diterima (stock opname)', () => {
+    const plan = planStockImport(['sku;gudang;stok_akhir', 'INF-HD-001;Gudang Utama;6'].join('\r\n'), catalog)
+    expect(plan.errors).toEqual([])
+    expect(plan.changes.map((c) => [c.mode, c.stokBefore, c.stokAfter])).toEqual([['akhir', 8, 6]])
+  })
+
+  it('tanpa jumlah_masuk maupun stok_akhir ditolak dengan menyebut jumlah_masuk', () => {
+    const plan = planStockImport(['sku;gudang;stok_sekarang', 'INF-HD-001;Gudang Utama;8'].join('\r\n'), catalog)
+    expect(plan.errors[0].message).toContain('jumlah_masuk')
+    expect(plan.errors[0].message).not.toContain('stok_akhir')
   })
 
   it('header tanpa kolom wajib ditolak di baris 1', () => {

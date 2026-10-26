@@ -3,18 +3,21 @@
 // Permintaan tim gudang 19 Okt 2026: pembaruan stok sekali unggah, bukan diketik satu per satu.
 //
 // === Bentuk file ===
-//   sku;nama_produk;varian;gudang;stok_sekarang;stok_akhir;jumlah_masuk
-// Satu baris = satu produk (atau varian) di satu gudang. Per baris isi SALAH SATU:
-//   stok_akhir   → stok disetel ke angka ini (hasil hitung fisik / stock opname)
+//   sku;nama_produk;varian;gudang;stok_sekarang;jumlah_masuk
+// Satu baris = satu produk (atau varian) di satu gudang.
 //   jumlah_masuk → angka ini DITAMBAHKAN ke stok saat disimpan (penerimaan barang)
-// Keduanya kosong → baris dilewati. Sasaran ditentukan sku + gudang saja; nama_produk & varian
-// hanya bacaan dan diabaikan saat impor; stok_sekarang dipakai untuk peringatan.
+// Kosong → baris dilewati. Sasaran ditentukan sku + gudang saja; nama_produk & varian hanya
+// bacaan dan diabaikan saat impor; stok_sekarang dipakai untuk peringatan.
+//
+// Kolom stok_akhir (stok DISETEL ke angka ini — stock opname / koreksi turun) tidak ada di template
+// sejak 26 Okt 2026, tapi tetap diterima bila admin menambahkannya sendiri. Per baris isi SALAH SATU
+// stok_akhir atau jumlah_masuk. Koreksi satuan biasa dilakukan langsung di halaman Kelola Stok.
 //
 // Template TERISI (keputusan pemilik 25 Okt 2026, menggantikan template kosong 19 Okt): satu baris
 // per produk/varian × gudang aktif, dengan stok database saat diunduh di kolom stok_sekarang.
-// Tim tinggal mengisi jumlah_masuk. Stok database SENGAJA tidak ditaruh di stok_akhir: stok_akhir
-// menimpa, sehingga pesanan yang masuk di antara unduh dan unggah akan ikut terhapus, dan baris
-// yang jumlah_masuk-nya diisi akan ditolak karena dua kolom terisi. Produk arsip ikut dimuat
+// Tim tinggal mengisi jumlah_masuk. Stok database SENGAJA ditaruh di kolom bacaan, bukan sebagai
+// angka yang menimpa: pesanan yang masuk di antara unduh dan unggah tidak boleh ikut terhapus.
+// Produk arsip ikut dimuat
 // (ditandai [arsip]) karena produk hasil impor masuk sebagai arsip berstok 0 dan stok awalnya
 // diisi gudang lewat file ini.
 //
@@ -30,12 +33,13 @@ export const STOCK_CSV_COLUMNS = [
   'varian',
   'gudang',
   'stok_sekarang',
-  'stok_akhir',
   'jumlah_masuk',
 ] as const
 
-// Kolom yang dikenali saat membaca: kolom template + stok_sekarang (opsional, untuk peringatan).
-type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_sekarang'
+// Kolom yang dikenali saat membaca: kolom template + stok_akhir. stok_akhir sengaja TIDAK ada di
+// template (keputusan pemilik 26 Okt 2026 — membingungkan tim sales yang hanya mencatat barang
+// masuk), tapi tetap diterima bila ditambahkan sendiri untuk stock opname / koreksi massal.
+type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_akhir'
 
 // Baris contoh di template. SKU berawalan ini SELALU dilewati saat impor.
 export const EXAMPLE_SKU_PREFIX = 'CONTOH-'
@@ -98,13 +102,12 @@ export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses' |
         w.nama,
         item.cells[w.id] ?? 0,
         '',
-        '',
       ])
     }
   }
   if (rows.length === 0) {
     const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
-    rows.push([`${EXAMPLE_SKU_PREFIX}001`, 'Contoh produk', '', gudang, 0, '', 50])
+    rows.push([`${EXAMPLE_SKU_PREFIX}001`, 'Contoh produk', '', gudang, 0, 50])
   }
 
   const lines = [STOCK_CSV_COLUMNS.join(';'), ...rows.map((r) => r.map(csvCell).join(';'))]
@@ -220,7 +223,10 @@ export function planStockImport(text: string, catalog: StockCatalog): ImportPlan
 
   const header = rows[0].map(norm)
   const col = (name: KnownColumn) => header.indexOf(name)
-  const missing = (['sku', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const).filter((c) => col(c) < 0)
+  // Wajib: sku, gudang, dan MINIMAL SATU kolom isian — jumlah_masuk (ada di template) atau
+  // stok_akhir (ditambahkan sendiri untuk stock opname). Keduanya boleh ada sekaligus.
+  const missing: string[] = (['sku', 'gudang'] as const).filter((c) => col(c) < 0)
+  if (col('jumlah_masuk') < 0 && col('stok_akhir') < 0) missing.push('jumlah_masuk')
   if (missing.length > 0) {
     plan.errors.push({
       line: 1,
