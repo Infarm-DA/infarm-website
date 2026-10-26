@@ -401,7 +401,7 @@ deskripsi 20–2000, harga 100–99.999.999, stok 0–999.999, `MAX_PRODUCT_IMAG
 
 - **SKU**: format wajib huruf besar/angka/strip + **cek duplikat** server (`/api/products/check-sku`,
   dukung `excludeId` saat edit).
-- Foto: min 1, maks 9, tiap file ≤ 2MB & tipe diterima (`validateImageFile`).
+- Foto: min 1, maks 12, tiap file ≤ 2MB & tipe diterima (`validateImageFile`).
 - **Berat (gram)** — `validateBerat`, **wajib**, bilangan bulat 1…1.000.000 (cermin CHECK
   `products_berat_check`). Field ada di form upload **dan** modal edit; input hanya menerima digit.
   Ini **dasar perhitungan ongkir**, bukan info katalog — lihat
@@ -436,10 +436,10 @@ Migration `20260819120000_add_products_berat.sql`. **NULL-able tanpa DEFAULT —
 
 ---
 
-## Foto Produk Multi (Galeri, maks 9)
+## Foto Produk Multi (Galeri, maks 12)
 
 - **Kolom** `products.images` (`jsonb`, default `[]`) — migration `20260701120000_add_products_images.sql`.
-  `image_url` tetap = foto utama (`images[0]`). Batas maks 9 selaras slider + validasi app.
+  `image_url` tetap = foto utama (`images[0]`). Batas maks 12 (`MAX_PRODUCT_IMAGES`, sejak 23 Okt 2026; sebelumnya 9) selaras slider + validasi app.
 - App: `StoredProduct.images: string[]`; `mock-db/products.ts` punya `sanitizeGallery` + **fallback aman**
   bila kolom `images` belum di-migrate (kode error `PGRST204`/`42703`).
 - OMS upload + **modal edit** bisa tambah/ganti/hapus foto (bukan hanya ganti 1).

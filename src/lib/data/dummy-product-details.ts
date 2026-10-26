@@ -10,7 +10,7 @@ const PLACEHOLDER_IMAGE = '/images/product-placeholder.png'
 
 // === Galeri Foto ===
 
-// Membuat array foto produk tiruan (maks 9). Sementara memakai placeholder yang sama.
+// Membuat array foto produk tiruan (maks 12). Sementara memakai placeholder yang sama.
 // TODO: ganti dengan daftar foto asli dari Supabase Storage.
 function buildGallery(count = 5): string[] {
   const total = Math.min(Math.max(count, 1), 9)
