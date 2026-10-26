@@ -129,7 +129,7 @@ export function expandPaketRequirements<T extends Requirement>(
 // sebagai produk biasa. Memakai isi terkini justru salah untuk baris lama dari produk yang kemudian
 // diubah menjadi paket — stok dikembalikan ke barang yang tak pernah dipotong.
 export function orderItemsToStockItems(
-  items: readonly (Requirement & { variantId?: string | null; komponenPaket?: readonly PaketItem[] | null })[],
+  items: readonly (Omit<Requirement, 'variantId'> & { variantId?: string | null; komponenPaket?: readonly PaketItem[] | null })[],
 ): Requirement[] {
   const out: Requirement[] = []
   for (const item of items) {
