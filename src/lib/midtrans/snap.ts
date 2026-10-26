@@ -64,6 +64,45 @@ export function formatMidtransTime(d: Date): string {
   )
 }
 
+// === Notifikasi untuk deployment PREVIEW ===
+//
+// Midtrans hanya punya SATU Payment Notification URL per akun (dashboard), dan akun sandbox dipakai
+// bersama oleh production (masa uji) dan semua preview PR. Tanpa ini, pesanan yang dibayar di
+// preview memberi kabar ke production — yang tak mengenal invoice-nya (database terpisah) — sehingga
+// pesanan preview tak pernah Lunas.
+//
+// Header `X-Override-Notification` (fitur resmi Midtrans, per transaksi) mengganti tujuan notifikasi
+// HANYA untuk transaksi itu. Dipasang HANYA bila VERCEL_ENV === 'preview' dan kunci sandbox:
+// production tak pernah mengirim header ini, jadi tetap memakai URL dashboard. Lokal (tanpa
+// VERCEL_ENV) juga tidak — localhost tak bisa dijangkau Midtrans.
+//
+// Preview dilindungi Vercel Authentication, jadi URL membawa `x-vercel-protection-bypass` dari
+// VERCEL_AUTOMATION_BYPASS_SECRET (diisi Vercel otomatis setelah "Protection Bypass for Automation"
+// diaktifkan). Secret itu hanya membuka deployment PREVIEW, dan hanya terkirim ke Midtrans sandbox.
+//
+// Host dibatasi ke *.vercel.app: origin berasal dari header permintaan, dan notifikasi tak boleh
+// bisa diarahkan ke host lain.
+export const NOTIFICATION_OVERRIDE_HEADER = 'X-Override-Notification'
+
+export function previewNotificationUrl(
+  origin: string,
+  env: Record<string, string | undefined> = process.env,
+  production = false,
+): string | undefined {
+  if (production || env.VERCEL_ENV !== 'preview') return undefined
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return undefined
+  }
+  if (url.protocol !== 'https:' || !url.hostname.endsWith('.vercel.app')) return undefined
+  const target = new URL('/api/webhooks/midtrans', url.origin)
+  const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET?.trim()
+  if (bypass) target.searchParams.set('x-vercel-protection-bypass', bypass)
+  return target.toString()
+}
+
 export type SnapItem = { id: string; name: string; price: number; quantity: number }
 
 // Batas Midtrans untuk `id` & `name` item.
@@ -174,14 +213,20 @@ export async function createSnapTransaction(order: Order, origin: string): Promi
     `${LOG} membuat transaksi ${order.orderId} nominal=${order.totalAmount} (kunci ${credentials.production ? 'PRODUCTION' : 'sandbox'})`,
   )
 
+  const notifyUrl = previewNotificationUrl(origin, process.env, credentials.production)
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    Authorization: credentials.authHeader,
+    ...(notifyUrl ? { [NOTIFICATION_OVERRIDE_HEADER]: notifyUrl } : {}),
+  }
+  // Hanya origin yang dicatat — URL lengkapnya memuat secret bypass.
+  if (notifyUrl) console.log(`${LOG} ${order.orderId} notifikasi preview → ${new URL(notifyUrl).origin}/api/webhooks/midtrans`)
+
   try {
     const res = await fetch(`${credentials.snapBase}/snap/v1/transactions`, {
       method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-        Authorization: credentials.authHeader,
-      },
+      headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })
@@ -191,7 +236,7 @@ export async function createSnapTransaction(order: Order, origin: string): Promi
       // tanpa rincian barang. Pembeli tetap bisa membayar; yang hilang hanya tampilan di dashboard.
       if ('item_details' in payload && res.status >= 400 && res.status < 500 && res.status !== 401) {
         console.warn(`${LOG} ${order.orderId} ditolak dengan item_details (${res.status} ${describeError(text)}) — diulang tanpa rincian`)
-        return createSnapWithoutItems(order, origin, now, enabledPayments, credentials)
+        return createSnapWithoutItems(order, origin, now, enabledPayments, credentials, headers)
       }
       // Midtrans membalas { error_messages: [...] }. 401 = kunci salah; 4xx lain = parameter.
       return { ok: false, reason: 'http-error', detail: `${res.status} ${describeError(text)}` }
@@ -225,12 +270,13 @@ async function createSnapWithoutItems(
   now: Date,
   enabledPayments: string[] | undefined,
   credentials: Extract<ReturnType<typeof midtransCredentials>, { ok: true }>,
+  headers: Record<string, string>,
 ): Promise<CreateSnapResult> {
   const payload = buildSnapPayload(order, origin, { now, enabledPayments, withItems: false })
   try {
     const res = await fetch(`${credentials.snapBase}/snap/v1/transactions`, {
       method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: credentials.authHeader },
+      headers,
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     })

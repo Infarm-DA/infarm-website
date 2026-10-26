@@ -21,7 +21,13 @@ import {
   verifySignature,
   type MidtransTransaction,
 } from '@/lib/midtrans/notification'
-import { buildItemDetails, buildSnapPayload, enabledPaymentsFromEnv, formatMidtransTime } from '@/lib/midtrans/snap'
+import {
+  buildItemDetails,
+  buildSnapPayload,
+  enabledPaymentsFromEnv,
+  formatMidtransTime,
+  previewNotificationUrl,
+} from '@/lib/midtrans/snap'
 import { midtransCredentials, parseIsProduction } from '@/lib/midtrans/config'
 import { parsePaymentProvider, providerOfOrder } from '@/lib/payment-provider'
 import { paymentMethodInfo } from '@/lib/payment-method'
@@ -274,6 +280,36 @@ describe('buildSnapPayload', () => {
     })
     const tanpa = { ...order, customerEmail: undefined, customerPhone: undefined } as unknown as Order
     expect(buildSnapPayload(tanpa, 'https://x.id', { now }).customer_details).toEqual({ first_name: 'Pembeli Uji' })
+  })
+})
+
+describe('notifikasi per transaksi untuk preview (X-Override-Notification)', () => {
+  const PREVIEW = 'https://infarm-web-git-fitur-x-infarm.vercel.app'
+
+  it('preview + kunci sandbox → webhook preview itu sendiri, membawa bypass proteksi', () => {
+    const url = previewNotificationUrl(PREVIEW, { VERCEL_ENV: 'preview', VERCEL_AUTOMATION_BYPASS_SECRET: 'rahasia123' })
+    expect(url).toBe(`${PREVIEW}/api/webhooks/midtrans?x-vercel-protection-bypass=rahasia123`)
+  })
+
+  it('preview tanpa secret bypass → URL tanpa parameter', () => {
+    expect(previewNotificationUrl(`${PREVIEW}/`, { VERCEL_ENV: 'preview' })).toBe(`${PREVIEW}/api/webhooks/midtrans`)
+  })
+
+  it('production & lokal TIDAK pernah memakai override (tetap URL dashboard Midtrans)', () => {
+    expect(previewNotificationUrl('https://shop.infarm.co.id', { VERCEL_ENV: 'production' })).toBeUndefined()
+    expect(previewNotificationUrl('http://localhost:3000', {})).toBeUndefined()
+    expect(previewNotificationUrl(PREVIEW, { VERCEL_ENV: 'development' })).toBeUndefined()
+  })
+
+  it('kunci production di preview → tidak di-override', () => {
+    expect(previewNotificationUrl(PREVIEW, { VERCEL_ENV: 'preview' }, true)).toBeUndefined()
+  })
+
+  it('host selain *.vercel.app atau bukan https → ditolak (notifikasi tak bisa dibelokkan)', () => {
+    expect(previewNotificationUrl('https://penipu.example.com', { VERCEL_ENV: 'preview' })).toBeUndefined()
+    expect(previewNotificationUrl('https://vercel.app.penipu.com', { VERCEL_ENV: 'preview' })).toBeUndefined()
+    expect(previewNotificationUrl('http://infarm-web.vercel.app', { VERCEL_ENV: 'preview' })).toBeUndefined()
+    expect(previewNotificationUrl('bukan url', { VERCEL_ENV: 'preview' })).toBeUndefined()
   })
 })
 
