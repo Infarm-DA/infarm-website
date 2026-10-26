@@ -221,7 +221,13 @@ export async function createSnapTransaction(order: Order, origin: string): Promi
     ...(notifyUrl ? { [NOTIFICATION_OVERRIDE_HEADER]: notifyUrl } : {}),
   }
   // Hanya origin yang dicatat — URL lengkapnya memuat secret bypass.
-  if (notifyUrl) console.log(`${LOG} ${order.orderId} notifikasi preview → ${new URL(notifyUrl).origin}/api/webhooks/midtrans`)
+  if (notifyUrl) {
+    const bypass = new URL(notifyUrl).searchParams.has('x-vercel-protection-bypass')
+    console.log(
+      `${LOG} ${order.orderId} notifikasi preview → ${new URL(notifyUrl).origin}/api/webhooks/midtrans` +
+        ` (bypass proteksi: ${bypass ? 'ada' : 'TIDAK ADA — notifikasi akan ditolak 401 oleh Vercel Authentication'})`,
+    )
+  }
 
   try {
     const res = await fetch(`${credentials.snapBase}/snap/v1/transactions`, {
