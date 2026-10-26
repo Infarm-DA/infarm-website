@@ -7,7 +7,9 @@ import type { ProductCategory } from '@/types/product'
 import { WEIGHT_GRAM_MAX, WEIGHT_GRAM_MIN } from '@/lib/shipping-weight'
 
 // === Batasan ===
-export const SKU_REGEX = /^[A-Z0-9-]+$/
+// "+" untuk SKU paket gabungan (mis. NT-NPK10-1KG+NT-MIRACLE-130) dan "/" untuk ukuran (mis.
+// GT-SLG-DOF5/8): SKU ini sudah dipakai di marketplace & label gudang, jadi diterima apa adanya (26 Okt 2026).
+export const SKU_REGEX = /^[A-Z0-9+/-]+$/
 export const NAME_MIN = 3
 export const NAME_MAX = 200
 export const DESC_MIN = 20
@@ -40,7 +42,7 @@ export const ACCEPTED_IMAGE_ACCEPT = '.jpg,.jpeg,.png,.webp' // untuk atribut in
 export function validateSkuFormat(sku: string): string | undefined {
   const v = sku.trim()
   if (!v) return 'SKU tidak boleh kosong'
-  if (!SKU_REGEX.test(v)) return 'SKU hanya boleh huruf kapital, angka, dan tanda hubung'
+  if (!SKU_REGEX.test(v)) return 'SKU hanya boleh huruf kapital, angka, tanda hubung (-), plus (+), dan garis miring (/)'
   return undefined
 }
 
