@@ -1016,6 +1016,12 @@ MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments
                                  # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
                                  #   https://shop.infarm.co.id/api/webhooks/midtrans
+                                 # Deployment PREVIEW (VERCEL_ENV=preview, kunci sandbox) mengirim header
+                                 # X-Override-Notification = <preview>/api/webhooks/midtrans per transaksi
+                                 # (lib/midtrans/snap.ts previewNotificationUrl), jadi notifikasi pesanan
+                                 # preview masuk ke preview itu sendiri, bukan ke production. Preview
+                                 # dilindungi Vercel Authentication → aktifkan "Protection Bypass for
+                                 # Automation" (VERCEL_AUTOMATION_BYPASS_SECRET otomatis ikut di URL).
 ```
 
 > **Metode bayar yang dipakai (keputusan pemilik 2026-10-21, menggantikan keputusan 2026-10-20):**

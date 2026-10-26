@@ -73,7 +73,7 @@ function validatePayload(body: unknown): { input: CreateProductInput } | { error
   const descErr = validateDescription(b.description)
   if (descErr) return { error: descErr }
 
-  // Galeri: wajib array string; minimal 1, maksimal 9
+  // Galeri: wajib array string; minimal 1, maksimal MAX_PRODUCT_IMAGES
   if (!Array.isArray(b.images) || !b.images.every((s) => typeof s === 'string')) {
     return { error: 'Gambar produk tidak valid.' }
   }

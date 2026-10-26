@@ -19,6 +19,7 @@ import {
 } from '@/lib/warehouse'
 import { isMissingFunction } from '@/lib/mock-db/warehouses'
 import { IMAGE_MIME_EXT, validateImageValue } from '@/lib/product-image-validation'
+import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import { WEIGHT_GRAM_MAX, WEIGHT_GRAM_MIN } from '@/lib/shipping-weight'
 import type {
   StoredProduct,
@@ -157,10 +158,10 @@ function clampBeratGram(berat: number | undefined): number | null {
   return Math.min(g, WEIGHT_GRAM_MAX)
 }
 
-// Membersihkan & membatasi galeri foto: buang non-string/kosong, maksimal 9.
+// Membersihkan & membatasi galeri foto: buang non-string/kosong, maksimal MAX_PRODUCT_IMAGES.
 function sanitizeGallery(images: string[] | undefined): string[] {
   if (!Array.isArray(images)) return []
-  return images.filter((s) => typeof s === 'string' && s.trim().length > 0).slice(0, 9)
+  return images.filter((s) => typeof s === 'string' && s.trim().length > 0).slice(0, MAX_PRODUCT_IMAGES)
 }
 
 // === Baca ===

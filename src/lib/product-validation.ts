@@ -7,7 +7,9 @@ import type { ProductCategory } from '@/types/product'
 import { WEIGHT_GRAM_MAX, WEIGHT_GRAM_MIN } from '@/lib/shipping-weight'
 
 // === Batasan ===
-export const SKU_REGEX = /^[A-Z0-9-]+$/
+// "+" untuk SKU paket gabungan (mis. NT-NPK10-1KG+NT-MIRACLE-130) dan "/" untuk ukuran (mis.
+// GT-SLG-DOF5/8): SKU ini sudah dipakai di marketplace & label gudang, jadi diterima apa adanya (26 Okt 2026).
+export const SKU_REGEX = /^[A-Z0-9+/-]+$/
 export const NAME_MIN = 3
 export const NAME_MAX = 200
 export const DESC_MIN = 20
@@ -25,7 +27,9 @@ export const LOW_PRICE_THRESHOLD = 5_000
 export const SUGGESTED_LINE_TOTAL = 10_000
 // Ambang "stok menipis" kini PERSEN per gudang — lihat src/lib/low-stock.ts
 // (DEFAULT_LOW_STOCK_PERCENT), bukan lagi jumlah pcs di sini.
-export const MAX_PRODUCT_IMAGES = 9 // sesuai slider detail produk & constraint DB
+// 12 sejak 2026-10-23: slide KV benih tim sales sampai S10–S12. Database menjaganya dengan CHECK
+// products_images_max12 (migration 20261023130000); batas ini dipakai form OMS, API produk, dan slider toko.
+export const MAX_PRODUCT_IMAGES = 12
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024 // 2MB per file
 export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export const ACCEPTED_IMAGE_ACCEPT = '.jpg,.jpeg,.png,.webp' // untuk atribut input accept
@@ -36,7 +40,7 @@ export const ACCEPTED_IMAGE_ACCEPT = '.jpg,.jpeg,.png,.webp' // untuk atribut in
 export function validateSkuFormat(sku: string): string | undefined {
   const v = sku.trim()
   if (!v) return 'SKU tidak boleh kosong'
-  if (!SKU_REGEX.test(v)) return 'SKU hanya boleh huruf kapital, angka, dan tanda hubung'
+  if (!SKU_REGEX.test(v)) return 'SKU hanya boleh huruf kapital, angka, tanda hubung (-), plus (+), dan garis miring (/)'
   return undefined
 }
 

@@ -37,7 +37,7 @@ export type StoredProduct = Product & {
   sku: string
   stock: number
   description?: string
-  images: string[] // galeri foto (maks 9); images[0] = foto utama (mirror imageUrl)
+  images: string[] // galeri foto (maks MAX_PRODUCT_IMAGES = 12); images[0] = foto utama (mirror imageUrl)
   archived?: boolean // true = tetap tersimpan di OMS tapi disembunyikan dari ecommerce
   createdAt: string // ISO date, untuk urutan terbaru
   minOrderQty: number // minimum pembelian per baris keranjang (pcs). 1 = tanpa batasan
@@ -59,7 +59,7 @@ export type CreateProductInput = {
   stock: number
   description?: string
   imageUrl?: string // foto utama; bila kosong diambil dari images[0]
-  images?: string[] // galeri foto (maks 9), data URL base64 atau URL
+  images?: string[] // galeri foto (maks 12), data URL base64 atau URL
   minOrderQty?: number // minimum pembelian (pcs); kosong = 1 (tanpa batasan)
   berat?: number // berat satuan (GRAM); wajib diisi form OMS, kosong hanya untuk data lama
 }
@@ -86,7 +86,7 @@ export type ProductReview = {
 // rating agregat, deskripsi, dan daftar ulasan. promoPrice = harga jual efektif (setelah diskon).
 export type ProductDetail = Product & {
   sku?: string // SKU produk OMS (dipakai item_id analytics GA4); kosong untuk produk dummy
-  images: string[] // galeri foto produk (maksimal 9, dipakai slider)
+  images: string[] // galeri foto produk (maksimal 12, dipakai slider)
   rating: number // rata-rata rating, mis. 5.0
   reviewCount: number // jumlah ulasan
   description: string // penjelasan / spesifikasi detail produk
