@@ -187,14 +187,17 @@ adalah prefiks dua href lainnya, jadi `startsWith` akan menyalakan ketiganya sek
 - **Impor CSV (sejak 19 Okt 2026, permintaan tim gudang)** — tombol "Unduh template" &
   "Unggah CSV" di baris kontrol (komponen `StockCsvImport`).
   - `GET /api/warehouses/stock/template` (`requireAdmin`): CSV `;` + BOM **terisi** (sejak 25 Okt
-    2026; sebelumnya kosong) — header `sku;nama_produk;varian;gudang;stok_sekarang;stok_akhir;jumlah_masuk`,
+    2026; sebelumnya kosong) — header `sku;nama_produk;varian;gudang;stok_sekarang;jumlah_masuk`,
     satu baris per produk/varian × gudang aktif (produk arsip ikut, ditandai `[arsip]`), dengan stok
-    database saat diunduh di `stok_sekarang`; `stok_akhir` & `jumlah_masuk` kosong. Tim cukup mengisi
-    `jumlah_masuk`. Stok database sengaja tidak ditaruh di `stok_akhir`: kolom itu MENIMPA, sehingga
-    pesanan yang masuk di antara unduh dan unggah akan terhapus. `nama_produk` & `varian` diabaikan
-    saat impor; `stok_sekarang` dipakai untuk peringatan stok berubah (mode `stok_akhir`).
-  - `POST /api/warehouses/stock/import` (`requireStockEditor`): `{ csv, dryRun }`. Per baris isi
-    SALAH SATU `stok_akhir` (setel) atau `jumlah_masuk` (tambah, lewat `adjustWarehouseStock` atomik).
+    database saat diunduh di `stok_sekarang`; `jumlah_masuk` kosong. Tim cukup mengisi `jumlah_masuk`.
+    Stok database sengaja di kolom bacaan, bukan angka yang menimpa: pesanan yang masuk di antara
+    unduh dan unggah tidak boleh terhapus. `nama_produk` & `varian` diabaikan saat impor.
+    **Sejak 26 Okt 2026 kolom `stok_akhir` tidak ada di template** (membingungkan tim sales yang
+    hanya mencatat barang masuk); koreksi stok satuan dilakukan langsung di tabel Kelola Stok.
+  - `POST /api/warehouses/stock/import` (`requireStockEditor`): `{ csv, dryRun }`. Wajib kolom
+    `sku`, `gudang`, dan minimal satu dari `jumlah_masuk` (tambah, lewat `adjustWarehouseStock`
+    atomik) atau `stok_akhir` (setel — boleh ditambahkan sendiri untuk stock opname massal; bila
+    ada, `stok_sekarang` dipakai untuk peringatan stok berubah). Per baris isi SALAH SATU.
   - Rencana disusun ulang dari stok TERKINI pada pratinjau maupun simpan (`planStockImport`,
     `src/lib/stock-csv.ts`). Satu galat saja → simpan ditolak `422`, tak ada impor setengah jalan.
   - Setiap sel tercatat di `stock_mutations` (`manual_update`); ringkasannya di `admin_activity_log`
