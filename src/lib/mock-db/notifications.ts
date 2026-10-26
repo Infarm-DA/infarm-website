@@ -38,6 +38,8 @@ import {
   type NotificationGroup,
 } from '@/lib/notification-groups'
 import { readLowStockCells } from '@/lib/mock-db/low-stock'
+import { readPaketItems } from '@/lib/mock-db/paket'
+import { deriveBundleStockPerWarehouse, paketItemKey } from '@/lib/paket'
 
 export type NotificationType = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
 
@@ -143,7 +145,9 @@ async function buildStockNotifications(): Promise<OmsNotification[]> {
     readLowStockCells(),
   ])
 
-  const habis = products.filter((p) => !p.archived && p.stock === 0)
+  // Produk paket dilewati: stoknya turunan dari isinya, jadi paket "habis" selalu berarti salah satu
+  // isinya habis — dan isi itu sudah punya notifikasinya sendiri, lengkap dengan jalan keluarnya.
+  const habis = products.filter((p) => !p.archived && !p.isPaket && p.stock === 0)
   const habisIds = new Set(habis.map((p) => p.id))
 
   const habisNotifs: OmsNotification[] = habis.map((p) => ({
@@ -293,7 +297,11 @@ async function buildGiftStockNotifications(): Promise<OmsNotification[]> {
   if (running.length === 0 || warehouses.length === 0) return []
 
   const giftIds = [...new Set(running.map((p) => p.freeProductId as string))]
-  const rows = await readStockRows({ productIds: giftIds })
+  // Hadiah berupa produk PAKET tak punya baris stok sendiri — stoknya per gudang diturunkan dari
+  // stok isinya di gudang itu (aturan yang sama dengan stok paket di katalog).
+  const paketMap = await readPaketItems(giftIds)
+  const componentIds = [...paketMap.values()].flatMap((items) => items.map((i) => i.productId))
+  const rows = await readStockRows({ productIds: [...new Set([...giftIds, ...componentIds])] })
   // Tak ada satu baris stok pun → tabel belum ada / gangguan baca / hadiah belum pernah distok di
   // gudang mana pun. Kasus terakhir sudah ditangkap notifikasi "stok habis" (stok 0 seluruh
   // gudang); membunyikan N peringatan per gudang di atas itu hanya menambah bising.
@@ -303,6 +311,19 @@ async function buildGiftStockNotifications(): Promise<OmsNotification[]> {
   for (const row of rows) {
     if (row.variantId) continue // hadiah promo tak mengenal varian
     stockAt.set(`${row.productId}::${row.warehouseId}`, row.stok)
+  }
+  if (paketMap.size > 0) {
+    const cellOf = new Map(rows.map((r) => [`${paketItemKey(r)}@${r.warehouseId}`, r.stok]))
+    for (const [paketId, items] of paketMap) {
+      const perGudang = deriveBundleStockPerWarehouse(
+        items,
+        warehouses.map((w) => w.id),
+        (item, warehouseId) => cellOf.get(`${paketItemKey(item)}@${warehouseId}`) ?? 0,
+      )
+      for (const [warehouseId, stok] of Object.entries(perGudang)) {
+        stockAt.set(`${paketId}::${warehouseId}`, stok)
+      }
+    }
   }
 
   // Kapan stok hadiah di gudang itu terakhir menyentuh 0 — waktu notifikasi (lihat

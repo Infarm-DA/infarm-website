@@ -25,6 +25,7 @@ import {
 import type { RevenueOrderRow } from '@/lib/dashboard-revenue'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { parseAppliedPromos } from '@/lib/applied-promos'
+import { parseKomponenSnapshot } from '@/lib/paket'
 import { providerOfOrder } from '@/lib/payment-provider'
 import type { OmsSearchResult } from '@/types/oms-search'
 import type {
@@ -173,6 +174,28 @@ type OrderItemRow = {
   promotion_id?: string | null // id promosi penyebab gratis (kolom baru)
   variant_id?: string | null // varian produk yang dipilih (kolom baru; null bila tak bervarian)
   combo_id?: string | null // paket asal baris ini (migration 20260907130000) — dibaca untuk GA4 purchase
+  komponen_paket?: unknown // potret isi produk paket (migration 20261027120000); null = produk biasa
+}
+
+const ORDER_ITEM_COLUMNS =
+  'order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id'
+
+// Membaca baris order_items beberapa pesanan sekaligus. komponen_paket ikut dibaca; bila kolomnya
+// belum ada (migration 20261027120000 belum dijalankan) dibaca ulang tanpa kolom itu — tanpa
+// cadangan ini SELURUH item pesanan akan terbaca kosong.
+async function readOrderItemRows(
+  supabase: ReturnType<typeof createAdminClient>,
+  orderIds: string[],
+): Promise<OrderItemRow[]> {
+  const { data, error } = await supabase
+    .from('order_items')
+    .select(`${ORDER_ITEM_COLUMNS}, komponen_paket`)
+    .in('order_id', orderIds)
+  if (error?.code === '42703' || error?.code === 'PGRST204') {
+    const { data: lama } = await supabase.from('order_items').select(ORDER_ITEM_COLUMNS).in('order_id', orderIds)
+    return (lama as OrderItemRow[]) ?? []
+  }
+  return (data as OrderItemRow[]) ?? []
 }
 
 // === Error khusus stok tidak cukup (dilempar dari saveOrder) ===
@@ -292,6 +315,8 @@ function itemRowToItem(
   if (row.is_promo_item) item.isPromoItem = true
   if (row.promotion_id) item.promotionId = row.promotion_id
   if (row.combo_id) item.comboId = row.combo_id
+  const komponen = parseKomponenSnapshot(row.komponen_paket)
+  if (komponen) item.komponenPaket = komponen
   if (row.variant_id) {
     item.variantId = row.variant_id
     const variant = variantInfo?.get(row.variant_id)
@@ -500,11 +525,7 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
   if (rows.length === 0) return []
 
   // Ambil items & resolve produk (sama seperti readOrders)
-  const { data: itemData } = await supabase
-    .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
-    .in('order_id', rows.map((r) => r.id))
-  const itemRows = (itemData as OrderItemRow[]) ?? []
+  const itemRows = await readOrderItemRows(supabase, rows.map((r) => r.id))
 
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
   const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
@@ -537,11 +558,7 @@ export async function readOrders(): Promise<Order[]> {
   if (rows.length === 0) return []
 
   // Ambil semua item untuk order-order ini dalam satu query, lalu kelompokkan
-  const { data: itemData } = await supabase
-    .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
-    .in('order_id', rows.map((r) => r.id))
-  const itemRows = (itemData as OrderItemRow[]) ?? []
+  const itemRows = await readOrderItemRows(supabase, rows.map((r) => r.id))
 
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
   const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
@@ -638,11 +655,7 @@ export async function getOrderByOrderId(orderId: string): Promise<Order | null> 
   if (!data) return null
 
   const row = data as OrderRow
-  const { data: itemData } = await supabase
-    .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
-    .eq('order_id', row.id)
-  const itemRows = (itemData as OrderItemRow[]) ?? []
+  const itemRows = await readOrderItemRows(supabase, [row.id])
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
   const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
   // Nama gudang ikut di-resolve: modal detail pesanan OMS memakai objek Order yang sama.
@@ -919,11 +932,7 @@ async function readOrdersByColumn(
   if (rows.length === 0) return []
 
   // Ambil item semua order tsekaligus lalu kelompokkan (sama pola readOrders)
-  const { data: itemData } = await supabase
-    .from('order_items')
-    .select('order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id')
-    .in('order_id', rows.map((r) => r.id))
-  const itemRows = (itemData as OrderItemRow[]) ?? []
+  const itemRows = await readOrderItemRows(supabase, rows.map((r) => r.id))
   const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
   const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
   const itemsByOrder = new Map<string, OrderItem[]>()
@@ -1231,12 +1240,17 @@ export async function saveOrder(input: CreateOrderInput): Promise<Order> {
       // Catat pergerakan stok akibat pesanan ini. Dijalankan SETELAH RPC sukses (stok sudah
       // berkurang di DB) supaya nilai "sesudah" yang dibaca adalah kondisi nyata. Best effort:
       // gagal mencatat riwayat tak boleh menggagalkan pesanan yang sudah tersimpan.
+      //
+      // Pesanan dibaca ulang LEBIH DULU: baris produk paket baru membawa potret isinya
+      // (komponenPaket) setelah tersimpan, dan riwayat mencatat stok KOMPONEN yang dipotong RPC.
       const orderUuid = await getOrderUuidByInvoice(invoice)
+      const order = await getOrderByOrderId(invoice)
       await recordOrderStockChanges({
-        items: input.items.map((it) => ({
+        items: (order?.items ?? input.items).map((it) => ({
           productId: it.productId,
           ...(it.variantId ? { variantId: it.variantId } : {}),
           quantity: it.quantity,
+          ...(it.komponenPaket ? { komponenPaket: it.komponenPaket } : {}),
         })),
         ...(input.warehouseId ? { warehouseId: input.warehouseId } : {}),
         orderInvoice: invoice,
@@ -1244,7 +1258,6 @@ export async function saveOrder(input: CreateOrderInput): Promise<Order> {
         direction: 'out',
       })
 
-      const order = await getOrderByOrderId(invoice)
       if (order) return order
       // Fallback bila re-fetch gagal: kembalikan bentuk minimal dari input
       return {

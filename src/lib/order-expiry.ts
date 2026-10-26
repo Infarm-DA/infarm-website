@@ -72,6 +72,7 @@ export async function expireOrder(
       productId: i.productId,
       quantity: i.quantity,
       variantId: i.variantId ?? undefined,
+      komponenPaket: i.komponenPaket,
     })),
     order.warehouseId,
   )
@@ -84,6 +85,7 @@ export async function expireOrder(
       productId: i.productId,
       ...(i.variantId ? { variantId: i.variantId } : {}),
       quantity: i.quantity,
+      ...(i.komponenPaket ? { komponenPaket: i.komponenPaket } : {}),
     })),
     ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
     orderInvoice: invoice,

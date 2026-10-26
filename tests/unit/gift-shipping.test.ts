@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { WarehouseStock } from '@/types/warehouse'
+import type { PaketItem } from '@/lib/paket'
 
 // Keadaan gudang & stok tiruan, diatur per test.
 let multi = true
@@ -27,6 +28,16 @@ vi.mock('@/lib/mock-db/warehouses', async (importOriginal) => ({
     stok.filter((r) => !productIds || productIds.includes(r.productId)),
 }))
 
+// Isi produk paket tiruan (tanpa database). Kosong = tak ada paket, perilaku lama.
+let paket = new Map<string, PaketItem[]>()
+vi.mock('@/lib/mock-db/paket', async () => {
+  const { expandPaketRequirements } = await import('@/lib/paket')
+  return {
+    expandRequirementsWithPaket: async (reqs: { productId: string; variantId?: string; quantity: number }[]) =>
+      expandPaketRequirements(reqs, paket),
+  }
+})
+
 const { dropUnshippableGifts } = await import('@/lib/warehouse-shipping')
 
 const row = (productId: string, warehouseId: string, jumlah: number): WarehouseStock => ({
@@ -42,6 +53,7 @@ const HADIAH = { productId: 'benih', quantity: 1, isGift: true }
 beforeEach(() => {
   multi = true
   stok = []
+  paket = new Map()
 })
 
 describe('dropUnshippableGifts', () => {
@@ -81,6 +93,21 @@ describe('dropUnshippableGifts', () => {
     multi = false
     const plan = await dropUnshippableGifts([HIDROTON, HADIAH])
     expect(plan.droppedGiftIds).toEqual([])
+  })
+
+  it('produk paket dinilai dari stok komponennya, bukan baris stok milik paket', async () => {
+    // Paket "starter" = 2 hidroton + 1 benih; tak punya baris stok sendiri.
+    paket = new Map([
+      ['starter', [{ productId: 'hidroton', quantity: 2 }, { productId: 'benih', quantity: 1 }]],
+    ])
+    stok = [row('hidroton', 'jkt', 50), row('benih', 'jkt', 3), row('pot', 'utm', 5)]
+    const plan = await dropUnshippableGifts([
+      { productId: 'starter', quantity: 3 },
+      { productId: 'pot', quantity: 1, isGift: true },
+    ])
+    // Paket bisa dipenuhi Gudang Jakarta (6 hidroton, 3 benih); hadiah pot hanya di Utama → dilewati.
+    expect(plan.droppedGiftIds).toEqual(['pot'])
+    expect(plan.items).toEqual([{ productId: 'starter', quantity: 3 }])
   })
 
   it('tanpa hadiah: daftar dikembalikan apa adanya, tanpa penanda isGift', async () => {

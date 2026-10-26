@@ -189,6 +189,15 @@ describe('planStockImport', () => {
     expect(plan.errors[0].message).toContain('punya varian')
   })
 
+  it('SKU produk paket ditolak dengan petunjuk (stoknya turunan dari isinya)', () => {
+    const plan = planStockImport(csv('INF-PKT-01;;;Gudang Utama;;7;'), {
+      ...catalog,
+      paketSkus: new Map([['inf-pkt-01', 'Paket Starter']]),
+    })
+    expect(plan.changes).toEqual([])
+    expect(plan.errors[0].message).toContain('produk paket')
+  })
+
   it('galat per baris: SKU/gudang tak dikenal, dua isian, angka tak valid, sel ganda', () => {
     const plan = planStockImport(
       csv(

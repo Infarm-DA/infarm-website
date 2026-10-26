@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { deleteVariant, getVariantsByIds } from '@/lib/mock-db/variants'
+import { isVariantUsedInPaket } from '@/lib/mock-db/paket'
 import { logAdminActivity } from '@/lib/admin-activity'
 
 export const runtime = 'nodejs'
@@ -23,6 +24,14 @@ export async function POST(request: Request) {
   const id = typeof body.id === 'string' ? body.id.trim() : ''
   const productId = typeof body.productId === 'string' ? body.productId.trim() : ''
   if (!id) return NextResponse.json({ error: 'id varian wajib ada.' }, { status: 400 })
+
+  // Varian yang menjadi isi paket ditolak database (FK RESTRICT) — beri tahu alasannya dengan jelas.
+  if (await isVariantUsedInPaket(id)) {
+    return NextResponse.json(
+      { error: 'Varian ini dipakai di produk paket. Keluarkan dulu dari isi paket sebelum menghapusnya.' },
+      { status: 409 },
+    )
+  }
 
   // Dibaca sebelum dihapus — untuk nama & SKU di log aktivitas.
   const sebelum = (await getVariantsByIds([id])).get(id)

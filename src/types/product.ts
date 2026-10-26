@@ -1,6 +1,8 @@
 // src/types/product.ts
 // Tipe data produk untuk digunakan di seluruh project (katalog, kartu produk, dll)
 
+import type { PaketItem } from '@/lib/paket'
+
 // Slug kategori produk. Dipakai untuk filter di URL (?category=...) — bukan untuk ditampilkan.
 export type ProductCategory =
   | 'paket'
@@ -46,6 +48,10 @@ export type StoredProduct = Product & {
   // Sengaja opsional, BUKAN diisi angka default di sini: hanya dengan begitu OMS bisa membedakan
   // "belum diisi" dari "beratnya memang sebesar itu".
   berat?: number
+  // Produk PAKET (bundle): tak punya stok sendiri — `stock` di atas adalah stok TURUNAN dari isinya
+  // (lib/paket.ts → deriveBundleStock) dan `berat` dihitung dari berat isinya. Tak diisi = produk biasa.
+  isPaket?: boolean
+  paketItems?: PaketItem[] // isi paket, per SATU paket
 }
 
 // Payload dari form upload produk OMS (sebelum disimpan).
@@ -62,6 +68,9 @@ export type CreateProductInput = {
   images?: string[] // galeri foto (maks 12), data URL base64 atau URL
   minOrderQty?: number // minimum pembelian (pcs); kosong = 1 (tanpa batasan)
   berat?: number // berat satuan (GRAM); wajib diisi form OMS, kosong hanya untuk data lama
+  // Isi paket. Terisi = produk paket: `stock` & `berat` di atas diabaikan (stok turunan, berat
+  // dihitung dari isinya). Lihat lib/paket.ts.
+  paketItems?: PaketItem[]
 }
 
 // Apakah produk sedang diskon (harga asli > harga jual) → dasar tampil harga coret.

@@ -68,6 +68,8 @@ export type StockCatalog = {
   items: StockItem[]
   // SKU produk induk yang stoknya diatur per varian — untuk pesan galat yang menunjuk jalan keluar.
   parentSkus: Map<string, string> // sku (huruf kecil) → nama produk
+  // SKU produk paket — stoknya turunan dari isinya, jadi tak bisa diisi lewat CSV.
+  paketSkus?: Map<string, string> // sku (huruf kecil) → nama produk
 }
 
 // === Tulis template ===
@@ -274,11 +276,14 @@ export function planStockImport(text: string, catalog: StockCatalog): ImportPlan
     const item = itemBySku.get(sku)
     if (!item) {
       const parent = catalog.parentSkus.get(sku)
+      const paket = catalog.paketSkus?.get(sku)
       plan.errors.push({
         line,
         message: parent
           ? `SKU ${get('sku')?.trim()} (${parent}) punya varian — isi stok per SKU varian.`
-          : `SKU "${get('sku')?.trim() ?? ''}" tidak ditemukan.`,
+          : paket
+            ? `SKU ${get('sku')?.trim()} (${paket}) adalah produk paket — stoknya mengikuti isinya; isi stok produk isinya.`
+            : `SKU "${get('sku')?.trim() ?? ''}" tidak ditemukan.`,
       })
       continue
     }
