@@ -77,15 +77,26 @@ function csvCell(value: string | number): string {
   return /[;",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-// Penanda produk arsip di kolom nama_produk (kolom itu diabaikan saat impor).
+// Penanda produk arsip di AWAL kolom nama_produk (kolom itu diabaikan saat impor). Di awal, bukan di
+// akhir: nama produk panjang terpotong lebar kolom spreadsheet, dan penanda di akhir tak terlihat.
 export const ARCHIVED_LABEL = '[arsip]'
 
+// Produk yang sudah PENSIUN (data dummy/uji yang tak bisa dihapus karena pernah dipesan) ditandai
+// dengan SKU berawalan ini dan tidak dimuat di template. Produk arsip lain tetap dimuat, karena
+// produk hasil impor masuk sebagai arsip berstok 0 dan stok awalnya diisi lewat template.
+// Penandaan dilakukan pemilik di database (update sku = 'DUMMY-' || sku), keputusan 26 Okt 2026.
+export const RETIRED_SKU_PREFIX = 'DUMMY-'
+
+export function isRetiredSku(sku: string): boolean {
+  return sku.trim().toUpperCase().startsWith(RETIRED_SKU_PREFIX)
+}
+
 // Template terisi: satu baris per produk/varian × gudang aktif, urut produk aktif dulu lalu arsip,
-// masing-masing menurut nama produk & varian. stok_akhir & jumlah_masuk dibiarkan kosong — file
-// yang diunggah tanpa diubah tidak mengubah apa pun. Katalog tanpa produk → satu baris contoh
-// (SKU CONTOH-001, selalu dilewati) supaya ejaan nama gudang tetap terlihat.
+// masing-masing menurut nama produk & varian; produk pensiun (SKU DUMMY-…) dilewati. jumlah_masuk
+// dibiarkan kosong — file yang diunggah tanpa diubah tidak mengubah apa pun. Katalog tanpa produk
+// → satu baris contoh (SKU CONTOH-001, selalu dilewati) supaya ejaan nama gudang tetap terlihat.
 export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses' | 'items'>): string {
-  const items = [...catalog.items].sort(
+  const items = catalog.items.filter((i) => !isRetiredSku(i.sku)).sort(
     (a, b) =>
       Number(a.archived) - Number(b.archived) ||
       a.productName.localeCompare(b.productName, 'id') ||
@@ -97,7 +108,7 @@ export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses' |
     for (const w of catalog.warehouses) {
       rows.push([
         item.sku,
-        item.archived ? `${item.productName} ${ARCHIVED_LABEL}` : item.productName,
+        item.archived ? `${ARCHIVED_LABEL} ${item.productName}` : item.productName,
         item.variantName ?? '',
         w.nama,
         item.cells[w.id] ?? 0,

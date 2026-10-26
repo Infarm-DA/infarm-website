@@ -64,8 +64,8 @@ describe('buildStockTemplateCsv', () => {
       'INF-BN-050;Benih Selada;50 Biji;Gudang Jakarta;0;',
       'INF-HD-001;Hidroton 1 liter;;Gudang Utama;8;',
       'INF-HD-001;Hidroton 1 liter;;Gudang Jakarta;3;',
-      'INF-OLD-1;Produk Lama [arsip];;Gudang Utama;0;',
-      'INF-OLD-1;Produk Lama [arsip];;Gudang Jakarta;0;',
+      'INF-OLD-1;[arsip] Produk Lama;;Gudang Utama;0;',
+      'INF-OLD-1;[arsip] Produk Lama;;Gudang Jakarta;0;',
     ])
   })
 
@@ -102,6 +102,36 @@ describe('buildStockTemplateCsv', () => {
     const plan = planStockImport(text, now)
     expect(plan.warnings).toEqual([])
     expect(plan.changes.map((c) => [c.stokBefore, c.stokAfter])).toEqual([[5, 17]])
+  })
+
+  it('produk pensiun (SKU DUMMY-…) tidak dimuat, produk arsip biasa tetap dimuat', () => {
+    const withDummy: StockCatalog = {
+      ...catalog,
+      items: [
+        ...catalog.items,
+        {
+          productId: 'p9',
+          variantId: null,
+          sku: 'DUMMY-INF-SM-030',
+          productName: 'INFARM - Benih Melon (uji)',
+          variantName: null,
+          archived: true,
+          cells: { w1: 109 },
+        },
+        {
+          productId: 'p9b',
+          variantId: 'v9',
+          sku: 'dummy-inf-150',
+          productName: 'INFARM - Polybag (uji)',
+          variantName: '10x15',
+          archived: true,
+          cells: { w1: 100 },
+        },
+      ],
+    }
+    const out = buildStockTemplateCsv(withDummy)
+    expect(out).not.toMatch(/dummy-/i)
+    expect(out).toContain('INF-OLD-1;[arsip] Produk Lama;;Gudang Utama;0;')
   })
 
   it('katalog tanpa produk → satu baris contoh yang selalu dilewati', () => {
