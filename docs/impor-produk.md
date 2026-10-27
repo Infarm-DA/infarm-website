@@ -211,3 +211,12 @@ ditolak — produk lama diubah lewat OMS.
   langsung, tak perlu diekstrak atau dikonversi.
 - Hanya **satu** spreadsheet boleh ada di paket.
 - Folder sangat besar (> ±2 GB) dipecah Drive menjadi beberapa ZIP — sebutkan semuanya di perintah.
+
+## Cache toko disegarkan otomatis
+
+Setelah `--simpan` berhasil menulis (produk, foto susulan, atau isi paket), skrip memanggil
+`POST /api/revalidate/products` (pakai `CRON_SECRET` di `.env.local`) supaya beranda, katalog, dan
+detail produk langsung menampilkan data baru. Laporan menulis "✓ Cache toko disegarkan".
+
+- Gagal menyegarkan → laporan menulis penyebabnya; jalankan `npm run impor-produk -- --segarkan-saja`.
+- Preview: tambahkan `--situs=https://<url preview>.vercel.app` bersama `--target=preview`.

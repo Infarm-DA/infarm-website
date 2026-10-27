@@ -12,6 +12,13 @@
 //   npm run impor-produk -- "<isi-paket.csv>" --isi-paket-saja [--simpan]
 //                                                   ← jadikan produk yang sudah ada sebagai paket
 //   … --target=preview                              ← tulis ke database PREVIEW (.env.migration.local)
+//   … --target=preview --situs=https://<preview>.vercel.app   ← + segarkan cache situs preview itu
+//   npm run impor-produk -- --segarkan-saja [--target=preview --situs=…]   ← cache toko saja
+//
+// Setelah --simpan berhasil menulis, cache toko (beranda, katalog, detail produk) disegarkan
+// otomatis lewat POST /api/revalidate/products — sama dengan npm run impor-harga. Tanpa ini,
+// halaman detail produk bisa menampilkan foto/data lama karena skrip menulis ke database tanpa
+// melewati Next.js (kasus 27 Okt 2026: foto Labu Air tampil di katalog, detail masih logo).
 //
 // Produk PAKET (bundle) ikut diimpor dari spreadsheet yang sama: satu baris per isi paket (kolom
 // sku_isi + jumlah_isi), tanpa varian, tanpa baris stok gudang, berat = Σ berat isi × jumlah —
@@ -83,6 +90,11 @@ const PHOTO_INPUT_MAX_BYTES = 25 * 1024 * 1024
 
 const args = process.argv.slice(2)
 const SAVE = args.includes('--simpan')
+const REFRESH_ONLY = args.includes('--segarkan-saja')
+const DEFAULT_SITE = 'https://shop.infarm.co.id'
+// Situs yang cache-nya disegarkan. Production: bawaan shop.infarm.co.id. Preview: wajib --situs=
+// (URL preview berbeda per branch) — tanpa itu penyegaran dilewati dengan pesan.
+const SITE_ARG = args.find((a) => a.startsWith('--situs='))?.slice('--situs='.length)
 const SHOW = args.includes('--tampilkan')
 const SKIP_INVALID = args.includes('--lewati-salah')
 const PHOTOS_ONLY = args.includes('--foto-saja')
@@ -329,7 +341,73 @@ function reportFailed() {
   say(`  Setelah fotonya diperbaiki, kirim ulang dengan: --foto-saja --simpan --timpa=${skus}`)
 }
 
+// === Segarkan cache toko ===
+// Pola sama dengan refreshStorefront di scripts/impor-harga.ts. true bila berhasil.
+async function refreshStorefront(): Promise<boolean> {
+  const preview = TARGET === 'preview'
+  const site = (SITE_ARG ?? (preview ? '' : DEFAULT_SITE)).replace(/\/$/, '')
+  const fallback = [
+    '   Langkah gantinya (pilih salah satu):',
+    '   • OMS → Produk → buka produk mana saja → Simpan tanpa mengubah apa pun, atau',
+    `   • perbaiki penyebabnya lalu jalankan: npm run impor-produk -- --segarkan-saja${preview ? ' --target=preview --situs=<url preview>' : ''}`,
+  ]
+  if (!site) {
+    say('⚠️  Cache toko BELUM disegarkan: untuk --target=preview tambahkan --situs=https://<url preview>.vercel.app.')
+    fallback.forEach((l) => say(l))
+    return false
+  }
+  const env = { ...readEnvFile('.env.local'), ...(preview && existsSync('.env.migration.local') ? readEnvFile('.env.migration.local') : {}) }
+  const secret = preview ? (env.PREVIEW_CRON_SECRET ?? env.CRON_SECRET) : env.CRON_SECRET
+  const bypass = env.VERCEL_AUTOMATION_BYPASS_SECRET
+  if (!secret) {
+    say(
+      preview
+        ? '⚠️  Cache toko BELUM disegarkan: PREVIEW_CRON_SECRET / CRON_SECRET tidak ada di .env.migration.local maupun .env.local.'
+        : '⚠️  Cache toko BELUM disegarkan: CRON_SECRET tidak ada di .env.local (salin dari Vercel → Settings → Environment Variables).',
+    )
+    fallback.forEach((l) => say(l))
+    return false
+  }
+  try {
+    // redirect manual: halaman login Vercel Authentication (302) tak boleh terbaca sebagai sukses.
+    const res = await fetch(`${site}/api/revalidate/products`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: {
+        authorization: `Bearer ${secret}`,
+        ...(bypass ? { 'x-vercel-protection-bypass': bypass } : {}),
+      },
+    })
+    const body = res.ok ? ((await res.json().catch(() => null)) as { success?: boolean } | null) : null
+    if (body?.success) {
+      say(`✓ Cache toko disegarkan (${site}) — beranda, katalog & detail produk menampilkan data terbaru.`)
+      return true
+    }
+    const hint =
+      res.status === 401
+        ? `CRON_SECRET berbeda dengan di Vercel${preview ? ' (env Preview)' : ''}, atau situs dilindungi Vercel Authentication`
+        : res.status >= 300 && res.status < 400
+          ? 'situs dilindungi Vercel Authentication — isi VERCEL_AUTOMATION_BYPASS_SECRET'
+          : res.status === 404
+            ? 'endpoint belum ter-deploy di situs ini'
+            : res.status === 500
+              ? `CRON_SECRET belum di-set di env Vercel${preview ? ' Preview' : ''}`
+              : `HTTP ${res.status}`
+    say(`⚠️  Cache toko BELUM disegarkan: ${hint}.`)
+  } catch (e) {
+    say(`⚠️  Cache toko BELUM disegarkan: ${e instanceof Error ? e.message : String(e)}.`)
+  }
+  fallback.forEach((l) => say(l))
+  return false
+}
+
 async function main() {
+  if (REFRESH_ONLY) {
+    // exitCode, bukan process.exit: keluar paksa saat koneksi fetch masih ditutup memicu
+    // "Assertion failed … UV_HANDLE_CLOSING" di Node Windows.
+    process.exitCode = (await refreshStorefront()) ? 0 : 1
+    return
+  }
   if (inputs.length === 0) {
     console.log('Pemakaian: npm run impor-produk -- "<paket.zip | folder | produk.csv>" [--simpan] [--tampilkan]')
     console.log('           npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa]')
@@ -557,6 +635,7 @@ async function main() {
   say(`Selesai: ${saved} dari ${ready.length} produk tersimpan dengan stok 0${SHOW ? '' : ', disembunyikan dari toko'}.`)
   if (paketResolved.size > 0) say('Produk paket tidak punya stok sendiri — stoknya mengikuti stok isinya.')
   say('Berikutnya: tim gudang mengisi stok di OMS → Kelola Stok Gudang' + (SHOW ? '.' : ', lalu tampilkan produk lewat OMS → Produk → Pulihkan.'))
+  if (saved > 0) await refreshStorefront()
   return finish(saved === ready.length ? 0 : 1)
 }
 
@@ -643,6 +722,7 @@ async function photosOnly(supabase: Supabase) {
   }
   say()
   say(`Selesai: foto terpasang di ${saved} dari ${ready.length} produk.`)
+  if (saved > 0) await refreshStorefront()
   return finish(saved === ready.length && problems.length === 0 ? 0 : 1)
 }
 
@@ -745,6 +825,7 @@ async function isiPaketOnly(supabase: Supabase) {
   say()
   say(`Selesai: isi paket tersimpan di ${saved} dari ${updates.length} produk.`)
   say('Stok paket kini mengikuti stok isinya; stok lama produk ini diabaikan aplikasi.')
+  if (saved > 0) await refreshStorefront()
   return finish(saved === updates.length && problems.length === 0 ? 0 : 1)
 }
 
