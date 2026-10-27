@@ -49,6 +49,19 @@ Harga checkout tak bergantung cache (selalu dibaca server dari database).
 Bila gagal (CRON_SECRET kosong/berbeda, route belum ter-deploy), harga tetap tersimpan; ulangi
 dengan `npm run impor-harga -- --segarkan-saja`, atau simpan satu produk mana saja di OMS.
 
+## Uji di preview dulu
+
+Tambahkan `--preview --situs=<URL preview Vercel>` ke perintah mana pun. Database dibaca dari
+`.env.migration.local` (`TARGET_SUPABASE_URL`, `TARGET_SERVICE_ROLE_KEY` = Supabase preview), jadi
+production tak tersentuh. `--preview` tanpa `--situs` ditolak supaya penyegaran cache tak mengenai
+production.
+
+Penyegaran cache ke URL preview butuh dua isian di `.env.migration.local`:
+- `VERCEL_AUTOMATION_BYPASS_SECRET` — Vercel → Settings → Deployment Protection → Protection Bypass
+  for Automation (URL preview dilindungi Vercel Authentication; tanpa ini dijawab 302/401).
+- `PREVIEW_CRON_SECRET` — nilai `CRON_SECRET` di env Preview Vercel. Boleh dilewati bila sama
+  dengan `CRON_SECRET` di `.env.local`. Bila env Preview belum punya `CRON_SECRET`, tambahkan lalu redeploy.
+
 ## Melihat riwayat
 
 ```sql

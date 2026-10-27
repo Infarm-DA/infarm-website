@@ -8,6 +8,12 @@
 //   npm run impor-harga -- --segarkan-saja                ← hanya segarkan cache toko
 //   tambahan: --situs=https://…  (bawaan https://shop.infarm.co.id)
 //
+// UJI DI PREVIEW: tambahkan --preview --situs=<URL preview Vercel> ke perintah mana pun. Database
+// dibaca dari .env.migration.local (TARGET_SUPABASE_URL, TARGET_SERVICE_ROLE_KEY — Supabase preview),
+// penyegaran cache memakai PREVIEW_CRON_SECRET (atau CRON_SECRET bila sama) dan
+// VERCEL_AUTOMATION_BYPASS_SECRET (Vercel → Settings → Deployment Protection → Protection Bypass for
+// Automation), karena URL preview dilindungi Vercel Authentication.
+//
 // Aturan isian ada di src/lib/price-import.ts dan docs/impor-harga.md. Laporan ditulis ke
 // laporan-harga-<waktu>.txt di folder file CSV, baik periksa maupun simpan.
 //
@@ -42,7 +48,9 @@ const SAVE = args.includes('--simpan')
 const SKIP_INVALID = args.includes('--lewati-salah')
 const REFRESH_ONLY = args.includes('--segarkan-saja')
 const TEMPLATE = args.includes('--template')
-const SITE = (args.find((a) => a.startsWith('--situs='))?.slice('--situs='.length) ?? DEFAULT_SITE).replace(/\/$/, '')
+const PREVIEW = args.includes('--preview')
+const SITE_ARG = args.find((a) => a.startsWith('--situs='))?.slice('--situs='.length)
+const SITE = (SITE_ARG ?? DEFAULT_SITE).replace(/\/$/, '')
 const inputs = args.filter((a) => !a.startsWith('--'))
 
 const report: string[] = []
@@ -51,8 +59,9 @@ function say(line = '') {
   report.push(line)
 }
 
-function loadEnv() {
-  const env = readFileSync('.env.local', 'utf8')
+function loadEnv(file: string) {
+  if (!existsSync(file)) return
+  const env = readFileSync(file, 'utf8')
   for (const line of env.split(/\r?\n/)) {
     const m = line.match(/^([A-Z_]+)=(.*)$/)
     if (m) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
@@ -60,9 +69,10 @@ function loadEnv() {
 }
 
 function db(): SupabaseClient {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY
-  if (!url || !key) throw new Error('NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tidak ada di .env.local')
+  const [url, key, names] = PREVIEW
+    ? [process.env.TARGET_SUPABASE_URL, process.env.TARGET_SERVICE_ROLE_KEY, 'TARGET_SUPABASE_URL / TARGET_SERVICE_ROLE_KEY di .env.migration.local']
+    : [process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, 'NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY di .env.local']
+  if (!url || !key) throw new Error(`${names} tidak ada`)
   return createClient(url, key, { auth: { persistSession: false } })
 }
 
@@ -181,32 +191,45 @@ async function logActivity(supabase: SupabaseClient, saved: PlannedPriceChange[]
 
 // true bila cache toko berhasil disegarkan.
 async function refreshStorefront(): Promise<boolean> {
-  const secret = process.env.CRON_SECRET
+  const secret = PREVIEW ? (process.env.PREVIEW_CRON_SECRET ?? process.env.CRON_SECRET) : process.env.CRON_SECRET
+  const bypass = process.env.VERCEL_AUTOMATION_BYPASS_SECRET
   const fallback = [
     '   Langkah gantinya (pilih salah satu):',
     '   • OMS → Produk → buka produk mana saja → Simpan tanpa mengubah apa pun, atau',
-    '   • perbaiki penyebabnya lalu jalankan: npm run impor-harga -- --segarkan-saja',
+    `   • perbaiki penyebabnya lalu jalankan: npm run impor-harga -- --segarkan-saja${PREVIEW ? ` --preview --situs=${SITE}` : ''}`,
   ]
   if (!secret) {
-    say('⚠️  Cache toko BELUM disegarkan: CRON_SECRET tidak ada di .env.local (salin dari Vercel → Settings → Environment Variables).')
+    say(
+      PREVIEW
+        ? '⚠️  Cache toko BELUM disegarkan: PREVIEW_CRON_SECRET / CRON_SECRET tidak ada di .env.migration.local maupun .env.local.'
+        : '⚠️  Cache toko BELUM disegarkan: CRON_SECRET tidak ada di .env.local (salin dari Vercel → Settings → Environment Variables).',
+    )
     fallback.forEach((l) => say(l))
     return false
   }
   try {
+    // redirect manual: halaman login Vercel Authentication (302) tak boleh terbaca sebagai sukses.
     const res = await fetch(`${SITE}/api/revalidate/products`, {
       method: 'POST',
-      headers: { authorization: `Bearer ${secret}` },
+      redirect: 'manual',
+      headers: {
+        authorization: `Bearer ${secret}`,
+        ...(bypass ? { 'x-vercel-protection-bypass': bypass } : {}),
+      },
     })
-    if (res.ok) {
+    const body = res.ok ? ((await res.json().catch(() => null)) as { success?: boolean } | null) : null
+    if (body?.success) {
       say(`✓ Cache toko disegarkan (${SITE}) — beranda, katalog & detail produk menampilkan harga baru.`)
       return true
     }
     const hint =
       res.status === 401
-        ? 'CRON_SECRET di .env.local berbeda dengan di Vercel'
-        : res.status === 404
-          ? 'endpoint belum ter-deploy di situs ini'
-          : `HTTP ${res.status}`
+        ? `CRON_SECRET berbeda dengan di Vercel${PREVIEW ? ' (env Preview)' : ''}, atau situs dilindungi Vercel Authentication`
+        : res.status >= 300 && res.status < 400
+          ? 'situs dilindungi Vercel Authentication — isi VERCEL_AUTOMATION_BYPASS_SECRET'
+          : res.status === 404
+            ? 'endpoint belum ter-deploy di situs ini'
+            : `HTTP ${res.status}`
     say(`⚠️  Cache toko BELUM disegarkan: ${hint}.`)
   } catch (e) {
     say(`⚠️  Cache toko BELUM disegarkan: ${e instanceof Error ? e.message : String(e)}.`)
@@ -226,7 +249,13 @@ function writeReport(folder: string) {
 }
 
 async function main() {
-  loadEnv()
+  loadEnv('.env.local')
+  if (PREVIEW) {
+    // Tanpa --situs, penyegaran cache akan mengenai production padahal datanya ditulis ke preview.
+    if (!SITE_ARG) throw new Error('--preview wajib disertai --situs=<URL preview Vercel>')
+    loadEnv('.env.migration.local')
+    say(`LINGKUNGAN: PREVIEW (database Supabase preview, situs ${SITE})`)
+  }
 
   if (REFRESH_ONLY) {
     process.exitCode = (await refreshStorefront()) ? 0 : 1
