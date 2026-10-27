@@ -168,6 +168,13 @@ npm run impor-produk -- "C:\Users\...\isi-paket.csv" --isi-paket-saja --target=p
 npm run impor-produk -- "C:\Users\...\isi-paket.csv" --isi-paket-saja --target=preview --simpan
 ```
 
+### Foto susulan + langsung tampil (`--tampilkan`)
+
+`--foto-saja --simpan --tampilkan` memasang foto, lalu **menampilkan** produk yang fotonya berhasil
+terpasang — hanya bila stoknya sudah ada (jumlah gudang aktif) atau produknya paket. Produk berstok 0
+tetap disembunyikan dan dicatat di laporan. Tanpa `--simpan`, laporan memperlihatkan produk mana yang
+akan ditampilkan.
+
 ## Menjalankan (admin)
 
 Dari folder repo, di terminal VS Code. Masukan boleh ZIP unduhan Drive, folder, atau berkas

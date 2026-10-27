@@ -9,6 +9,8 @@
 //   npm run impor-produk -- "<…>" --kecuali=NT-POC-*,PKT-POC*   ← tahan SKU tertentu (tak disimpan)
 //   npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa[=SKU1,SKU2]]
 //                                                   ← foto susulan untuk produk yang sudah ada
+//   … --foto-saja --simpan --tampilkan              ← + tampilkan produk yang fotonya terpasang
+//                                                     (hanya yang stoknya > 0 atau produk paket)
 //   npm run impor-produk -- "<isi-paket.csv>" --isi-paket-saja [--simpan]
 //                                                   ← jadikan produk yang sudah ada sebagai paket
 //   … --target=preview                              ← tulis ke database PREVIEW (.env.migration.local)
@@ -643,6 +645,49 @@ async function main() {
 // Foto susulan untuk produk yang sudah ada di database (mis. hasil impor tanpa foto). Tak ada
 // spreadsheet: SKU dibaca dari nama berkas, dicocokkan dengan products.sku. Hanya image_url &
 // images yang diubah — harga, stok, dan status tampil produk tidak disentuh.
+// --foto-saja --tampilkan: produk mana yang boleh langsung tampil. Hanya yang stoknya ada (jumlah
+// semua gudang AKTIF, termasuk stok per varian) atau produk paket (stoknya turunan dari isinya) —
+// supaya toko tak dipenuhi kartu "Habis". Yang sudah tampil tak disentuh.
+async function planShow(
+  supabase: Supabase,
+  items: readonly { id: string; sku: string }[],
+): Promise<{ show: { id: string; sku: string }[]; stok0: string[]; sudahTampil: number }> {
+  const ids = items.map((i) => i.id)
+  const out = { show: [] as { id: string; sku: string }[], stok0: [] as string[], sudahTampil: 0 }
+  if (ids.length === 0) return out
+  const [prod, wh, stock, paket] = await Promise.all([
+    supabase.from('products').select('id, archived').in('id', ids),
+    supabase.from('warehouses').select('id, is_active'),
+    supabase.from('product_stock_per_warehouse').select('product_id, warehouse_id, stok').in('product_id', ids),
+    supabase.from('product_paket_items').select('paket_id').in('paket_id', ids),
+  ])
+  for (const r of [prod, wh, stock]) if (r.error) throw new Error(`baca status tampil: ${r.error.message}`)
+  const aktif = new Set(((wh.data ?? []) as { id: string; is_active: boolean }[]).filter((w) => w.is_active).map((w) => w.id))
+  const stok = new Map<string, number>()
+  for (const r of (stock.data ?? []) as { product_id: string; warehouse_id: string; stok: number }[]) {
+    if (aktif.has(r.warehouse_id)) stok.set(r.product_id, (stok.get(r.product_id) ?? 0) + r.stok)
+  }
+  // Tabel paket belum ada (sebelum PR #117) → anggap tak ada paket.
+  const paketIds = new Set(((paket.error ? [] : paket.data) ?? []).map((r) => (r as { paket_id: string }).paket_id))
+  const archived = new Map(((prod.data ?? []) as { id: string; archived: boolean }[]).map((p) => [p.id, p.archived]))
+  for (const it of items) {
+    if (archived.get(it.id) === false) out.sudahTampil++
+    else if ((stok.get(it.id) ?? 0) > 0 || paketIds.has(it.id)) out.show.push(it)
+    else out.stok0.push(it.sku)
+  }
+  return out
+}
+
+function sayShowPlan(plan: Awaited<ReturnType<typeof planShow>>, done: boolean) {
+  say()
+  say(`${done ? 'Ditampilkan di toko' : 'Akan ditampilkan di toko (--tampilkan)'}: ${plan.show.length} produk`)
+  if (plan.sudahTampil > 0) say(`  Sudah tampil sebelumnya: ${plan.sudahTampil} produk`)
+  if (plan.stok0.length > 0) {
+    say(`  Tetap disembunyikan karena stok 0 (${plan.stok0.length}): ${plan.stok0.join(', ')}`)
+    say('  → isi stoknya di OMS → Kelola Stok, lalu tampilkan lewat OMS → Produk → Pulihkan.')
+  }
+}
+
 async function photosOnly(supabase: Supabase) {
   say(`Foto susulan — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
   say(SAVE ? `Mode: SIMPAN${OVERWRITE === true ? ' (foto lama DITIMPA)' : OVERWRITE ? ` (foto lama DITIMPA untuk ${[...OVERWRITE].join(', ')})` : ''}` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
@@ -701,12 +746,14 @@ async function photosOnly(supabase: Supabase) {
 
   if (!SAVE) {
     say()
+    if (SHOW && ready.length > 0) sayShowPlan(await planShow(supabase, ready), false)
     say(ready.length > 0 ? 'Jalankan ulang dengan --simpan untuk memasang fotonya.' : 'Tidak ada foto yang bisa dipasang.')
     return finish(problems.length === 0 ? 0 : 1)
   }
 
   say()
   let saved = 0
+  const berfoto: { id: string; sku: string }[] = []
   for (const u of ready) {
     const uploaded: string[] = []
     try {
@@ -714,6 +761,7 @@ async function photosOnly(supabase: Supabase) {
       const { error: uErr } = await supabase.from('products').update({ image_url: urls[0], images: urls } as never).eq('id', u.id)
       if (uErr) throw new Error(`simpan foto: ${uErr.message}`)
       saved++
+      berfoto.push({ id: u.id, sku: u.sku })
       say(`  ✓ foto terpasang ${u.sku}`)
     } catch (err) {
       if (uploaded.length > 0) await supabase.storage.from(BUCKET).remove(uploaded)
@@ -722,6 +770,18 @@ async function photosOnly(supabase: Supabase) {
   }
   say()
   say(`Selesai: foto terpasang di ${saved} dari ${ready.length} produk.`)
+  if (SHOW && berfoto.length > 0) {
+    // Ditampilkan SETELAH fotonya terpasang — produk yang gagal unggah tetap tersembunyi.
+    const plan = await planShow(supabase, berfoto)
+    if (plan.show.length > 0) {
+      const { error } = await supabase.from('products').update({ archived: false } as never).in('id', plan.show.map((p) => p.id))
+      if (error) {
+        say(`⚠️  Foto terpasang, tapi gagal menampilkan produk: ${error.message}. Tampilkan lewat OMS → Produk → Pulihkan.`)
+        plan.show = []
+      }
+    }
+    sayShowPlan(plan, true)
+  }
   if (saved > 0) await refreshStorefront()
   return finish(saved === ready.length && problems.length === 0 ? 0 : 1)
 }
