@@ -4,15 +4,18 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  barisKemasPaket,
   bundleWeight,
   deriveBundleStock,
   deriveBundleStockPerWarehouse,
   expandPaketRequirements,
+  hitungHematPaket,
   orderItemsToStockItems,
   paketItemKey,
   parseKomponenSnapshot,
   parsePaketItemsPayload,
   parsePaketSpec,
+  susunIsiPaket,
   validatePaketComposition,
   type PaketComponentInfo,
   type PaketItem,
@@ -206,5 +209,66 @@ describe('parsePaketSpec', () => {
     expect(parsePaketSpec('  ')).toHaveProperty('error')
     expect(parsePaketSpec('INF-A*0')).toHaveProperty('error')
     expect(parsePaketSpec('INF A*2')).toHaveProperty('error')
+  })
+})
+
+describe('susunIsiPaket', () => {
+  const products: Record<string, { name: string; imageUrl: string; price: number; archived: boolean }> = {
+    A: { name: 'Pupuk A', imageUrl: '/a.jpg', price: 10_000, archived: false },
+    B: { name: 'Benih B', imageUrl: '/b.jpg', price: 5_000, archived: true },
+  }
+  const variants: Record<string, { name: string; price: number }> = { b50: { name: '50 Biji', price: 7_500 } }
+  const susun = (items: PaketItem[]) =>
+    susunIsiPaket(items, (id) => products[id], (id) => variants[id])
+
+  it('produk biasa memakai harga jual produk, varian memakai harga varian', () => {
+    const [a, bv] = susun([A, BV])
+    expect(a).toMatchObject({ key: 'A::', name: 'Pupuk A', quantity: 2, unitPrice: 10_000, linkable: true })
+    expect(a.variantName).toBeUndefined()
+    expect(bv).toMatchObject({ key: 'B::b50', name: 'Benih B', variantName: '50 Biji', unitPrice: 7_500 })
+  })
+
+  it('produk isi diarsipkan → tetap tampil tapi tidak ditautkan', () => {
+    expect(susun([B])[0]).toMatchObject({ name: 'Benih B', linkable: false, unitPrice: 5_000 })
+  })
+
+  it('produk/varian tak terbaca → nama cadangan, harga null, tanpa tautan', () => {
+    expect(susun([{ productId: 'X', quantity: 1 }])[0]).toMatchObject({ name: 'Produk', unitPrice: null, linkable: false })
+    expect(susun([{ productId: 'A', variantId: 'hilang', quantity: 1 }])[0].unitPrice).toBeNull()
+  })
+})
+
+describe('hitungHematPaket', () => {
+  it('menjumlahkan harga satuan × jumlah lalu membandingkan dengan harga paket', () => {
+    expect(
+      hitungHematPaket([{ unitPrice: 10_000, quantity: 2 }, { unitPrice: 7_500, quantity: 3 }], 35_000),
+    ).toEqual({ totalSatuan: 42_500, hemat: 7_500 })
+  })
+
+  it('tak lebih murah (sama/lebih mahal) → null', () => {
+    expect(hitungHematPaket([{ unitPrice: 10_000, quantity: 2 }], 20_000)).toBeNull()
+    expect(hitungHematPaket([{ unitPrice: 10_000, quantity: 2 }], 25_000)).toBeNull()
+  })
+
+  it('isi kosong atau ada harga tak diketahui → null', () => {
+    expect(hitungHematPaket([], 10_000)).toBeNull()
+    expect(hitungHematPaket([{ unitPrice: 10_000, quantity: 2 }, { unitPrice: null, quantity: 1 }], 1)).toBeNull()
+  })
+})
+
+describe('barisKemasPaket', () => {
+  it('jumlah per paket dikalikan jumlah baris pesanan, label dari peta', () => {
+    const lines = barisKemasPaket([A, BV], 3, {
+      'A::': { name: 'Pupuk A', sku: 'INF-A' },
+      'B::b50': { name: 'Benih B', variantName: '50 Biji', sku: 'INF-B-50' },
+    })
+    expect(lines).toEqual([
+      { key: 'A::', name: 'Pupuk A', sku: 'INF-A', quantity: 6 },
+      { key: 'B::b50', name: 'Benih B', variantName: '50 Biji', sku: 'INF-B-50', quantity: 9 },
+    ])
+  })
+
+  it('tanpa label → "Produk" tanpa SKU, jumlah tetap benar', () => {
+    expect(barisKemasPaket([B], 2)).toEqual([{ key: 'B::', name: 'Produk', quantity: 2 }])
   })
 })

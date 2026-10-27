@@ -22,7 +22,7 @@ import { readProducts, getProductById } from './products'
 import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct } from './reviews'
 import { readActiveCombosPublic } from './combos'
 import { getSalesCountByProduct } from './orders'
-import { getVariantsByProduct } from './variants'
+import { getVariantsByIds, getVariantsByProduct } from './variants'
 import { getMinOrderAmount } from './settings'
 import type { Product, CatalogCardProduct } from '@/types/product'
 
@@ -80,6 +80,19 @@ export function getCachedVariantsByProduct(id: string) {
     revalidate: REVALIDATE,
     tags: ['variants'],
   })()
+}
+
+// Beberapa varian sekaligus by id (isi produk paket yang berupa varian — harga & nama varian).
+// Dikembalikan sebagai ARRAY, bukan Map: unstable_cache menyimpan hasil sebagai JSON, dan Map
+// akan terbaca kembali sebagai objek kosong. Kunci cache = id terurut supaya urutan tak berpengaruh.
+export function getCachedVariantsByIds(ids: string[]) {
+  const unik = [...new Set(ids.filter(Boolean))].sort()
+  if (unik.length === 0) return Promise.resolve([])
+  return unstable_cache(
+    async () => [...(await getVariantsByIds(unik)).values()],
+    ['storefront-variants-by-ids', ...unik],
+    { revalidate: REVALIDATE, tags: ['variants'] },
+  )()
 }
 
 // Ulasan tampil untuk satu produk.

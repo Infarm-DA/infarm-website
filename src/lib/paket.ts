@@ -260,3 +260,89 @@ export function parsePaketSpec(
   }
   return { items }
 }
+
+// === Tampilan (halaman produk storefront & Detail Pesanan OMS) ===
+
+// Satu isi paket yang siap ditampilkan di halaman produk paket ("Isi Paket").
+// `unitPrice` = harga jual SAAT INI per satuan (varian → harga varian); null bila produknya tak
+// terbaca — baris tetap tampil, tapi ringkasan hemat dilewati supaya angkanya tak menyesatkan.
+// `linkable` = produk isi masih tayang (tidak diarsipkan) sehingga boleh ditautkan.
+export type IsiPaketTampil = {
+  key: string
+  productId: string
+  variantId?: string
+  name: string
+  variantName?: string
+  imageUrl: string
+  quantity: number
+  unitPrice: number | null
+  linkable: boolean
+}
+
+export function susunIsiPaket(
+  items: readonly PaketItem[],
+  productOf: (productId: string) => { name: string; imageUrl: string; price: number; archived: boolean } | undefined,
+  variantOf: (variantId: string) => { name: string; price: number } | undefined,
+): IsiPaketTampil[] {
+  return items.map((item) => {
+    const product = productOf(item.productId)
+    const variant = item.variantId ? variantOf(item.variantId) : undefined
+    const unitPrice = !product ? null : item.variantId ? (variant ? variant.price : null) : product.price
+    return {
+      key: paketItemKey(item),
+      productId: item.productId,
+      ...(item.variantId ? { variantId: item.variantId } : {}),
+      name: product?.name ?? 'Produk',
+      ...(variant?.name ? { variantName: variant.name } : {}),
+      imageUrl: product?.imageUrl ?? '',
+      quantity: item.quantity,
+      unitPrice,
+      linkable: Boolean(product && !product.archived),
+    }
+  })
+}
+
+// "Total harga satuan Rp X · Hemat Rp Y": jumlah harga satuan isi × jumlah dibanding harga paket.
+// null bila tak ada yang dihemat, isi kosong, atau ada harga isi yang tak diketahui — baris hemat
+// tak ditampilkan sama sekali daripada menampilkan angka setengah benar.
+export function hitungHematPaket(
+  isi: readonly { unitPrice: number | null; quantity: number }[],
+  paketPrice: number,
+): { totalSatuan: number; hemat: number } | null {
+  if (isi.length === 0) return null
+  let totalSatuan = 0
+  for (const i of isi) {
+    if (i.unitPrice === null || !Number.isFinite(i.unitPrice)) return null
+    totalSatuan += i.unitPrice * i.quantity
+  }
+  const hemat = totalSatuan - paketPrice
+  return hemat > 0 ? { totalSatuan, hemat } : null
+}
+
+// Label isi paket untuk Detail Pesanan OMS, di-resolve server dari potret (order_items.komponen_paket).
+// Kunci peta = paketItemKey(komponen).
+export type KomponenLabel = { name: string; variantName?: string; sku?: string }
+
+// Satu baris daftar kemas gudang: isi paket × jumlah baris pesanan.
+export type BarisKemasPaket = { key: string; name: string; variantName?: string; sku?: string; quantity: number }
+
+// Potret isi per SATU paket → baris kemas untuk `lineQty` paket. Komponen tanpa label (produknya
+// sudah dihapus) tetap muncul sebagai "Produk" supaya jumlah barang yang dikemas tak berkurang diam-diam.
+export function barisKemasPaket(
+  komponen: readonly PaketItem[],
+  lineQty: number,
+  labels?: Readonly<Record<string, KomponenLabel>>,
+): BarisKemasPaket[] {
+  const kali = Math.max(0, Math.floor(lineQty))
+  return komponen.map((k) => {
+    const key = paketItemKey(k)
+    const label = labels?.[key]
+    return {
+      key,
+      name: label?.name ?? 'Produk',
+      ...(label?.variantName ? { variantName: label.variantName } : {}),
+      ...(label?.sku ? { sku: label.sku } : {}),
+      quantity: k.quantity * kali,
+    }
+  })
+}

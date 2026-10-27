@@ -8,6 +8,7 @@
 import { useState } from 'react'
 import { X, Loader2, Package, AlertTriangle, Truck, Tag } from 'lucide-react'
 import { formatRupiah } from '@/lib/format'
+import { barisKemasPaket } from '@/lib/paket'
 import { nextStatuses, isFinalStatus } from '@/lib/order-status-machine'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
@@ -264,18 +265,39 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
                 <li className="px-3 py-3 text-sm text-gray-400">Tidak ada item.</li>
               ) : (
                 order.items.map((item, i) => (
-                  <li key={`${item.productId}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Package className="h-4 w-4 shrink-0 text-gray-300" />
-                      <span className="truncate text-gray-700">{item.name}</span>
-                      <span className="shrink-0 text-gray-400">×{item.quantity}</span>
-                      {item.isPromoItem && (
-                        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                          Hadiah
-                        </span>
-                      )}
-                    </span>
-                    <span className="shrink-0 font-medium text-gray-900">{formatRupiah(item.price * item.quantity)}</span>
+                  <li key={`${item.productId}-${i}`} className="px-3 py-2.5 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Package className="h-4 w-4 shrink-0 text-gray-300" />
+                        <span className="truncate text-gray-700">{item.name}</span>
+                        <span className="shrink-0 text-gray-400">×{item.quantity}</span>
+                        {item.isPromoItem && (
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                            Hadiah
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-medium text-gray-900">{formatRupiah(item.price * item.quantity)}</span>
+                    </div>
+                    {/* Produk paket: isi yang harus dikemas gudang, dari potret saat checkout
+                        (jumlah per paket × jumlah baris ini) — bukan isi paket saat ini. */}
+                    {item.komponenPaket && item.komponenPaket.length > 0 && (
+                      <div className="mt-1.5 ml-6 rounded-md bg-gray-50 px-2.5 py-1.5">
+                        <p className="text-xs font-medium text-gray-500">Isi paket:</p>
+                        <ul className="mt-0.5 space-y-0.5">
+                          {barisKemasPaket(item.komponenPaket, item.quantity, item.komponenLabels).map((k) => (
+                            <li key={k.key} className="flex gap-1.5 text-xs text-gray-600">
+                              <span className="shrink-0 font-semibold text-gray-800">{k.quantity}×</span>
+                              <span className="min-w-0">
+                                {k.name}
+                                {k.variantName ? ` — ${k.variantName}` : ''}
+                                {k.sku && <span className="text-gray-400"> ({k.sku})</span>}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </li>
                 ))
               )}

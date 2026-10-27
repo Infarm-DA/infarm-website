@@ -25,7 +25,7 @@ import {
 import type { RevenueOrderRow } from '@/lib/dashboard-revenue'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { parseAppliedPromos } from '@/lib/applied-promos'
-import { parseKomponenSnapshot } from '@/lib/paket'
+import { paketItemKey, parseKomponenSnapshot, type KomponenLabel } from '@/lib/paket'
 import { providerOfOrder } from '@/lib/payment-provider'
 import type { OmsSearchResult } from '@/types/oms-search'
 import type {
@@ -297,6 +297,28 @@ async function resolveVariantNames(
   return map
 }
 
+// Nama/foto/SKU produk + nama/SKU varian untuk sekumpulan baris order_items — TERMASUK isi paket
+// dari potret komponen_paket, supaya Detail Pesanan OMS bisa menampilkan "Isi paket" (nama + SKU)
+// tanpa query tambahan per baris. Tetap dua query (produk, varian) berapa pun jumlah barisnya.
+async function resolveItemInfo(
+  supabase: ReturnType<typeof createAdminClient>,
+  itemRows: OrderItemRow[],
+): Promise<{ info: Map<string, ResolvedProduct>; variantInfo: Map<string, ResolvedVariant> }> {
+  const productIds = itemRows.map((r) => r.product_id)
+  const variantIds: (string | null | undefined)[] = itemRows.map((r) => r.variant_id)
+  for (const r of itemRows) {
+    for (const k of parseKomponenSnapshot(r.komponen_paket) ?? []) {
+      productIds.push(k.productId)
+      if (k.variantId) variantIds.push(k.variantId)
+    }
+  }
+  const [info, variantInfo] = await Promise.all([
+    resolveProductInfo(supabase, productIds),
+    resolveVariantNames(supabase, variantIds),
+  ])
+  return { info, variantInfo }
+}
+
 // Mengubah baris order_items → OrderItem (nama & foto di-resolve dari peta produk; nama varian dari peta varian).
 function itemRowToItem(
   row: OrderItemRow,
@@ -316,7 +338,22 @@ function itemRowToItem(
   if (row.promotion_id) item.promotionId = row.promotion_id
   if (row.combo_id) item.comboId = row.combo_id
   const komponen = parseKomponenSnapshot(row.komponen_paket)
-  if (komponen) item.komponenPaket = komponen
+  if (komponen) {
+    item.komponenPaket = komponen
+    // Label isi paket (nama terkini + SKU) — untuk daftar kemas di Detail Pesanan OMS.
+    const labels: Record<string, KomponenLabel> = {}
+    for (const k of komponen) {
+      const product = info.get(k.productId)
+      const variant = k.variantId ? variantInfo?.get(k.variantId) : undefined
+      const sku = variant?.sku ?? product?.sku
+      labels[paketItemKey(k)] = {
+        name: product?.name ?? 'Produk',
+        ...(variant?.name ? { variantName: variant.name } : {}),
+        ...(sku ? { sku } : {}),
+      }
+    }
+    item.komponenLabels = labels
+  }
   if (row.variant_id) {
     item.variantId = row.variant_id
     const variant = variantInfo?.get(row.variant_id)
@@ -527,8 +564,7 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
   // Ambil items & resolve produk (sama seperti readOrders)
   const itemRows = await readOrderItemRows(supabase, rows.map((r) => r.id))
 
-  const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
-  const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
+  const { info, variantInfo } = await resolveItemInfo(supabase, itemRows)
   const itemsByOrder = new Map<string, OrderItem[]>()
   for (const ir of itemRows) {
     const list = itemsByOrder.get(ir.order_id) ?? []
@@ -560,8 +596,7 @@ export async function readOrders(): Promise<Order[]> {
   // Ambil semua item untuk order-order ini dalam satu query, lalu kelompokkan
   const itemRows = await readOrderItemRows(supabase, rows.map((r) => r.id))
 
-  const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
-  const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
+  const { info, variantInfo } = await resolveItemInfo(supabase, itemRows)
   const itemsByOrder = new Map<string, OrderItem[]>()
   for (const ir of itemRows) {
     const list = itemsByOrder.get(ir.order_id) ?? []
@@ -656,8 +691,7 @@ export async function getOrderByOrderId(orderId: string): Promise<Order | null> 
 
   const row = data as OrderRow
   const itemRows = await readOrderItemRows(supabase, [row.id])
-  const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
-  const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
+  const { info, variantInfo } = await resolveItemInfo(supabase, itemRows)
   // Nama gudang ikut di-resolve: modal detail pesanan OMS memakai objek Order yang sama.
   const warehouseNames = await resolveWarehouseNames([row])
 
@@ -933,8 +967,7 @@ async function readOrdersByColumn(
 
   // Ambil item semua order tsekaligus lalu kelompokkan (sama pola readOrders)
   const itemRows = await readOrderItemRows(supabase, rows.map((r) => r.id))
-  const info = await resolveProductInfo(supabase, itemRows.map((r) => r.product_id))
-  const variantInfo = await resolveVariantNames(supabase, itemRows.map((r) => r.variant_id))
+  const { info, variantInfo } = await resolveItemInfo(supabase, itemRows)
   const itemsByOrder = new Map<string, OrderItem[]>()
   for (const ir of itemRows) {
     const list = itemsByOrder.get(ir.order_id) ?? []

@@ -21,6 +21,20 @@ sendiri) yang **tidak punya stok sendiri**. Isinya 1+ produk lain. Berbeda dari 
 - Stok paket tak bisa diedit: Kelola Stok, impor CSV, dan stok menipis melewati produk paket.
   Produk paket tak bisa diberi varian; produk yang dipakai sebagai isi (tanpa varian) juga tidak.
 
+## Tampilan
+
+- **Halaman produk paket** (`/produk/<id paket>`): seksi "Isi Paket" di antara info harga dan
+  Deskripsi Produk — foto, nama (+ varian), "× jumlah", tautan ke halaman isi (kecuali isi yang
+  diarsipkan). Di bawahnya "Total harga satuan Rp X · Hemat Rp Y" bila Σ harga jual isi × jumlah
+  (varian → harga varian) lebih mahal dari harga paket; tidak lebih mahal → baris hemat tak tampil.
+  Komponen: `src/components/product/IsiPaket.tsx`; aturan: `susunIsiPaket` & `hitungHematPaket`.
+  Produk biasa tak berubah dan tak menambah query.
+- **OMS → Pesanan → Detail Pesanan** (juga dari pencarian cepat): di bawah baris paket ada daftar
+  "Isi paket:" dari potret `komponen_paket`, jumlah = per paket × jumlah baris, dengan SKU — untuk
+  mengemas di gudang. Nama/SKU di-resolve server (`resolveItemInfo` di `mock-db/orders.ts`,
+  field `OrderItem.komponenLabels`); aturan: `barisKemasPaket`. Belum ada tampilan cetak/packing
+  list terpisah di OMS.
+
 ## Urutan rilis
 
 1. Jalankan `supabase/migrations/20261027120000_produk_paket.sql` di **Supabase PREVIEW**, cek kueri
@@ -39,6 +53,8 @@ Kode juga aman bila migration belum jalan: tabel tak ada dibaca sebagai "tak ada
       Stok & berat paket tampil otomatis, "dibatasi oleh <SKU>" benar. Simpan berhasil.
 - [ ] Isi kosong / jumlah 0 / produk bervarian tanpa varian / produk paket sebagai isi → ditolak.
 - [ ] Katalog & halaman produk paket menampilkan stok turunan; isi diarsipkan → paket stok 0.
+- [ ] Halaman produk paket: seksi "Isi Paket" benar (varian, jumlah, tautan), "Hemat" sesuai harga.
+- [ ] Detail Pesanan OMS untuk pesanan paket ×2: "Isi paket:" menampilkan jumlah ×2 dan SKU isi.
 - [ ] Checkout paket ×2: stok isi berkurang sesuai jumlah × 2 (Kelola Stok & riwayat mutasi),
       `order_items` satu baris dengan `komponen_paket` terisi, ongkir memakai berat paket.
 - [ ] Checkout melebihi stok isi → "Stok produk <nama paket> tidak mencukupi".

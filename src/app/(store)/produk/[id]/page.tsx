@@ -1,6 +1,6 @@
 // src/app/(store)/produk/[id]/page.tsx
 // Halaman Detail Produk dinamis. Header (AppBar) sudah disediakan oleh layout (store).
-// Merakit: slider foto, info utama, kombo hemat, deskripsi, "baru dilihat", ulasan, dan bilah aksi bawah.
+// Merakit: slider foto, info utama, isi paket (khusus produk paket), kombo hemat, deskripsi, "baru dilihat", ulasan, dan bilah aksi bawah.
 // Server Component — produk OMS dibaca dari Supabase; produk dummy lama dipakai sebagai fallback.
 
 import type { Metadata } from 'next'
@@ -26,7 +26,9 @@ import {
   getCachedRatingSummary,
   getCachedSalesCountByProduct,
   getCachedVariantsByProduct,
+  getCachedVariantsByIds,
 } from '@/lib/mock-db/cached-reads'
+import { susunIsiPaket } from '@/lib/paket'
 import type { StoredProduct, ProductDetail, ProductReview } from '@/types/product'
 import { comboShowsOnProduct } from '@/types/combo'
 import ProductImageSlider from '@/components/product/ProductImageSlider'
@@ -34,6 +36,7 @@ import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import ProductInfo from '@/components/product/ProductInfo'
 import VariantSelector from '@/components/product/VariantSelector'
 import BundleOffer from '@/components/product/BundleOffer'
+import IsiPaket from '@/components/product/IsiPaket'
 import ProductDescription from '@/components/product/ProductDescription'
 import RecentlyViewed from '@/components/product/RecentlyViewed'
 import ProductReviews from '@/components/product/ProductReviews'
@@ -113,11 +116,17 @@ export default async function ProductDetailPage({
   // ada stok. Cross-sell sengaja satu arah (lihat comboShowsOnProduct): paket "A + B" tayang di
   // halaman A saja, sehingga B bebas disandingkan produk lain di paket tersendiri.
   // Varian produk (opsional): kosong bila produk tak bervarian → tampil seperti biasa.
-  const [allCombos, allProducts, salesCounts, variants] = await Promise.all([
+  // Produk PAKET: isinya (dari applyEffectiveStock) dilengkapi nama/foto/harga. Produk isi diambil
+  // dari daftar produk yang memang sudah dibaca di bawah (termasuk yang diarsipkan); varian isi
+  // dibaca SEKALI untuk semua id varian. Produk biasa → tak ada query tambahan.
+  const paketItems = stored && !stored.archived && stored.isPaket ? (stored.paketItems ?? []) : []
+  const paketVariantIds = paketItems.map((i) => i.variantId).filter((v): v is string => Boolean(v))
+  const [allCombos, allProducts, salesCounts, variants, paketVariants] = await Promise.all([
     getCachedCombos(),
     getCachedProducts(),
     getCachedSalesCountByProduct(),
     getCachedVariantsByProduct(product.id),
+    getCachedVariantsByIds(paketVariantIds),
   ])
   const hasVariants = variants.length > 0
   const soldCount = salesCounts[product.id] ?? 0
@@ -127,6 +136,21 @@ export default async function ProductDetailPage({
     stockById[p.id] = p.stock
     imageById[p.id] = p.imageUrl
   }
+  const isiPaket =
+    paketItems.length === 0
+      ? []
+      : (() => {
+          const productById = new Map(allProducts.map((p) => [p.id, p]))
+          const variantById = new Map(paketVariants.map((v) => [v.id, v]))
+          return susunIsiPaket(
+            paketItems,
+            (pid) => {
+              const p = productById.get(pid)
+              return p && { name: p.name, imageUrl: p.imageUrl, price: p.promoPrice, archived: Boolean(p.archived) }
+            },
+            (vid) => variantById.get(vid),
+          )
+        })()
   const productCombos = allCombos.filter(
     (c) =>
       c.isActive &&
@@ -161,6 +185,13 @@ export default async function ProductDetailPage({
               <ProductInfo product={product} soldCount={soldCount} showPrice={!hasVariants} />
               {hasVariants && <VariantSelector productId={product.id} variants={variants} />}
             </div>
+
+            {/* 4a — Isi paket (hanya produk paket): daftar isi + hemat dibanding beli satuan */}
+            {isiPaket.length > 0 && (
+              <div className="lg:overflow-hidden lg:rounded-xl">
+                <IsiPaket isi={isiPaket} paketPrice={product.promoPrice} />
+              </div>
+            )}
 
             {/* 5 — Deskripsi / spesifikasi produk (di bawah info, kolom kanan desktop) */}
             <div className="lg:overflow-hidden lg:rounded-xl">

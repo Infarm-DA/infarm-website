@@ -4,7 +4,7 @@
 // memakai kolom Bahasa Indonesia + enum English (PENDING/PAID/...) yang dipetakan di
 // src/lib/mock-db/orders.ts. UI tidak perlu tahu skema DB — cukup tipe ini.
 
-import type { PaketItem } from '@/lib/paket'
+import type { KomponenLabel, PaketItem } from '@/lib/paket'
 
 // Satu baris item produk di dalam sebuah pesanan
 export type OrderItem = {
@@ -22,6 +22,8 @@ export type OrderItem = {
   // Potret isi paket per SATU paket (order_items.komponen_paket), disimpan RPC saat pesanan dibuat.
   // Hanya baris produk paket; dipakai mengembalikan stok komponen saat pesanan batal.
   komponenPaket?: PaketItem[]
+  // Nama/varian/SKU tiap isi paket (kunci = paketItemKey), di-resolve saat baca — daftar kemas OMS.
+  komponenLabels?: Record<string, KomponenLabel>
 }
 
 // Status pembayaran pesanan (app-facing). DB: PENDING→Menunggu, PAID→Lunas, FAILED→Gagal.
