@@ -6,6 +6,7 @@ import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { saveProduct } from '@/lib/mock-db/products'
+import { paketItemLabels, parseAndValidatePaket } from '@/lib/mock-db/paket'
 import { parseStockPerWarehouse, writeStockPerWarehouse } from '@/lib/warehouse'
 import { recordAdminStockChanges } from '@/lib/stock-audit'
 import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
@@ -32,7 +33,10 @@ const VALID_CATEGORIES = PRODUCT_CATEGORIES.map((c) => c.slug) as string[]
 
 // Validasi payload di server (jangan percaya input client). Kembalikan pesan error atau null.
 // Aturan sama dengan client (src/lib/product-validation.ts) — pertahanan berlapis.
-function validatePayload(body: unknown): { input: CreateProductInput } | { error: string } {
+//
+// `isPaket`: produk paket tak punya stok sendiri dan beratnya dihitung dari isinya, jadi stok & berat
+// tak diwajibkan (nilainya diabaikan saveProduct). Isi paketnya divalidasi terpisah.
+function validatePayload(body: unknown, isPaket = false): { input: CreateProductInput } | { error: string } {
   if (typeof body !== 'object' || body === null) return { error: 'Body tidak valid.' }
   const b = body as Record<string, unknown>
 
@@ -56,7 +60,7 @@ function validatePayload(body: unknown): { input: CreateProductInput } | { error
   const origErr = validateOriginalPrice(originalPrice ?? '', typeof b.price === 'number' ? b.price : '')
   if (origErr) return { error: origErr }
 
-  const stockErr = validateStock(typeof b.stock === 'number' ? b.stock : '')
+  const stockErr = isPaket ? undefined : validateStock(typeof b.stock === 'number' ? b.stock : '')
   if (stockErr) return { error: stockErr }
 
   // Minimum pembelian: opsional di payload (produk lama/klien lama) → default 1 = tanpa batasan
@@ -66,7 +70,7 @@ function validatePayload(body: unknown): { input: CreateProductInput } | { error
 
   // Berat (gram): WAJIB untuk produk baru — tak ada alasan produk baru lahir tanpa berat, dan
   // membiarkannya kosong berarti buyer dikutip ongkir dari berat cadangan, bukan berat sebenarnya.
-  const beratErr = validateBerat(typeof b.berat === 'number' ? b.berat : '')
+  const beratErr = isPaket ? undefined : validateBerat(typeof b.berat === 'number' ? b.berat : '')
   if (beratErr) return { error: beratErr }
 
   if (typeof b.description !== 'string') return { error: 'Deskripsi wajib diisi.' }
@@ -88,9 +92,9 @@ function validatePayload(body: unknown): { input: CreateProductInput } | { error
       category: b.category as ProductCategory,
       price: b.price as number,
       originalPrice,
-      stock: b.stock as number,
+      stock: isPaket ? 0 : (b.stock as number),
       minOrderQty,
-      berat: b.berat as number,
+      berat: isPaket ? undefined : (b.berat as number),
       description: (b.description as string).trim(),
       imageUrl: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
       images: b.images as string[],
@@ -111,9 +115,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Body bukan JSON yang valid.' }, { status: 400 })
   }
 
-  const result = validatePayload(body)
+  // Produk paket = `paketItems` dikirim (toggle "Produk paket" di form OMS).
+  const paketRaw = (body as Record<string, unknown> | null)?.paketItems
+  const isPaket = paketRaw !== undefined && paketRaw !== null
+
+  const result = validatePayload(body, isPaket)
   if ('error' in result) {
     return NextResponse.json({ error: result.error }, { status: 422 })
+  }
+
+  // Isi paket: bentuk + aturan (tak kosong, jumlah bulat ≥ 1, tak ganda, tak bersarang, varian wajib
+  // untuk produk bervarian). Database menjaga aturan struktural yang sama lewat trigger.
+  let paket: Awaited<ReturnType<typeof parseAndValidatePaket>> | undefined
+  if (isPaket) {
+    paket = await parseAndValidatePaket(paketRaw)
+    if ('error' in paket) return NextResponse.json({ error: paket.error }, { status: 422 })
+    result.input.paketItems = paket.items
   }
 
   // Tipe, ukuran, dan ISI tiap gambar diperiksa di server (menutup SEC-019). validatePayload di
@@ -129,10 +146,23 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: perWarehouse.error }, { status: 422 })
   }
 
-  const saved = await saveProduct(result.input)
+  let saved: Awaited<ReturnType<typeof saveProduct>>
+  try {
+    saved = await saveProduct(result.input)
+  } catch (e) {
+    if (!isPaket) throw e
+    // Isi paket ditolak database (mis. trigger cek_komponen_paket) — produknya sudah dihapus lagi
+    // oleh saveProduct, jadi aman diulang.
+    console.error('Gagal menyimpan produk paket:', e)
+    return NextResponse.json(
+      { error: 'Gagal menyimpan isi paket. Periksa isinya lalu coba lagi.' },
+      { status: 500 },
+    )
+  }
 
   // saveProduct sudah menaruh `stock` ke gudang default; rincian per gudang menimpanya bila ada.
-  if (perWarehouse.entries && perWarehouse.entries.length > 0) {
+  // Produk paket tak punya stok sendiri → rincian per gudang diabaikan.
+  if (!isPaket && perWarehouse.entries && perWarehouse.entries.length > 0) {
     await writeStockPerWarehouse(saved.id, perWarehouse.entries)
 
     // Stok AWAL produk baru ikut dicatat ke riwayat: tanpa ini, baris pertama riwayat sebuah produk
@@ -159,9 +189,13 @@ export async function POST(request: Request) {
       sku: result.input.sku,
       category: result.input.category,
       price: result.input.price,
-      stock: result.input.stock,
-      berat: result.input.berat,
-      ...(perWarehouse.entries?.length ? { stokPerGudang: perWarehouse.entries } : {}),
+      ...(paket && 'items' in paket
+        ? { isiPaket: paketItemLabels(paket.items, paket.info), berat: saved.berat ?? null }
+        : {
+            stock: result.input.stock,
+            berat: result.input.berat,
+            ...(perWarehouse.entries?.length ? { stokPerGudang: perWarehouse.entries } : {}),
+          }),
     },
   })
 

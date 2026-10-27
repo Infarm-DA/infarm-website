@@ -48,6 +48,7 @@ file di awal sesi sehingga tak menghemat context sama sekali.
 |---|---|---|
 | [docs/warehouse.md](docs/warehouse.md) | Gudang cabang, stok per gudang, Kelola Stok, Riwayat Mutasi, filter gudang di Pesanan | Menyentuh stok, ongkir, gudang, atau halaman Pesanan OMS |
 | [docs/oms-dashboard.md](docs/oms-dashboard.md) | Header OMS (notifikasi & pengaturan), Revenue Dashboard, tabel/filter Produk, validasi form produk, foto multi, harga coret, produk terlaris | Mengerjakan halaman `/oms/dashboard/*` |
+| [docs/impor-harga.md](docs/impor-harga.md) | Skrip `npm run impor-harga`: template CSV harga massal, aturan isian, simpan, penyegaran cache via `/api/revalidate/products` | Mengubah harga massal, skrip impor, atau route revalidate |
 | [docs/storefront-pages.md](docs/storefront-pages.md) | AppBar & search, katalog, detail produk, legal, maintenance, floating WhatsApp, recently viewed, skala z-index | Mengerjakan halaman publik / elemen mengambang |
 | [docs/checkout-flow.md](docs/checkout-flow.md) | Alur end-to-end, skema `orders`, promo & combo, minimum pembelian, Mengantar, validasi checkout, pembatalan & layanan by no. telepon, email konfirmasi | Menyentuh keranjang, checkout, order, promo, atau ongkir |
 | [docs/design-system.md](docs/design-system.md) | Palet warna brand, token Tailwind, tipografi | Menyentuh tampilan apa pun |
@@ -1023,6 +1024,12 @@ MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments
                                  # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
                                  #   https://shop.infarm.co.id/api/webhooks/midtrans
+                                 # Deployment PREVIEW (VERCEL_ENV=preview, kunci sandbox) mengirim header
+                                 # X-Override-Notification = <preview>/api/webhooks/midtrans per transaksi
+                                 # (lib/midtrans/snap.ts previewNotificationUrl), jadi notifikasi pesanan
+                                 # preview masuk ke preview itu sendiri, bukan ke production. Preview
+                                 # dilindungi Vercel Authentication → aktifkan "Protection Bypass for
+                                 # Automation" (VERCEL_AUTOMATION_BYPASS_SECRET otomatis ikut di URL).
 ```
 
 > **Metode bayar yang dipakai (keputusan pemilik 2026-10-21, menggantikan keputusan 2026-10-20):**

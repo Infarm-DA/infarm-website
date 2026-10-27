@@ -20,6 +20,12 @@ import OmsHeader from '@/components/oms/OmsHeader'
 import DateRangePicker from '@/components/oms/DateRangePicker'
 import VariantManagerModal from '@/components/oms/VariantManagerModal'
 import ProductImagePreview from '@/components/oms/ProductImagePreview'
+import PaketComposer, {
+  paketDraftToPayload,
+  type PaketComposerStatus,
+  type PaketDraftItem,
+} from '@/components/oms/PaketComposer'
+import type { PaketItem } from '@/lib/paket'
 import { PRODUCT_CATEGORIES, getCategoryLabel } from '@/lib/data/categories'
 import {
   validateName,
@@ -41,6 +47,7 @@ import {
   MAX_PRODUCT_IMAGES,
 } from '@/lib/product-validation'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
+import NumberedPagination from '@/components/oms/NumberedPagination'
 import type { ProductCategory, StoredProduct } from '@/types/product'
 import { DEFAULT_LOW_STOCK_PERCENT, type LowStockCell } from '@/lib/low-stock'
 
@@ -62,6 +69,8 @@ type Product = {
   images?: string[] // galeri foto (maks MAX_PRODUCT_IMAGES)
   archived: boolean // true = disembunyikan dari ecommerce, tetap ada di OMS
   createdAt?: string // ISO date dari DB; bila kosong, baris tersaring keluar saat filter tanggal aktif
+  isPaket?: boolean // produk paket: stok turunan dari isinya, berat dihitung dari isinya
+  paketItems?: PaketItem[]
 }
 
 // Bentuk data form pada modal edit
@@ -145,6 +154,8 @@ function mapStored(p: StoredProduct): Product {
     images: p.images,
     archived: p.archived ?? false,
     createdAt: p.createdAt,
+    isPaket: p.isPaket,
+    paketItems: p.paketItems,
   }
 }
 
@@ -206,6 +217,9 @@ function ProductsContent() {
   // Gudang → Kelola Stok (satu tempat, tercatat di riwayat mutasi), jadi tak ada state stok di sini.
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
+  // Isi paket di modal edit. null = produk satuan; array = produk paket (stok & berat dari isinya).
+  const [editPaket, setEditPaket] = useState<PaketDraftItem[] | null>(null)
+  const [editPaketStatus, setEditPaketStatus] = useState<PaketComposerStatus>({ error: null, stock: 0 })
 
   // Modal Hapus
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
@@ -558,6 +572,7 @@ function ProductsContent() {
     setEditTarget(product)
     setEditError(null)
     setEditSkuDuplicate(false)
+    setEditPaket(product.isPaket ? (product.paketItems ?? []).map((i) => ({ ...i })) : null)
     // Galeri untuk diedit: pakai images bila ada, fallback ke foto utama tunggal
     const gallery =
       product.images && product.images.length > 0
@@ -586,6 +601,7 @@ function ProductsContent() {
   function closeEdit() {
     setEditTarget(null)
     setForm(null)
+    setEditPaket(null)
     setEditError(null)
     setEditSkuDuplicate(false)
   }
@@ -601,11 +617,19 @@ function ProductsContent() {
       price: validatePrice(form.price),
       originalPrice: validateOriginalPrice(form.originalPrice, form.price),
       minOrderQty: validateMinOrderQty(form.minOrderQty),
-      berat: validateBerat(form.berat),
+      // Produk paket: berat dihitung dari isinya, tak diketik.
+      berat: editPaket ? undefined : validateBerat(form.berat),
       description: validateDescription(form.description),
       images: validateImages(form.images.length),
     }
-  }, [form])
+  }, [form, editPaket])
+
+  // Paket: isinya wajib lengkap & sah (validatePaketComposition di PaketComposer).
+  const editPaketError = editPaket
+    ? editPaket.length === 0
+      ? 'Isi paket minimal 1 produk.'
+      : editPaketStatus.error
+    : null
 
   // SKU error gabungan (format lalu duplikat) + status valid keseluruhan modal
   const editSkuError = editErrors.sku ?? (editSkuDuplicate ? 'SKU sudah digunakan produk lain' : undefined)
@@ -619,7 +643,8 @@ function ProductsContent() {
     !editErrors.minOrderQty &&
     !editErrors.berat &&
     !editErrors.description &&
-    !editErrors.images
+    !editErrors.images &&
+    !editPaketError
 
   // Cek duplikat SKU saat onBlur (kecualikan produk yang sedang diedit)
   async function checkEditSku() {
@@ -686,7 +711,8 @@ function ProductsContent() {
       editErrors.price ??
       editErrors.originalPrice ??
       editErrors.description ??
-      editErrors.images
+      editErrors.images ??
+      editPaketError
     if (firstError) {
       setEditError(firstError)
       return
@@ -711,13 +737,20 @@ function ProductsContent() {
           // (satu-satunya jalur = POST /api/warehouses/stock/set dari halaman Kelola Stok).
           // Tanpa field itu, /api/products/update membiarkan stok apa adanya.
           minOrderQty: Number(form.minOrderQty) || 1,
-          berat: Number(form.berat),
+          // Produk paket: isi dikirim, berat TIDAK (server menghitungnya dari isi).
+          ...(editPaket ? { paketItems: paketDraftToPayload(editPaket) } : { berat: Number(form.berat) }),
           description: form.description.trim(),
           imageUrl: form.images[0],
           images: form.images,
         }),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        // Pesan server (mis. isi paket ditolak) lebih berguna daripada pesan umum.
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        setEditError(data.error ?? 'Gagal menyimpan perubahan. Coba lagi.')
+        setSaving(false)
+        return
+      }
       const { product } = (await res.json()) as { product: StoredProduct }
       const mapped = mapStored(product)
       setProducts((prev) => prev.map((p) => (p.id === mapped.id ? mapped : p)))
@@ -1194,6 +1227,14 @@ function ProductsContent() {
                           >
                             {product.name}
                           </span>
+                          {product.isPaket && (
+                            <span
+                              title="Produk paket — stok mengikuti isinya"
+                              className="mr-1 mt-1 inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700"
+                            >
+                              Paket
+                            </span>
+                          )}
                           {product.archived && (
                             <span className="mt-1 inline-flex rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
                               Diarsipkan
@@ -1271,13 +1312,13 @@ function ProductsContent() {
                         >
                           <PencilIcon />
                         </button>
-                        {/* Kelola varian */}
+                        {/* Kelola varian — tidak untuk produk paket (paket tak punya varian) */}
                         <button
                           type="button"
                           onClick={() => setVariantTarget(product)}
                           aria-label={`Kelola varian ${product.name}`}
                           title={`Kelola varian${summaries[product.id] ? ` (${summaries[product.id].count} varian)` : ''}`}
-                          className="relative inline-flex items-center rounded-lg border border-emerald-200 bg-white p-2 text-emerald-700 transition hover:bg-emerald-50"
+                          className={`relative items-center rounded-lg border border-emerald-200 bg-white p-2 text-emerald-700 transition hover:bg-emerald-50 ${product.isPaket ? 'hidden' : 'inline-flex'}`}
                         >
                           <LayersIcon />
                           {summaries[product.id] && (
@@ -1342,28 +1383,13 @@ function ProductsContent() {
             </table>
           </div>
 
-          {/* Paginasi (client-side atas hasil filter) */}
+          {/* Paginasi bernomor (client-side atas hasil filter) — tampilan sama dengan halaman Pesanan */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-5 py-3">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setPage(currentPage - 1)}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Sebelumnya
-              </button>
-              <span className="text-xs text-gray-500">
-                Halaman {currentPage} dari {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => setPage(currentPage + 1)}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Berikutnya
-              </button>
+            <div className="flex flex-col gap-3 border-t border-gray-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-gray-400">
+                Menampilkan {pageProducts.length} dari {filtered.length} produk
+              </p>
+              <NumberedPagination page={currentPage} totalPages={totalPages} onChange={setPage} />
             </div>
           )}
         </section>
@@ -1511,6 +1537,7 @@ function ProductsContent() {
               {/* Stok TIDAK bisa diubah dari sini. Satu-satunya tempat mengedit stok adalah
                   halaman Gudang → Kelola Stok, supaya setiap perubahan punya konteks gudang dan
                   tercatat di riwayat mutasi. Di sini hanya ringkasan read-only. */}
+              {!editPaket && (
               <EditField label="Sisa Stok (pcs)">
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
                   <div className="min-w-0">
@@ -1530,13 +1557,16 @@ function ProductsContent() {
                   </Link>
                 </div>
               </EditField>
+              )}
               <EditField label="Minimal Pembelian (pcs)">
                 <input type="text" inputMode="numeric" value={form.minOrderQty} onChange={(e) => { const d = e.target.value.replace(/\D/g, ''); setForm({ ...form, minOrderQty: d === '' ? '' : Number(d) }) }} placeholder="1" className={modalInput(!!editErrors.minOrderQty)} aria-invalid={!!editErrors.minOrderQty} />
                 {editErrors.minOrderQty
                   ? <p className="mt-1 text-xs font-medium text-red-600">{editErrors.minOrderQty}</p>
                   : <p className="mt-1 text-xs text-gray-400">1 = pembeli boleh beli satuan.</p>}
               </EditField>
-              {/* Berat — dasar perhitungan ongkir. Produk lama masih kosong sampai admin mengisinya. */}
+              {/* Berat — dasar perhitungan ongkir. Produk lama masih kosong sampai admin mengisinya.
+                  Produk paket: berat dihitung dari isinya (lihat bagian Isi Paket). */}
+              {!editPaket && (
               <EditField label="Berat (gram)">
                 <input type="text" inputMode="numeric" value={form.berat} onChange={(e) => { const d = e.target.value.replace(/\D/g, ''); setForm({ ...form, berat: d === '' ? '' : Number(d) }) }} placeholder="Contoh: 500" className={modalInput(!!editErrors.berat)} aria-invalid={!!editErrors.berat} />
                 {editErrors.berat
@@ -1547,6 +1577,39 @@ function ProductsContent() {
                         : 'Berat 1 pcs. Dipakai menghitung ongkir.'}
                     </p>}
               </EditField>
+              )}
+            </div>
+
+            {/* Jenis produk & isi paket. Produk satuan bisa dijadikan paket (bila tak bervarian);
+                paket tak bisa dikembalikan menjadi produk satuan dari sini. */}
+            <div className="mt-4">
+              {editTarget.isPaket ? (
+                <p className="text-sm font-semibold text-gray-700">Isi Paket</p>
+              ) : (
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={editPaket !== null}
+                    disabled={Boolean(summaries[editTarget.id])}
+                    onChange={(e) => setEditPaket(e.target.checked ? [] : null)}
+                    className="h-4 w-4 accent-emerald-700"
+                  />
+                  Jadikan produk paket
+                  {summaries[editTarget.id] && (
+                    <span className="text-xs text-gray-400">(produk bervarian tidak bisa dijadikan paket)</span>
+                  )}
+                </label>
+              )}
+              {editPaket && (
+                <div className="mt-3">
+                  <PaketComposer
+                    value={editPaket}
+                    onChange={setEditPaket}
+                    onStatusChange={setEditPaketStatus}
+                    excludeProductId={editTarget.id}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Peringatan harga kecil — non-blocking, sama dengan form tambah produk */}

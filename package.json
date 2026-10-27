@@ -11,7 +11,8 @@
     "test": "playwright test",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
-    "impor-produk": "tsx scripts/import-produk.ts"
+    "impor-produk": "tsx scripts/import-produk.ts",
+    "impor-harga": "tsx scripts/impor-harga.ts"
   },
   "dependencies": {
     "@headlessui/react": "^2.2.10",

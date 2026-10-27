@@ -106,7 +106,7 @@ export default function StockCsvImport({
         <a
           href="/api/warehouses/stock/template"
           className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm font-semibold text-gray-700 transition hover:border-emerald-500 hover:text-emerald-700"
-          title="Template kosong: tulis satu baris per produk × gudang, isi stok_akhir ATAU jumlah_masuk. SKU lihat di tabel di bawah."
+          title="Berisi semua SKU & stok saat ini (kolom stok_sekarang). Isi jumlah_masuk untuk barang datang — baris yang dibiarkan kosong tidak diubah. Koreksi stok (opname, rusak) ubah langsung di tabel."
         >
           <Download className="h-4 w-4" />
           Unduh template

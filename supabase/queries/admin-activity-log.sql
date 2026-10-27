@@ -7,7 +7,7 @@
 --   created_at   waktu aksi (UTC — query di bawah menampilkan WIB)
 --   admin_name   pelaku (salinan nama saat aksi; tetap ada walau akunnya dihapus)
 --   action       mis. order.status_update, refund.create, refund.xendit, shipment.cancel,
---                product.create/update/delete/bulk, review.create_manual/delete, setting.update,
+--                product.create/update/delete/bulk/price_import, review.create_manual/delete, setting.update,
 --                stock.update, auth.login/login_failed/logout
 --   entity_label sasaran yang mudah dibaca: nomor invoice, nama produk, nama pengaturan
 --   details      rincian (JSON): field yang berubah sebelum → sesudah, alasan, jumlah, dsb.

@@ -1,4 +1,4 @@
--- supabase/migrations/20261023120000_products_images_max12.sql
+-- supabase/migrations/20261023130000_products_images_max12.sql
 -- Galeri foto produk boleh sampai 12 foto (sebelumnya 9).
 --
 -- Slide KV benih tim sales sampai S10–S12 (impor 23 Okt 2026). Batas aplikasi sudah dinaikkan

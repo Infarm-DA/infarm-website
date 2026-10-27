@@ -16,8 +16,17 @@ import {
   productStockFrom,
   returnStockToWarehouse,
   writeEffectiveStock,
+  type EffectiveStockMaps,
 } from '@/lib/warehouse'
 import { isMissingFunction } from '@/lib/mock-db/warehouses'
+import { getVariantsByIds } from '@/lib/mock-db/variants'
+import { readPaketIdsUsingComponent, readPaketItems, replacePaketItems } from '@/lib/mock-db/paket'
+import {
+  bundleWeight,
+  deriveBundleStock,
+  orderItemsToStockItems,
+  type PaketItem,
+} from '@/lib/paket'
 import { IMAGE_MIME_EXT, validateImageValue } from '@/lib/product-image-validation'
 import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import { WEIGHT_GRAM_MAX, WEIGHT_GRAM_MIN } from '@/lib/shipping-weight'
@@ -195,16 +204,69 @@ export async function readProducts(): Promise<StoredProduct[]> {
 // Dipakai versi BATCH (satu query untuk semua produk) supaya tidak terjadi N+1 query.
 // Produk yang belum punya baris gudang tetap memakai nilai products.stock (fail-safe).
 // Produk bervarian → total stok semua varian (lihat productStockFrom).
+//
+// PRODUK PAKET: stoknya DITURUNKAN dari isinya (deriveBundleStock), bukan dibaca dari baris stok
+// miliknya sendiri. Isi paket & stok komponennya ikut dibaca dalam query batch yang sama — komponen
+// yang tak ada di `products` (mis. readProductsByIds hanya untuk paketnya) dibaca menyusul sekali.
 async function applyEffectiveStock(products: StoredProduct[]): Promise<StoredProduct[]> {
   if (products.length === 0) return products
-  const maps = await getEffectiveStockMaps(products.map((p) => p.id))
-  if (maps.byProduct.size === 0 && maps.variantTotalByProduct.size === 0) {
-    return products // tabel gudang belum di-migrate → pakai kolom lama
-  }
-  return products.map((p) => {
-    const effective = productStockFrom(maps, p.id)
-    return effective === undefined ? p : { ...p, stock: effective }
+  const paketMap = await readPaketItems(products.map((p) => p.id))
+  const componentIds = [...paketMap.values()].flatMap((items) => items.map((i) => i.productId))
+  const maps = await getEffectiveStockMaps([...new Set([...products.map((p) => p.id), ...componentIds])])
+
+  const withStock =
+    maps.byProduct.size === 0 && maps.variantTotalByProduct.size === 0
+      ? products // tabel gudang belum di-migrate → pakai kolom lama
+      : products.map((p) => {
+          const effective = productStockFrom(maps, p.id)
+          return effective === undefined ? p : { ...p, stock: effective }
+        })
+
+  if (paketMap.size === 0) return withStock
+  const stockOf = await componentStockResolver(withStock, paketMap, maps)
+  return withStock.map((p) => {
+    const items = paketMap.get(p.id)
+    if (!items) return p
+    return { ...p, isPaket: true, paketItems: items, stock: deriveBundleStock(items, stockOf).stock }
   })
+}
+
+// Penghitung stok efektif satu KOMPONEN paket: varian → baris gudang varian, cadangan kolom lama
+// product_variants.stok; produk → stok efektif produk, cadangan products.stock. Komponen arsip
+// atau tak ditemukan = 0 (paketnya ikut tak bisa dibeli).
+async function componentStockResolver(
+  known: StoredProduct[],
+  paketMap: Map<string, PaketItem[]>,
+  maps?: EffectiveStockMaps,
+): Promise<(item: PaketItem) => number> {
+  const allItems = [...paketMap.values()].flat()
+  const byId = new Map(known.map((p) => [p.id, p]))
+  const missing = [...new Set(allItems.map((i) => i.productId))].filter((id) => !byId.has(id))
+  const variantIds = [...new Set(allItems.map((i) => i.variantId).filter((v): v is string => Boolean(v)))]
+
+  const supabase = createAdminClient()
+  const [stockMaps, extraRows, variants] = await Promise.all([
+    maps ?? getEffectiveStockMaps([...new Set(allItems.map((i) => i.productId))]),
+    missing.length > 0
+      ? supabase.from('products').select('id, stock, archived').in('id', missing)
+      : Promise.resolve({ data: [] as { id: string; stock: number; archived: boolean }[] }),
+    getVariantsByIds(variantIds),
+  ])
+  const extra = new Map(
+    ((extraRows.data as { id: string; stock: number; archived: boolean }[] | null) ?? []).map((r) => [r.id, r]),
+  )
+
+  return (item) => {
+    const own = byId.get(item.productId)
+    const row = own ?? extra.get(item.productId)
+    if (!row || row.archived) return 0
+    if (item.variantId) {
+      return stockMaps.byVariant.get(item.variantId) ?? variants.get(item.variantId)?.stock ?? 0
+    }
+    // Produk yang sudah ada di daftar `known` membawa stok efektif yang sudah dihitung di atas.
+    if (own) return own.stock
+    return productStockFrom(stockMaps, item.productId) ?? row.stock ?? 0
+  }
 }
 
 // Membaca SEBAGIAN produk berdasarkan daftar id — bukan seluruh tabel.
@@ -269,6 +331,11 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
   const original =
     input.originalPrice !== undefined && input.originalPrice > promo ? input.originalPrice : promo
 
+  // Produk paket: tanpa stok sendiri (0, tak pernah dibaca) dan berat DIHITUNG dari isinya —
+  // berat & stok kiriman form diabaikan.
+  const paketItems = input.paketItems && input.paketItems.length > 0 ? input.paketItems : undefined
+  const berat = paketItems ? await computePaketBerat(paketItems) : clampBeratGram(input.berat)
+
   const row: Record<string, unknown> = {
     name: input.name,
     original_price: original,
@@ -278,13 +345,13 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
     category: input.category,
     badge: 'Baru', // tandai produk baru dari OMS
     sku: input.sku,
-    stock: input.stock,
+    stock: paketItems ? 0 : input.stock,
     description: input.description ?? null,
     // Minimum pembelian; clamp ≥ 1 agar tak pernah melanggar CHECK di DB
     min_order_qty: Math.max(1, Math.floor(input.minOrderQty ?? 1)),
     // Berat (gram): clamp ke rentang CHECK products_berat_check. null bila tak dikirim —
     // produk tersimpan sebagai "berat belum diisi", bukan gagal insert.
-    berat: clampBeratGram(input.berat),
+    berat,
   }
 
   let { data, error } = await supabase.from('products').insert(row).select('*').single()
@@ -306,12 +373,59 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
 
   const saved = rowToStored(data as ProductRow)
 
+  if (paketItems) {
+    // Isi paket disimpan SETELAH produknya ada (FK). Gagal → produknya dihapus lagi, supaya tak
+    // tertinggal "paket" tanpa isi yang tampil sebagai produk biasa berstok 0.
+    try {
+      await replacePaketItems(saved.id, paketItems)
+    } catch (e) {
+      await supabase.from('products').delete().eq('id', saved.id)
+      throw e
+    }
+    const [withStock] = await applyEffectiveStock([saved])
+    return withStock
+  }
+
   // Stok awal dicatat ke gudang (mode single → gudang default). Kolom products.stock di atas
   // TETAP diisi nilai yang sama: bukan sebagai sumber kebenaran, tapi agar produk baru punya
   // fallback yang benar bila baris gudang gagal dibuat (mis. migration belum di-apply).
   await writeEffectiveStock({ productId: saved.id, stok: input.stock })
 
   return saved
+}
+
+// === Produk paket ===
+
+// Berat paket (gram, siap-tulis) dari berat isinya saat ini. null bila ada isi yang beratnya belum
+// diisi — paket tampil "berat belum diisi" di OMS sampai komponennya dilengkapi.
+export async function computePaketBerat(items: PaketItem[]): Promise<number | null> {
+  const ids = [...new Set(items.map((i) => i.productId))]
+  if (ids.length === 0) return null
+  const supabase = createAdminClient()
+  const { data, error } = await supabase.from('products').select('id, berat').in('id', ids)
+  if (error) {
+    console.error('Gagal membaca berat isi paket:', error.message)
+    return null
+  }
+  const beratById = new Map(
+    ((data as { id: string; berat: number | null }[] | null) ?? []).map((r) => [r.id, r.berat ?? undefined]),
+  )
+  return clampBeratGram(bundleWeight(items, (id) => beratById.get(id)))
+}
+
+// Menghitung ulang & menyimpan berat setiap paket yang memakai produk ini — dipanggil setelah
+// berat sebuah produk diubah. Mengembalikan id paket yang beratnya ditulis ulang.
+export async function recomputePaketBeratUsing(productId: string): Promise<string[]> {
+  const paketIds = await readPaketIdsUsingComponent(productId)
+  if (paketIds.length === 0) return []
+  const paketMap = await readPaketItems(paketIds)
+  const supabase = createAdminClient()
+  for (const [paketId, items] of paketMap) {
+    const berat = await computePaketBerat(items)
+    const { error } = await supabase.from('products').update({ berat }).eq('id', paketId)
+    if (error) console.error(`Gagal memperbarui berat paket ${paketId}:`, error.message)
+  }
+  return [...paketMap.keys()]
 }
 
 // === Ubah ===
@@ -337,9 +451,21 @@ export async function updateProduct(
   if (patch.minOrderQty !== undefined) {
     dbPatch.min_order_qty = Math.max(1, Math.floor(patch.minOrderQty))
   }
+  // Produk paket: isi baru (bila dikirim) ditulis lebih dulu; stok tak pernah ditulis dan berat
+  // selalu dihitung dari isinya — nilai stok/berat kiriman form diabaikan. Isi kosong tak berarti
+  // apa-apa di sini (route menolaknya): paket tak bisa diubah kembali menjadi produk biasa lewat PATCH.
+  const currentPaket = (await readPaketItems([id])).get(id)
+  const newPaketItems = patch.paketItems && patch.paketItems.length > 0 ? patch.paketItems : undefined
+  const paketItems = newPaketItems ?? currentPaket
+  if (newPaketItems) await replacePaketItems(id, newPaketItems)
+
   // Berat (gram). Nilai tak valid → null = kembali ke status "belum diisi", bukan menyimpan
   // angka yang melanggar CHECK dan menggagalkan seluruh update.
-  if (patch.berat !== undefined) dbPatch.berat = clampBeratGram(patch.berat)
+  if (paketItems) {
+    if (newPaketItems || patch.berat !== undefined) dbPatch.berat = await computePaketBerat(paketItems)
+  } else if (patch.berat !== undefined) {
+    dbPatch.berat = clampBeratGram(patch.berat)
+  }
   // Galeri: upload data-URL → URL Storage, simpan array + sinkronkan foto utama ke foto pertama
   if (patch.images !== undefined) {
     const gallery = await uploadGallery(sanitizeGallery(patch.images))
@@ -351,7 +477,7 @@ export async function updateProduct(
   // product_stock_per_warehouse (mode single → gudang default). Kolom lama dibiarkan apa adanya
   // sebagai cadangan historis. Bila penulisan ke gudang gagal (tabel belum di-migrate), stok
   // baru dikembalikan ke kolom lama supaya perubahan admin tidak hilang.
-  if (patch.stock !== undefined) {
+  if (patch.stock !== undefined && !paketItems) {
     const written = await writeEffectiveStock({ productId: id, stok: patch.stock })
     if (!written) dbPatch.stock = patch.stock
   }
@@ -405,10 +531,20 @@ export async function updateProduct(
 // pembatalan pesanan lama (sebelum kolom itu ada) tetap mengembalikan stok ke tempat yang benar
 // di mode single. Bila tabel gudang belum di-migrate, penambahan jatuh ke kolom products.stock
 // seperti perilaku sebelumnya.
+//
+// Produk paket: yang dikembalikan stok KOMPONENNYA, menurut potret isi yang disimpan RPC saat
+// pesanan dibuat (`komponenPaket`, lihat orderItemsToStockItems) — bukan isi paket saat ini.
 export async function restoreStock(
-  items: { productId: string; quantity: number; variantId?: string }[],
+  orderItems: {
+    productId: string
+    quantity: number
+    variantId?: string
+    komponenPaket?: PaketItem[] | null
+  }[],
   warehouseId?: string,
 ): Promise<void> {
+  const items = orderItemsToStockItems(orderItems)
+
   // 1. Jalur utama: kembalikan ke stok per gudang
   await returnStockToWarehouse(
     items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })),
@@ -491,7 +627,7 @@ export async function bulkSetCategory(ids: string[], category: ProductCategory):
 
 // Pesan untuk admin saat produk tak bisa dihapus karena sudah dipakai.
 export const PRODUCT_IN_USE_MESSAGE =
-  'Produk ini sudah pernah dibeli atau dipakai di data lain, jadi tidak bisa dihapus. Arsipkan saja — produk hilang dari toko, riwayat pesanannya tetap utuh.'
+  'Produk ini sudah pernah dibeli, dipakai di paket, atau dipakai di data lain, jadi tidak bisa dihapus. Arsipkan saja — produk hilang dari toko, riwayat pesanannya tetap utuh.'
 
 // Dilempar bulkDeleteProducts bila database menolak penghapusan karena produknya masih dirujuk.
 export class ProductInUseError extends Error {

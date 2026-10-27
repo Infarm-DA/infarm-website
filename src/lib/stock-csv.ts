@@ -3,16 +3,23 @@
 // Permintaan tim gudang 19 Okt 2026: pembaruan stok sekali unggah, bukan diketik satu per satu.
 //
 // === Bentuk file ===
-//   sku;gudang;stok_akhir;jumlah_masuk
-// Satu baris = satu produk (atau varian) di satu gudang. Per baris isi SALAH SATU:
-//   stok_akhir   → stok disetel ke angka ini (hasil hitung fisik / stock opname)
+//   sku;nama_produk;varian;gudang;stok_sekarang;jumlah_masuk
+// Satu baris = satu produk (atau varian) di satu gudang.
 //   jumlah_masuk → angka ini DITAMBAHKAN ke stok saat disimpan (penerimaan barang)
-// Keduanya kosong → baris dilewati. Sasaran ditentukan sku + gudang saja — nama produk sengaja
-// tak dimuat (keputusan pemilik 19 Okt 2026: tim gudang bekerja dengan SKU). Kolom lain di file
-// (nama_produk, varian, catatan, …) diabaikan; stok_sekarang bila ada dipakai untuk peringatan.
+// Kosong → baris dilewati. Sasaran ditentukan sku + gudang saja; nama_produk & varian hanya
+// bacaan dan diabaikan saat impor; stok_sekarang dipakai untuk peringatan.
 //
-// Template sengaja KOSONG (keputusan pemilik 19 Okt 2026): header + satu baris contoh ber-SKU
-// CONTOH-… yang selalu diabaikan saat diunggah, jadi tak masalah bila lupa dihapus.
+// Kolom stok_akhir (stok DISETEL ke angka ini — stock opname / koreksi turun) tidak ada di template
+// sejak 26 Okt 2026, tapi tetap diterima bila admin menambahkannya sendiri. Per baris isi SALAH SATU
+// stok_akhir atau jumlah_masuk. Koreksi satuan biasa dilakukan langsung di halaman Kelola Stok.
+//
+// Template TERISI (keputusan pemilik 25 Okt 2026, menggantikan template kosong 19 Okt): satu baris
+// per produk/varian × gudang aktif, dengan stok database saat diunduh di kolom stok_sekarang.
+// Tim tinggal mengisi jumlah_masuk. Stok database SENGAJA ditaruh di kolom bacaan, bukan sebagai
+// angka yang menimpa: pesanan yang masuk di antara unduh dan unggah tidak boleh ikut terhapus.
+// Produk arsip ikut dimuat
+// (ditandai [arsip]) karena produk hasil impor masuk sebagai arsip berstok 0 dan stok awalnya
+// diisi gudang lewat file ini.
 //
 // Pemisah `;` + BOM UTF-8: Excel berbahasa Indonesia memakai `;` sebagai pemisah daftar dan baru
 // membaca huruf non-ASCII dengan benar bila ada BOM. Saat membaca, `;`, `,` dan tab dikenali.
@@ -20,10 +27,19 @@
 import { validateStock } from '@/lib/product-validation'
 
 // Kolom template, berurutan.
-export const STOCK_CSV_COLUMNS = ['sku', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const
+export const STOCK_CSV_COLUMNS = [
+  'sku',
+  'nama_produk',
+  'varian',
+  'gudang',
+  'stok_sekarang',
+  'jumlah_masuk',
+] as const
 
-// Kolom yang dikenali saat membaca: kolom template + stok_sekarang (opsional, untuk peringatan).
-type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_sekarang'
+// Kolom yang dikenali saat membaca: kolom template + stok_akhir. stok_akhir sengaja TIDAK ada di
+// template (keputusan pemilik 26 Okt 2026 — membingungkan tim sales yang hanya mencatat barang
+// masuk), tapi tetap diterima bila ditambahkan sendiri untuk stock opname / koreksi massal.
+type KnownColumn = (typeof STOCK_CSV_COLUMNS)[number] | 'stok_akhir'
 
 // Baris contoh di template. SKU berawalan ini SELALU dilewati saat impor.
 export const EXAMPLE_SKU_PREFIX = 'CONTOH-'
@@ -52,6 +68,8 @@ export type StockCatalog = {
   items: StockItem[]
   // SKU produk induk yang stoknya diatur per varian — untuk pesan galat yang menunjuk jalan keluar.
   parentSkus: Map<string, string> // sku (huruf kecil) → nama produk
+  // SKU produk paket — stoknya turunan dari isinya, jadi tak bisa diisi lewat CSV.
+  paketSkus?: Map<string, string> // sku (huruf kecil) → nama produk
 }
 
 // === Tulis template ===
@@ -61,14 +79,52 @@ function csvCell(value: string | number): string {
   return /[;",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text
 }
 
-// Template kosong: header + satu baris contoh (SKU CONTOH-001 — selalu dilewati, boleh dihapus).
-// Gudang contoh = gudang aktif pertama, supaya tim gudang melihat ejaan nama gudang yang benar.
-// Daftar SKU ada di halaman Kelola Stok Gudang.
-export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses'>): string {
-  const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
-  const example = [`${EXAMPLE_SKU_PREFIX}001`, gudang, 50, '']
-  const lines = [STOCK_CSV_COLUMNS.join(';'), example.map(csvCell).join(';')]
-  return `\uFEFF${lines.join('\r\n')}\r\n`
+// Penanda produk arsip di AWAL kolom nama_produk (kolom itu diabaikan saat impor). Di awal, bukan di
+// akhir: nama produk panjang terpotong lebar kolom spreadsheet, dan penanda di akhir tak terlihat.
+export const ARCHIVED_LABEL = '[arsip]'
+
+// Produk yang sudah PENSIUN (data dummy/uji yang tak bisa dihapus karena pernah dipesan) ditandai
+// dengan SKU berawalan ini dan tidak dimuat di template. Produk arsip lain tetap dimuat, karena
+// produk hasil impor masuk sebagai arsip berstok 0 dan stok awalnya diisi lewat template.
+// Penandaan dilakukan pemilik di database (update sku = 'DUMMY-' || sku), keputusan 26 Okt 2026.
+export const RETIRED_SKU_PREFIX = 'DUMMY-'
+
+export function isRetiredSku(sku: string): boolean {
+  return sku.trim().toUpperCase().startsWith(RETIRED_SKU_PREFIX)
+}
+
+// Template terisi: satu baris per produk/varian × gudang aktif, urut produk aktif dulu lalu arsip,
+// masing-masing menurut nama produk & varian; produk pensiun (SKU DUMMY-…) dilewati. jumlah_masuk
+// dibiarkan kosong — file yang diunggah tanpa diubah tidak mengubah apa pun. Katalog tanpa produk
+// → satu baris contoh (SKU CONTOH-001, selalu dilewati) supaya ejaan nama gudang tetap terlihat.
+export function buildStockTemplateCsv(catalog: Pick<StockCatalog, 'warehouses' | 'items'>): string {
+  const items = catalog.items.filter((i) => !isRetiredSku(i.sku)).sort(
+    (a, b) =>
+      Number(a.archived) - Number(b.archived) ||
+      a.productName.localeCompare(b.productName, 'id') ||
+      (a.variantName ?? '').localeCompare(b.variantName ?? '', 'id'),
+  )
+
+  const rows: (string | number)[][] = []
+  for (const item of items) {
+    for (const w of catalog.warehouses) {
+      rows.push([
+        item.sku,
+        item.archived ? `${ARCHIVED_LABEL} ${item.productName}` : item.productName,
+        item.variantName ?? '',
+        w.nama,
+        item.cells[w.id] ?? 0,
+        '',
+      ])
+    }
+  }
+  if (rows.length === 0) {
+    const gudang = catalog.warehouses[0]?.nama ?? 'Gudang Utama'
+    rows.push([`${EXAMPLE_SKU_PREFIX}001`, 'Contoh produk', '', gudang, 0, 50])
+  }
+
+  const lines = [STOCK_CSV_COLUMNS.join(';'), ...rows.map((r) => r.map(csvCell).join(';'))]
+  return `﻿${lines.join('\r\n')}\r\n`
 }
 
 // "stok_gudang_20261019.csv" — tanggal WIB, pola sama dengan ekspor pesanan.
@@ -180,7 +236,10 @@ export function planStockImport(text: string, catalog: StockCatalog): ImportPlan
 
   const header = rows[0].map(norm)
   const col = (name: KnownColumn) => header.indexOf(name)
-  const missing = (['sku', 'gudang', 'stok_akhir', 'jumlah_masuk'] as const).filter((c) => col(c) < 0)
+  // Wajib: sku, gudang, dan MINIMAL SATU kolom isian — jumlah_masuk (ada di template) atau
+  // stok_akhir (ditambahkan sendiri untuk stock opname). Keduanya boleh ada sekaligus.
+  const missing: string[] = (['sku', 'gudang'] as const).filter((c) => col(c) < 0)
+  if (col('jumlah_masuk') < 0 && col('stok_akhir') < 0) missing.push('jumlah_masuk')
   if (missing.length > 0) {
     plan.errors.push({
       line: 1,
@@ -217,11 +276,14 @@ export function planStockImport(text: string, catalog: StockCatalog): ImportPlan
     const item = itemBySku.get(sku)
     if (!item) {
       const parent = catalog.parentSkus.get(sku)
+      const paket = catalog.paketSkus?.get(sku)
       plan.errors.push({
         line,
         message: parent
           ? `SKU ${get('sku')?.trim()} (${parent}) punya varian — isi stok per SKU varian.`
-          : `SKU "${get('sku')?.trim() ?? ''}" tidak ditemukan.`,
+          : paket
+            ? `SKU ${get('sku')?.trim()} (${paket}) adalah produk paket — stoknya mengikuti isinya; isi stok produk isinya.`
+            : `SKU "${get('sku')?.trim() ?? ''}" tidak ditemukan.`,
       })
       continue
     }
