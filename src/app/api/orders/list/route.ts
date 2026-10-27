@@ -8,7 +8,7 @@
 
 import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminIdentity, requireAdmin } from '@/lib/oms-guard'
-import { maskOrdersForRole, shouldMaskBuyerPii } from '@/lib/oms-pii'
+import { maskOrdersForRole } from '@/lib/oms-pii'
 import {
   readOrders,
   readOrdersFiltered,
@@ -137,8 +137,6 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     orders: maskOrdersForRole(orders, role),
-    // Dibaca halaman Pesanan untuk membuang kolom nama & telepon dari ekspor CSV.
-    buyerPiiMasked: shouldMaskBuyerPii(role),
     count: orders.length,
     couriers,
     warehouses: warehouses.map((w) => ({ id: w.id, nama: w.nama })),

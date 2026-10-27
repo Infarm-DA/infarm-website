@@ -3,7 +3,8 @@
 // yang di pagi hari WIB masih menunjuk hari kemarin.
 
 import { describe, expect, it } from 'vitest'
-import { orderExportFileName } from '@/lib/order-export'
+import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
+import type { Order } from '@/types/order'
 
 // 14 Okt 2026 pukul 06.30 WIB = 13 Okt 2026 23.30 UTC.
 const PAGI_WIB_14_OKT = Date.UTC(2026, 9, 13, 23, 30)
@@ -24,5 +25,82 @@ describe('orderExportFileName', () => {
   it('batas yang kosong: dari → "awal", sampai → tanggal ekspor', () => {
     expect(orderExportFileName('2026-10-01', '', PAGI_WIB_14_OKT)).toBe('pesanan_20261001-20261014.csv')
     expect(orderExportFileName('', '2026-10-10', PAGI_WIB_14_OKT)).toBe('pesanan_awal-20261010.csv')
+  })
+})
+
+// === Isi CSV per produk ===
+
+function order(partial: Partial<Order>): Order {
+  return {
+    orderId: 'INV-20261026-AAAA1111',
+    date: '2026-10-26T07:55:00Z',
+    items: [],
+    status: 'Diproses',
+    logistics: { courier: 'J&T' },
+    ...partial,
+  } as Order
+}
+
+const fmt = (iso: string) => `tgl:${iso}`
+const gudang = () => 'Gudang Utama'
+
+describe('orderItemExportRows', () => {
+  it('satu baris per produk, invoice & status diulang, subtotal = harga × jumlah', () => {
+    const rows = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'p1', name: 'Nutrisi Akar', variantName: '100 ml', sku: 'NT-AKAR-100', quantity: 2, price: 18000 },
+            { productId: 'p2', name: 'Cocoblock', sku: 'MT-COCOBLOCK-1KG', quantity: 1, price: 25000 },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(rows).toEqual([
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T'],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T'],
+    ])
+    expect(rows[0]).toHaveLength(ORDER_ITEM_EXPORT_HEADERS.length)
+  })
+
+  it('pesanan Dibatalkan tidak ikut', () => {
+    const item = { productId: 'p1', name: 'A', sku: 'A', quantity: 1, price: 1 }
+    const rows = orderItemExportRows(
+      [order({ status: 'Dibatalkan', items: [item] }), order({ status: 'Menunggu Pembayaran', items: [item] })],
+      fmt,
+      gudang,
+    )
+    expect(rows.map((r) => r[2])).toEqual(['Menunggu Pembayaran'])
+  })
+
+  it('produk paket menuliskan isi per paket; hadiah promo ditandai', () => {
+    const [paket, hadiah] = orderItemExportRows(
+      [
+        order({
+          items: [
+            {
+              productId: 'pk',
+              name: 'Paket Vitamin Akar',
+              sku: 'PKT-VITAMIN-AKAR',
+              quantity: 1,
+              price: 45000,
+              komponenPaket: [
+                { productId: 'p1', quantity: 1 },
+                { productId: 'p3', variantId: 'v9', quantity: 2 },
+              ],
+              komponenLabels: { 'p1::': { name: 'Nutrisi Akar', sku: 'NT-AKAR-100' }, 'p3::v9': { name: 'Tanpa SKU' } },
+            },
+            { productId: 'p2', name: 'Suntik', sku: 'GT-SUNTIK-10', quantity: 1, price: 0, isPromoItem: true },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(paket[8]).toBe('NT-AKAR-100 x1, Tanpa SKU x2')
+    expect(hadiah[4]).toBe('Suntik (hadiah promo)')
+    expect(hadiah[7]).toBe(0)
   })
 })
