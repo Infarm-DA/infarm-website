@@ -32,7 +32,13 @@ export async function readStockCatalog(): Promise<StockCatalog> {
 
   const items: StockItem[] = []
   const parentSkus = new Map<string, string>()
+  const paketSkus = new Map<string, string>()
   for (const p of products) {
+    // Produk paket tak punya stok sendiri (stoknya turunan dari isinya) → tak ada sel untuk diisi.
+    if (p.isPaket) {
+      paketSkus.set(p.sku.trim().toLowerCase(), p.name)
+      continue
+    }
     const own = variantsByProduct.get(p.id) ?? []
     const archived = p.archived ?? false
     if (own.length === 0) {
@@ -66,5 +72,6 @@ export async function readStockCatalog(): Promise<StockCatalog> {
     warehouses: warehouses.map((w) => ({ id: w.id, nama: w.nama })),
     items,
     parentSkus,
+    paketSkus,
   }
 }

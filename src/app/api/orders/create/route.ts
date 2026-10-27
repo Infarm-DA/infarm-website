@@ -33,6 +33,7 @@ import {
   type StockRequirement,
 } from '@/lib/warehouse'
 import { getWarehouseById } from '@/lib/mock-db/warehouses'
+import { expandRequirementsWithPaket } from '@/lib/mock-db/paket'
 import { MENGANTAR_ORIGIN_ID_REGEX } from '@/lib/warehouse-validation'
 import {
   dropUnshippableGifts,
@@ -157,7 +158,10 @@ async function pickVerifiedWarehouse(
   // baris (A di dalam paket + A satuan); diperiksa per baris, stok 2 tampak cukup untuk dua baris
   // yang masing-masing butuh 2 padahal totalnya 4. Perbandingan ongkir (warehouse-shipping) sudah
   // lama menjumlahkan — pemeriksaan ulang di sini ikut aturan yang sama.
-  const needs = mergeRequirements(requirements)
+  //
+  // Produk paket (bundle) diganti komponennya lebih dulu: RPC memotong stok KOMPONEN, dan stok
+  // baris milik paket sendiri tak pernah ada.
+  const needs = mergeRequirements(await expandRequirementsWithPaket(requirements))
 
   // Stok tiap kebutuhan diperiksa BERSAMAAN, bukan bergiliran. Dulu satu putaran `for await`:
   // keranjang 5 item = 5 perjalanan berurutan ke database, dan fungsi ini sendiri bisa dipanggil

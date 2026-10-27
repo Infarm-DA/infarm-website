@@ -26,6 +26,7 @@ import {
   setWarehouseStock,
 } from '@/lib/mock-db/warehouses'
 import { getSetting, setSetting, WAREHOUSE_MODE_KEY } from '@/lib/mock-db/settings'
+import { expandRequirementsWithPaket } from '@/lib/mock-db/paket'
 
 // === Mode ===
 
@@ -81,7 +82,8 @@ export async function resolveWarehouseForOrder(
   const [warehouses, fallback] = await Promise.all([readWarehouses(true), getDefaultWarehouse()])
   if (warehouses.length === 0) return fallback
 
-  const needed = mergeRequirements(orderItems)
+  // Baris produk paket diganti komponennya: stok yang dipotong RPC adalah stok komponen.
+  const needed = mergeRequirements(await expandRequirementsWithPaket(orderItems))
   if (needed.length === 0) return fallback
 
   // Satu query untuk semua produk yang dibutuhkan (hindari N+1 per gudang).

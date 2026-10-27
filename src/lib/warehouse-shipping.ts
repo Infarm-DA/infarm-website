@@ -19,6 +19,7 @@ import {
 } from '@/lib/mengantar-estimate'
 import { mengantarEstimateUrl } from '@/lib/mengantar-host'
 import { readStockRows, readWarehouses } from '@/lib/mock-db/warehouses'
+import { expandRequirementsWithPaket } from '@/lib/mock-db/paket'
 import {
   getDefaultWarehouse,
   getQuoteOriginId,
@@ -163,7 +164,8 @@ export async function getEligibleWarehouses(
   const warehouses = await readWarehouses(true)
   if (warehouses.length === 0) return []
 
-  const needed = mergeItems(items)
+  // Produk paket dinilai dari stok KOMPONENNYA — itulah yang dipotong RPC checkout.
+  const needed = mergeItems(await expandRequirementsWithPaket(items))
   if (needed.length === 0) return warehouses
 
   const rows = await readStockRows({

@@ -24,6 +24,7 @@ import { revalidatePath, revalidateTag } from 'next/cache'
 import { requireStockEditor } from '@/lib/oms-guard'
 import { readStockRows, setWarehouseStock } from '@/lib/mock-db/warehouses'
 import { syncVariantLegacyStock } from '@/lib/mock-db/variants'
+import { readPaketItems } from '@/lib/mock-db/paket'
 import { recordAdminStockChanges, type ManualStockChange } from '@/lib/stock-audit'
 import { validateStock } from '@/lib/product-validation'
 import { logAdminActivity } from '@/lib/admin-activity'
@@ -94,8 +95,18 @@ export async function POST(request: Request) {
     changes.push(change)
   }
 
-  // Nilai lama dibaca SEBELUM ditulis — inilah stok_before di riwayat. Baris belum ada → 0.
   const productIds = [...new Set(changes.map((c) => c.productId))]
+
+  // Produk paket tak punya stok sendiri — stoknya turunan dari isinya. Baris stok yang ditulis untuk
+  // paket tak akan pernah dibaca, jadi lebih jujur ditolak daripada "tersimpan" tanpa efek.
+  if ((await readPaketItems(productIds)).size > 0) {
+    return NextResponse.json(
+      { error: 'Produk paket tidak punya stok sendiri. Ubah stok produk isinya.' },
+      { status: 422 },
+    )
+  }
+
+  // Nilai lama dibaca SEBELUM ditulis — inilah stok_before di riwayat. Baris belum ada → 0.
   const previousRows = await readStockRows({ productIds })
   const previousOf = (change: ParsedChange): number =>
     previousRows.find(
