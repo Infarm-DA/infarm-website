@@ -674,6 +674,10 @@ async function isiPaketOnly(supabase: Supabase) {
   say()
 
   const plan = buildIsiPaketPlan(readSheet(sheet.name, sheet.read()))
+  if (plan.skipped.contoh > 0) say(`Baris contoh (CONTOH-…) dilewati: ${plan.skipped.contoh}`)
+  if (plan.skipped.belumDiisi.length > 0) {
+    say(`Belum diisi isinya — dilewati (${plan.skipped.belumDiisi.length}): ${plan.skipped.belumDiisi.join(', ')}`)
+  }
   const problems: ImportIssue[] = [...plan.issues]
   let updates: ReturnType<typeof planIsiPaket>['updates'] = []
   let componentIds = new Map<string, ComponentIds>()

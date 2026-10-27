@@ -183,14 +183,24 @@ type IsiColumn = (typeof ISI_COLUMNS)[number]
 
 export type IsiPaketGroup = { sku: string; items: PlannedPaketItem[]; rows: number[] }
 
+// Baris contoh di template (SKU berawalan CONTOH-) — sama dengan template stok, tak pernah diproses.
+export const CONTOH_PREFIX = 'CONTOH-'
+
 function headerKey(raw: string): string {
   return raw.replace(/^﻿/, '').trim().toLowerCase().replace(/[\s-]+/g, '_')
 }
 
 // Spreadsheet sku_produk | sku_isi | jumlah_isi → isi paket per sku_produk. Kolom lain diabaikan,
 // jadi berkas impor paket biasa juga bisa dipakai apa adanya.
-export function buildIsiPaketPlan(rows: string[][]): { groups: IsiPaketGroup[]; issues: ImportIssue[] } {
-  if (rows.length === 0) return { groups: [], issues: [{ message: 'Spreadsheet kosong.' }] }
+// Dilewati (bukan galat): baris contoh CONTOH-… dan SKU paket yang sku_isi-nya belum diisi sama
+// sekali — template memuat semua paket di database, tim mengisinya bertahap.
+export function buildIsiPaketPlan(rows: string[][]): {
+  groups: IsiPaketGroup[]
+  issues: ImportIssue[]
+  skipped: { contoh: number; belumDiisi: string[] }
+} {
+  const skipped = { contoh: 0, belumDiisi: [] as string[] }
+  if (rows.length === 0) return { groups: [], issues: [{ message: 'Spreadsheet kosong.' }], skipped }
   const map: Partial<Record<IsiColumn, number>> = {}
   const issues: ImportIssue[] = []
   rows[0].forEach((cell, i) => {
@@ -203,7 +213,7 @@ export function buildIsiPaketPlan(rows: string[][]): { groups: IsiPaketGroup[]; 
   for (const col of ['sku_produk', 'sku_isi'] as const) {
     if (map[col] === undefined) issues.push({ row: 1, message: `Kolom wajib "${col}" tidak ada di baris judul.` })
   }
-  if (issues.length > 0) return { groups: [], issues }
+  if (issues.length > 0) return { groups: [], issues, skipped }
 
   const raw = new Map<string, { row: number; skuIsi: string; jumlah: string }[]>()
   rows.slice(1).forEach((cells, i) => {
@@ -215,6 +225,10 @@ export function buildIsiPaketPlan(rows: string[][]): { groups: IsiPaketGroup[]; 
       issues.push({ row: rowNumber, message: 'sku_produk kosong.' })
       return
     }
+    if (sku.startsWith(CONTOH_PREFIX)) {
+      skipped.contoh++
+      return
+    }
     const list = raw.get(sku) ?? []
     list.push({ row: rowNumber, skuIsi: get('sku_isi'), jumlah: get('jumlah_isi') })
     raw.set(sku, list)
@@ -222,6 +236,10 @@ export function buildIsiPaketPlan(rows: string[][]): { groups: IsiPaketGroup[]; 
 
   const groups: IsiPaketGroup[] = []
   for (const [sku, list] of raw) {
+    if (list.every((r) => r.skuIsi === '' && r.jumlah === '')) {
+      skipped.belumDiisi.push(sku)
+      continue
+    }
     const skuErr = validateSkuFormat(sku)
     if (skuErr) {
       issues.push({ row: list[0].row, sku, message: `${skuErr} (${sku}).` })
@@ -231,7 +249,7 @@ export function buildIsiPaketPlan(rows: string[][]): { groups: IsiPaketGroup[]; 
     issues.push(...parsed.issues)
     if (parsed.issues.length === 0) groups.push({ sku, items: parsed.items, rows: list.map((r) => r.row) })
   }
-  return { groups, issues }
+  return { groups, issues, skipped }
 }
 
 // Produk target --isi-paket-saja sebagaimana terbaca dari database.

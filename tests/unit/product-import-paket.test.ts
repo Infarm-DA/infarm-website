@@ -294,3 +294,18 @@ describe('template paket', () => {
     expect(groups.map((g) => g.sku)).toEqual(['NT-NPK10-1KG+NT-MIRACLE-130', 'PKT-NPK-HEMAT'])
   })
 })
+
+describe('buildIsiPaketPlan — baris contoh & belum diisi', () => {
+  it('melewati CONTOH-… dan SKU paket tanpa isi, memproses yang terisi', () => {
+    const plan = buildIsiPaketPlan([
+      ['sku_produk', 'nama_produk', 'sku_isi', 'jumlah_isi'],
+      ['CONTOH-PKT-A', 'Contoh', 'NT-GUANO-100', '2'],
+      ['CONTOH-PKT-A', '', 'NT-MIRACLE-130', '1'],
+      ['PKT-KOSONG', 'Belum diisi', '', ''],
+      ['PKT-ISI', 'Terisi', 'NT-GUANO-100', '3'],
+    ])
+    expect(plan.issues).toEqual([])
+    expect(plan.skipped).toEqual({ contoh: 2, belumDiisi: ['PKT-KOSONG'] })
+    expect(plan.groups.map((g) => g.sku)).toEqual(['PKT-ISI'])
+  })
+})
