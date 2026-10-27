@@ -40,7 +40,7 @@ export default function ProductCatalog() {
   const searchParams = useSearchParams()
 
   // Nilai ?category= menurut Next. Berubah saat NAVIGASI (deep-link beranda, tautan kategori di
-  // MenuDrawer), TIDAK berubah saat kita memanggil replaceState sendiri di bawah.
+  // MenuDrawer) maupun saat syncUrl di bawah mengganti URL (Next 14.1+ menyelaraskan replaceState).
   const urlCategoryParam = searchParams.get('category') ?? ''
 
   // === Data produk OMS ===
@@ -91,17 +91,20 @@ export default function ProductCatalog() {
     setDraftCategories(parseCategoryParam(urlCategoryParam))
   }
 
-  // Sinkron URL tanpa memicu navigasi Next (hindari Suspense fallback / re-render yang
-  // mengganggu animasi tutup bottom-sheet). URL tetap shareable/deep-link.
-  // Tracker di atas ikut diperbarui supaya klik kategori yang sama dari MenuDrawer setelah
-  // filter diubah manual tetap terdeteksi sebagai perubahan.
+  // Sinkron URL tanpa memicu navigasi Next (tanpa fetch/Suspense yang mengganggu animasi tutup
+  // bottom-sheet). URL tetap shareable/deep-link.
+  //
+  // `null` SENGAJA (pola resmi Next 14.1+): replaceState yang di-patch Next menyalin sendiri state
+  // internal router-nya, lalu ikut memperbarui useSearchParams ke URL baru. Dulu yang diteruskan
+  // window.history.state — isinya membawa penanda `__NA`, dan Next menganggap panggilan itu
+  // miliknya sendiri sehingga useSearchParams TIDAK diperbarui. Ditambah tracker yang diubah di
+  // sini, render berikutnya melihat URL lama ≠ tracker → filter di-reset ke kategori lama:
+  // pilih 2 kategori + Terapkan → hanya kategori sebelumnya yang tersisa (bug 27 Okt 2026).
+  // Tracker kini hanya diperbarui oleh blok di atas saat Next melaporkan URL baru; nilainya sama
+  // dengan filter yang baru diterapkan, jadi penyesuaian itu tak mengubah apa pun.
   function syncUrl(cats: string[]) {
     const href = cats.length ? `/products?category=${cats.join(',')}` : '/products'
-    // WAJIB meneruskan history.state yang ada, JANGAN null: Next menyimpan state router-nya di
-    // situ. Menimpanya dengan null merusak navigasi soft berikutnya (mis. klik kategori di
-    // MenuDrawer tak lagi memperbarui useSearchParams).
-    window.history.replaceState(window.history.state, '', href)
-    setSyncedCategoryParam(cats.join(','))
+    window.history.replaceState(null, '', href)
   }
 
   // === State sheet mobile ===
