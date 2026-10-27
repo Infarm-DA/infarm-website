@@ -229,7 +229,9 @@ async function refreshStorefront(): Promise<boolean> {
           ? 'situs dilindungi Vercel Authentication — isi VERCEL_AUTOMATION_BYPASS_SECRET'
           : res.status === 404
             ? 'endpoint belum ter-deploy di situs ini'
-            : `HTTP ${res.status}`
+            : res.status === 500
+              ? `CRON_SECRET belum di-set di env Vercel${PREVIEW ? ' Preview (nama variabelnya harus CRON_SECRET), lalu redeploy' : ''}`
+              : `HTTP ${res.status}`
     say(`⚠️  Cache toko BELUM disegarkan: ${hint}.`)
   } catch (e) {
     say(`⚠️  Cache toko BELUM disegarkan: ${e instanceof Error ? e.message : String(e)}.`)
