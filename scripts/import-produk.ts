@@ -9,6 +9,13 @@
 //   npm run impor-produk -- "<…>" --kecuali=NT-POC-*,PKT-POC*   ← tahan SKU tertentu (tak disimpan)
 //   npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa[=SKU1,SKU2]]
 //                                                   ← foto susulan untuk produk yang sudah ada
+//   npm run impor-produk -- "<isi-paket.csv>" --isi-paket-saja [--simpan]
+//                                                   ← jadikan produk yang sudah ada sebagai paket
+//   … --target=preview                              ← tulis ke database PREVIEW (.env.migration.local)
+//
+// Produk PAKET (bundle) ikut diimpor dari spreadsheet yang sama: satu baris per isi paket (kolom
+// sku_isi + jumlah_isi), tanpa varian, tanpa baris stok gudang, berat = Σ berat isi × jumlah —
+// lib/product-import/paket.ts. Butuh tabel product_paket_items (migration 20261027120000, PR #117).
 //
 // Foto boleh menyusul: produk tanpa foto disimpan dengan logo Infarm sebagai foto, lalu fotonya
 // dikirim belakangan dengan --foto-saja. Foto dikenali dari folder per SKU ("BCA-BNCS-SLIMBEEN/…
@@ -27,6 +34,7 @@
 //   2. baris `products` (badge "Baru", stok 0, `archived` = true kecuali --tampilkan)
 //   3. baris `product_variants` (stok 0)
 //   4. baris `product_stock_per_warehouse` stok 0 di gudang default
+//   (produk paket: tanpa langkah 3 & 4; gantinya baris `product_paket_items` per isi paket)
 // Stok SENGAJA 0: diisi tim gudang lewat OMS → Kelola Stok Gudang, yang sekaligus mencatat riwayat
 // mutasinya. Produk disembunyikan secara bawaan supaya pembeli tak melihat deretan "stok habis";
 // tampilkan lewat OMS → Produk → Pulihkan setelah stoknya terisi.
@@ -52,6 +60,15 @@ import {
   type PhotoOverflow,
   type PlannedProduct,
 } from '@/lib/product-import/plan'
+import {
+  buildIsiPaketPlan,
+  formatBerat,
+  planIsiPaket,
+  resolvePaketItems,
+  type IsiPaketTarget,
+  type ResolvedPaketItem,
+  type SkuInfo,
+} from '@/lib/product-import/paket'
 import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import { readSheet } from '@/lib/product-import/sheet-reader'
 
@@ -69,6 +86,9 @@ const SAVE = args.includes('--simpan')
 const SHOW = args.includes('--tampilkan')
 const SKIP_INVALID = args.includes('--lewati-salah')
 const PHOTOS_ONLY = args.includes('--foto-saja')
+const ISI_PAKET_ONLY = args.includes('--isi-paket-saja')
+// --target=preview → database preview (.env.migration.local); bawaan production (.env.local).
+const TARGET = (args.find((a) => a.startsWith('--target='))?.slice('--target='.length) ?? 'production').trim().toLowerCase()
 // --kecuali=NT-POC-*,PKT-POC* = SKU yang ditahan: tak disimpan & kesalahannya tak menghalangi yang lain.
 const EXCLUDE = (args.find((a) => a.startsWith('--kecuali='))?.slice('--kecuali='.length) ?? '')
   .split(',')
@@ -124,12 +144,132 @@ function collect(path: string): Entry[] {
   return [{ name: basename(abs), folder: basename(dirname(abs)), source: abs, read: () => new Uint8Array(readFileSync(abs)) }]
 }
 
-function loadEnv() {
-  const env = readFileSync('.env.local', 'utf8')
-  for (const line of env.split(/\r?\n/)) {
+function readEnvFile(file: string): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const line of readFileSync(file, 'utf8').split(/\r?\n/)) {
     const m = line.match(/^([A-Z_]+)=(.*)$/)
-    if (m) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '')
+    if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '')
   }
+  return out
+}
+
+// === Database tujuan ===
+// production (bawaan) = .env.local (NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY);
+// preview = .env.migration.local (TARGET_SUPABASE_URL + TARGET_SERVICE_ROLE_KEY), berkas yang sama
+// dengan yang dipakai saat menyinkronkan migration ke preview. Kunci TIDAK pernah dicetak; spanduk
+// TARGET hanya menyebut host supaya laporan jelas ditulis ke database mana.
+function connect(): { supabase: Supabase; banner: string } {
+  let url: string | undefined
+  let key: string | undefined
+  if (TARGET === 'preview') {
+    if (!existsSync('.env.migration.local')) {
+      throw new Error('--target=preview butuh berkas .env.migration.local (TARGET_SUPABASE_URL, TARGET_SERVICE_ROLE_KEY) di folder repo.')
+    }
+    const env = readEnvFile('.env.migration.local')
+    url = env.TARGET_SUPABASE_URL
+    key = env.TARGET_SERVICE_ROLE_KEY
+    if (!url || !key) throw new Error('.env.migration.local belum berisi TARGET_SUPABASE_URL dan TARGET_SERVICE_ROLE_KEY.')
+  } else if (TARGET === 'production') {
+    const env = readEnvFile('.env.local')
+    url = env.NEXT_PUBLIC_SUPABASE_URL
+    key = env.SUPABASE_SERVICE_ROLE_KEY
+    if (!url || !key) throw new Error('.env.local belum berisi NEXT_PUBLIC_SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY.')
+  } else {
+    throw new Error(`--target=${TARGET} tidak dikenal. Pilihan: preview, production.`)
+  }
+  let host: string
+  try {
+    host = new URL(url).host
+  } catch {
+    throw new Error(`URL Supabase di berkas env tidak valid.`)
+  }
+  return {
+    supabase: createClient(url, key, { auth: { persistSession: false } }),
+    banner: `TARGET: ${TARGET === 'preview' ? 'PREVIEW' : 'PRODUCTION'} (${host})`,
+  }
+}
+
+// === Produk paket: tabel & pencarian SKU isi ===
+
+const PAKET_TABLE_MISSING =
+  'tabel product_paket_items belum ada — jalankan migration 20261027120000_produk_paket (PR #117) di database target'
+
+// null = tabel ada; selain itu pesan kesalahan siap tampil.
+async function checkPaketTable(supabase: Supabase): Promise<string | null> {
+  const { error } = await supabase.from('product_paket_items').select('id', { head: true, count: 'exact' }).limit(1)
+  if (!error) return null
+  if (error.code === '42P01' || error.code === 'PGRST205') return PAKET_TABLE_MISSING
+  return `Gagal membaca product_paket_items: ${error.message}`
+}
+
+type ComponentIds = { productId: string; variantId?: string }
+
+function chunks<T>(list: T[], size = 200): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size))
+  return out
+}
+
+// SELECT … WHERE kolom IN (…) dipecah per 200 nilai supaya URL PostgREST tak kepanjangan.
+async function selectIn<T>(supabase: Supabase, table: string, columns: string, column: string, values: string[]): Promise<T[]> {
+  const out: T[] = []
+  for (const part of chunks([...new Set(values)])) {
+    const { data, error } = await supabase.from(table).select(columns).in(column, part)
+    if (error) {
+      if (error.code === '42P01' || error.code === 'PGRST205') throw new Error(PAKET_TABLE_MISSING)
+      throw new Error(`baca ${table}: ${error.message}`)
+    }
+    out.push(...((data ?? []) as T[]))
+  }
+  return out
+}
+
+type ProductRow = { id: string; sku: string; name?: string; berat: number | null }
+type VariantRow = { id: string; sku: string; product_id: string }
+
+// SKU isi paket di database → SkuInfo (untuk resolvePaketItems) + id produk/varian (untuk disimpan).
+async function loadSkuInfo(supabase: Supabase, skus: string[]): Promise<{ info: Map<string, SkuInfo>; ids: Map<string, ComponentIds> }> {
+  const info = new Map<string, SkuInfo>()
+  const ids = new Map<string, ComponentIds>()
+  if (skus.length === 0) return { info, ids }
+  const byProductSku = await selectIn<ProductRow>(supabase, 'products', 'id, sku, berat', 'sku', skus)
+  const byVariantSku = await selectIn<VariantRow>(supabase, 'product_variants', 'id, sku, product_id', 'sku', skus)
+  const parents = await selectIn<ProductRow>(supabase, 'products', 'id, sku, berat', 'id', byVariantSku.map((v) => v.product_id))
+  const products = new Map([...byProductSku, ...parents].map((p) => [p.id, p]))
+  const productIds = [...products.keys()]
+  const allVariants = await selectIn<VariantRow>(supabase, 'product_variants', 'id, sku, product_id', 'product_id', productIds)
+  const paketRows = await selectIn<{ paket_id: string }>(supabase, 'product_paket_items', 'paket_id', 'paket_id', productIds)
+  const pakets = new Set(paketRows.map((r) => r.paket_id))
+  const variantSkusOf = (productId: string) => allVariants.filter((v) => v.product_id === productId).map((v) => v.sku.toUpperCase())
+
+  for (const p of byProductSku) {
+    const sku = p.sku.toUpperCase()
+    info.set(sku, { productSku: sku, berat: p.berat, variantSkus: variantSkusOf(p.id), isPaket: pakets.has(p.id), source: 'database' })
+    ids.set(sku, { productId: p.id })
+  }
+  for (const v of byVariantSku) {
+    const sku = v.sku.toUpperCase()
+    const parent = products.get(v.product_id)
+    if (!parent || info.has(sku)) continue
+    info.set(sku, {
+      productSku: parent.sku.toUpperCase(),
+      variantSku: sku,
+      berat: parent.berat,
+      variantSkus: variantSkusOf(parent.id),
+      isPaket: pakets.has(parent.id),
+      source: 'database',
+    })
+    ids.set(sku, { productId: parent.id, variantId: v.id })
+  }
+  return { info, ids }
+}
+
+function paketItemLines(items: ResolvedPaketItem[]): string[] {
+  return items.map((i) => {
+    const what = i.variantSku ? `varian dari ${i.productSku}` : 'produk'
+    const from = i.source === 'spreadsheet' ? ', baru dari spreadsheet ini' : ''
+    return `      · ${i.sku} ×${i.quantity} (${what}, ${formatBerat(i.berat)}/pcs${from})`
+  })
 }
 
 function mb(n: number): string {
@@ -193,9 +333,19 @@ async function main() {
   if (inputs.length === 0) {
     console.log('Pemakaian: npm run impor-produk -- "<paket.zip | folder | produk.csv>" [--simpan] [--tampilkan]')
     console.log('           npm run impor-produk -- "<folder/zip foto>" --foto-saja [--simpan] [--timpa]')
+    console.log('           npm run impor-produk -- "<isi-paket.csv>" --isi-paket-saja [--simpan]')
+    console.log('           tambahkan --target=preview untuk menulis ke database preview')
     process.exit(1)
   }
-  if (PHOTOS_ONLY) return photosOnly()
+  if (PHOTOS_ONLY && ISI_PAKET_ONLY) {
+    console.log('❌ --foto-saja dan --isi-paket-saja tidak bisa dipakai bersamaan.')
+    process.exit(1)
+  }
+  const db = connect()
+  say(db.banner)
+  if (PHOTOS_ONLY) return photosOnly(db.supabase)
+  if (ISI_PAKET_ONLY) return isiPaketOnly(db.supabase)
+  const supabase = db.supabase
 
   say(`Impor produk — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
   say(SAVE ? `Mode: SIMPAN (produk ${SHOW ? 'langsung tampil' : 'disembunyikan'} di toko)` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
@@ -203,16 +353,8 @@ async function main() {
 
   // 1. Kumpulkan berkas
   const entries = inputs.flatMap(collect)
-  const sheets = entries.filter((e) => /\.(csv|xlsx)$/i.test(e.name) && !e.name.startsWith('~$'))
-  if (sheets.length !== 1) {
-    say(
-      sheets.length === 0
-        ? '❌ Spreadsheet (.csv / .xlsx) tidak ditemukan di masukan.'
-        : `❌ Ada ${sheets.length} spreadsheet: ${sheets.map((s) => s.source).join(', ')}. Sisakan satu, atau sebutkan berkasnya langsung.`,
-    )
-    return finish(1)
-  }
-  const sheet = sheets[0]
+  const sheet = pickSheet(entries)
+  if (!sheet) return finish(1)
   const photoEntries = new Map<string, Entry>()
   for (const e of entries) if (isPhotoName(e.name)) photoEntries.set(e.source, e)
   say(`Spreadsheet: ${sheet.source}`)
@@ -241,10 +383,6 @@ async function main() {
   photos.issues.forEach(block)
 
   // 3. SKU yang sudah ada di database
-  loadEnv()
-  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-    auth: { persistSession: false },
-  })
   const allSkus = products.flatMap((p) => [p.sku, ...p.variants.map((v) => v.sku)])
   if (allSkus.length > 0) {
     const [{ data: pRows, error: pErr }, { data: vRows, error: vErr }] = await Promise.all([
@@ -258,8 +396,59 @@ async function main() {
     const taken = new Set([...(pRows ?? []), ...(vRows ?? [])].map((r: { sku: string }) => r.sku.toUpperCase()))
     for (const p of products) {
       for (const sku of [p.sku, ...p.variants.map((v) => v.sku)]) {
-        if (taken.has(sku)) block({ sku: p.sku, row: p.rows[0], message: `SKU ${sku} sudah ada di database. Produk yang sudah ada diubah lewat OMS, bukan impor.` })
+        if (taken.has(sku)) {
+          const hint = p.paket ? ' Untuk menjadikan produk yang sudah ada sebagai paket, pakai --isi-paket-saja.' : ''
+          block({ sku: p.sku, row: p.rows[0], message: `SKU ${sku} sudah ada di database. Produk yang sudah ada diubah lewat OMS, bukan impor.${hint}` })
+        }
       }
+    }
+  }
+
+  // 3b. Isi produk paket: dicocokkan dengan database, lalu dengan produk non-paket di spreadsheet
+  // yang sama (disimpan lebih dulu pada jalankan ini). Berat paket dihitung di sini.
+  const paketResolved = new Map<string, { items: ResolvedPaketItem[]; berat: number }>()
+  let componentIds = new Map<string, ComponentIds>()
+  const pakets = products.filter((p) => p.paket)
+  if (pakets.length > 0) {
+    const tableErr = await checkPaketTable(supabase)
+    if (tableErr) {
+      say(`❌ ${tableErr}`)
+      return finish(1)
+    }
+    let dbInfo: Map<string, SkuInfo>
+    try {
+      const loaded = await loadSkuInfo(supabase, pakets.flatMap((p) => p.paket!.map((i) => i.sku)))
+      dbInfo = loaded.info
+      componentIds = loaded.ids
+    } catch (err) {
+      say(`❌ Gagal membaca database: ${(err as Error).message}`)
+      return finish(1)
+    }
+    // Produk di spreadsheet ini. Yang bermasalah/ditahan tetap dikenali supaya pesannya tepat
+    // ("bermasalah", bukan "tidak ditemukan").
+    const fileInfo = new Map<string, SkuInfo>()
+    for (const i of plan.issues) {
+      if (i.sku && !fileInfo.has(i.sku)) {
+        const why = isHeld(i.sku) ? `ditahan dengan --kecuali` : 'bermasalah di spreadsheet ini (lihat Kesalahan)'
+        fileInfo.set(i.sku, { productSku: i.sku, berat: null, variantSkus: [], isPaket: false, source: 'spreadsheet', unavailable: why })
+      }
+    }
+    for (const p of plan.products) {
+      const unavailable = isHeld(p.sku)
+        ? 'ditahan dengan --kecuali'
+        : blocked.has(p.sku)
+          ? 'bermasalah di spreadsheet ini (lihat Kesalahan)'
+          : undefined
+      const variantSkus = p.variants.map((v) => v.sku)
+      const base = { productSku: p.sku, berat: p.paket ? null : p.berat, variantSkus, isPaket: Boolean(p.paket), source: 'spreadsheet' as const }
+      fileInfo.set(p.sku, { ...base, ...(unavailable ? { unavailable } : {}) })
+      for (const v of variantSkus) fileInfo.set(v, { ...base, variantSku: v, ...(unavailable ? { unavailable } : {}) })
+    }
+    for (const p of pakets) {
+      if (blocked.has(p.sku)) continue
+      const r = resolvePaketItems(p.sku, p.paket!, (sku) => dbInfo.get(sku) ?? fileInfo.get(sku))
+      if (r.issues.length > 0) r.issues.forEach(block)
+      else paketResolved.set(p.sku, { items: r.items, berat: r.berat! })
     }
   }
 
@@ -277,9 +466,16 @@ async function main() {
   const problemKeys = new Set([...issues.map((i) => i.sku ?? `baris ${i.row}`), ...blocked.keys()])
   say(`Produk siap: ${ready.length} · bermasalah: ${problemKeys.size}`)
   for (const p of ready) {
-    const v = p.variants.length > 0 ? `${p.variants.length} varian` : 'tanpa varian'
     const n = processed.get(p.sku)?.length ?? 0
-    say(`  ✓ ${p.sku} — ${p.name} (${v}, ${n > 0 ? `${n} foto` : 'belum ada foto → logo Infarm'})`)
+    const foto = n > 0 ? `${n} foto` : 'belum ada foto → logo Infarm'
+    const pk = paketResolved.get(p.sku)
+    if (pk) {
+      say(`  ✓ ${p.sku} — ${p.name} (paket: ${pk.items.length} isi, berat ${formatBerat(pk.berat)}, ${foto})`)
+      paketItemLines(pk.items).forEach((l) => say(l))
+      continue
+    }
+    const v = p.variants.length > 0 ? `${p.variants.length} varian` : 'tanpa varian'
+    say(`  ✓ ${p.sku} — ${p.name} (${v}, ${foto})`)
   }
   if (errorCount > 0) {
     say()
@@ -292,10 +488,11 @@ async function main() {
     say(`Ditahan dengan --kecuali=${EXCLUDE.join(',')} (${held.size} SKU, TIDAK disimpan):`)
     for (const [sku, n] of [...held].sort()) say(`  - ${sku}${n > 0 ? ` (${n} kesalahan, lihat laporan tanpa --kecuali)` : ' (siap, tapi ditahan)'}`)
   }
-  if (photos.warnings.length > 0) {
+  const notes = [...plan.notes.filter((i) => !isHeld(i.sku)), ...photos.warnings]
+  if (notes.length > 0) {
     say()
     say('Catatan:')
-    photos.warnings.forEach((i) => say(formatIssue(i)))
+    notes.forEach((i) => say(formatIssue(i)))
   }
   reportOverflow(photos.overflow)
   if (photos.unmatched.length > 0) {
@@ -327,17 +524,38 @@ async function main() {
 
   say()
   let saved = 0
-  for (const p of ready) {
+  // Produk biasa dulu, paket belakangan: paket boleh berisi produk baru dari spreadsheet yang sama,
+  // dan id-nya baru ada setelah produk itu tersimpan.
+  const order = [...ready.filter((p) => !p.paket), ...ready.filter((p) => p.paket)]
+  for (const p of order) {
     try {
-      await saveProduct(supabase, p, processed.get(p.sku) ?? [], wh?.id as string | undefined)
+      let paket: SavePaket | undefined
+      const pk = paketResolved.get(p.sku)
+      if (pk) {
+        paket = {
+          berat: pk.berat,
+          rows: pk.items.map((i) => {
+            const ids = componentIds.get(i.sku)
+            if (!ids) throw new Error(`isi ${i.sku} belum tersimpan (gagal di atas), paket tidak disimpan`)
+            return { component_product_id: ids.productId, component_variant_id: ids.variantId ?? null, quantity: i.quantity }
+          }),
+        }
+      }
+      const ids = await saveProduct(supabase, p, processed.get(p.sku) ?? [], wh?.id as string | undefined, paket)
+      // Catat id produk/varian baru supaya paket di belakang bisa merujuknya.
+      if (!componentIds.has(p.sku)) componentIds.set(p.sku, { productId: ids.productId })
+      for (const [sku, variantId] of ids.variantIds) {
+        if (!componentIds.has(sku)) componentIds.set(sku, { productId: ids.productId, variantId })
+      }
       saved++
-      say(`  ✓ tersimpan ${p.sku}`)
+      say(`  ✓ tersimpan ${p.sku}${paket ? ` (paket, ${paket.rows.length} isi)` : ''}`)
     } catch (err) {
       say(`  ✗ gagal ${p.sku}: ${(err as Error).message} (dibatalkan, tidak ada yang tertinggal)`)
     }
   }
   say()
   say(`Selesai: ${saved} dari ${ready.length} produk tersimpan dengan stok 0${SHOW ? '' : ', disembunyikan dari toko'}.`)
+  if (paketResolved.size > 0) say('Produk paket tidak punya stok sendiri — stoknya mengikuti stok isinya.')
   say('Berikutnya: tim gudang mengisi stok di OMS → Kelola Stok Gudang' + (SHOW ? '.' : ', lalu tampilkan produk lewat OMS → Produk → Pulihkan.'))
   return finish(saved === ready.length ? 0 : 1)
 }
@@ -346,7 +564,7 @@ async function main() {
 // Foto susulan untuk produk yang sudah ada di database (mis. hasil impor tanpa foto). Tak ada
 // spreadsheet: SKU dibaca dari nama berkas, dicocokkan dengan products.sku. Hanya image_url &
 // images yang diubah — harga, stok, dan status tampil produk tidak disentuh.
-async function photosOnly() {
+async function photosOnly(supabase: Supabase) {
   say(`Foto susulan — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
   say(SAVE ? `Mode: SIMPAN${OVERWRITE === true ? ' (foto lama DITIMPA)' : OVERWRITE ? ` (foto lama DITIMPA untuk ${[...OVERWRITE].join(', ')})` : ''}` : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
   say()
@@ -359,10 +577,6 @@ async function photosOnly() {
     return finish(1)
   }
 
-  loadEnv()
-  const supabase = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
-    auth: { persistSession: false },
-  })
   const { data, error } = await supabase.from('products').select('id, sku, image_url, images').not('sku', 'is', null)
   if (error) {
     say(`❌ Gagal membaca database: ${error.message}`)
@@ -432,6 +646,175 @@ async function photosOnly() {
   return finish(saved === ready.length && problems.length === 0 ? 0 : 1)
 }
 
+// Tepat satu spreadsheet di masukan; selain itu kesalahan dicatat dan null.
+function pickSheet(entries: Entry[]): Entry | null {
+  const sheets = entries.filter((e) => /\.(csv|xlsx)$/i.test(e.name) && !e.name.startsWith('~$'))
+  if (sheets.length === 1) return sheets[0]
+  say(
+    sheets.length === 0
+      ? '❌ Spreadsheet (.csv / .xlsx) tidak ditemukan di masukan.'
+      : `❌ Ada ${sheets.length} spreadsheet: ${sheets.map((s) => s.source).join(', ')}. Sisakan satu, atau sebutkan berkasnya langsung.`,
+  )
+  return null
+}
+
+// === Mode --isi-paket-saja ===
+// Menjadikan produk yang SUDAH ada sebagai paket (mis. ±14 SKU bundle batch 2 yang terimpor sebagai
+// produk biasa). Spreadsheet: sku_produk | sku_isi | jumlah_isi, satu baris per isi. Per produk:
+// isi paket lamanya DIGANTI seluruhnya dan beratnya dihitung ulang. Harga, foto, status tampil, dan
+// baris stok gudang lamanya tidak disentuh (aplikasi mengabaikan stok sendiri milik paket).
+async function isiPaketOnly(supabase: Supabase) {
+  say(`Isi paket — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
+  say(SAVE ? 'Mode: SIMPAN (isi paket lama DIGANTI)' : 'Mode: PERIKSA SAJA (tidak ada yang disimpan)')
+  say()
+
+  const sheet = pickSheet(inputs.flatMap(collect))
+  if (!sheet) return finish(1)
+  say(`Spreadsheet: ${sheet.source}`)
+  say()
+
+  const plan = buildIsiPaketPlan(readSheet(sheet.name, sheet.read()))
+  const problems: ImportIssue[] = [...plan.issues]
+  let updates: ReturnType<typeof planIsiPaket>['updates'] = []
+  let componentIds = new Map<string, ComponentIds>()
+
+  if (plan.groups.length > 0) {
+    const tableErr = await checkPaketTable(supabase)
+    if (tableErr) {
+      say(`❌ ${tableErr}`)
+      return finish(1)
+    }
+    try {
+      const targets = await loadIsiPaketTargets(supabase, plan.groups.map((g) => g.sku))
+      const loaded = await loadSkuInfo(supabase, plan.groups.flatMap((g) => g.items.map((i) => i.sku)))
+      componentIds = loaded.ids
+      const planned = planIsiPaket(plan.groups, targets, (sku) => loaded.info.get(sku))
+      updates = planned.updates
+      problems.push(...planned.issues)
+    } catch (err) {
+      say(`❌ Gagal membaca database: ${(err as Error).message}`)
+      return finish(1)
+    }
+  }
+
+  say(`Produk siap dijadikan paket: ${updates.length} · bermasalah: ${new Set(problems.map((i) => i.sku ?? `baris ${i.row}`)).size}`)
+  for (const u of updates) {
+    const t = u.target
+    const lama = t.currentItems > 0 ? `mengganti ${t.currentItems} isi lama` : 'belum paket'
+    const beratLama = t.berat ? formatBerat(t.berat) : 'kosong'
+    say(`  ✓ ${t.sku} — ${t.name} (paket: ${u.items.length} isi, ${lama}, berat ${beratLama} → ${formatBerat(u.berat)})`)
+    paketItemLines(u.items).forEach((l) => say(l))
+  }
+  if (problems.length > 0) {
+    say()
+    say(`Kesalahan (${problems.length}) — perbaiki lalu jalankan ulang:`)
+    problems.forEach((i) => say(formatIssue(i)))
+  }
+
+  if (!SAVE) {
+    say()
+    say(
+      problems.length > 0
+        ? 'Belum ada yang disimpan.'
+        : updates.length > 0
+          ? 'Semua beres. Jalankan ulang dengan --simpan untuk menyimpan isi paketnya.'
+          : 'Tidak ada isi paket yang bisa disimpan.',
+    )
+    return finish(problems.length === 0 ? 0 : 1)
+  }
+  if (problems.length > 0 && !SKIP_INVALID) {
+    say('\n❌ Tidak menyimpan apa pun karena masih ada kesalahan. Perbaiki dulu, atau tambahkan --lewati-salah untuk menyimpan yang siap saja.')
+    return finish(1)
+  }
+
+  say()
+  let saved = 0
+  for (const u of updates) {
+    try {
+      await replacePaketItems(supabase, u.target.id, u.items, u.berat, componentIds)
+      saved++
+      say(`  ✓ tersimpan ${u.target.sku} (${u.items.length} isi, berat ${formatBerat(u.berat)})`)
+    } catch (err) {
+      say(`  ✗ gagal ${u.target.sku}: ${(err as Error).message}`)
+    }
+  }
+  say()
+  say(`Selesai: isi paket tersimpan di ${saved} dari ${updates.length} produk.`)
+  say('Stok paket kini mengikuti stok isinya; stok lama produk ini diabaikan aplikasi.')
+  return finish(saved === updates.length && problems.length === 0 ? 0 : 1)
+}
+
+// Produk target --isi-paket-saja beserta jumlah varian, paket lain yang memakainya, dan isi saat ini.
+async function loadIsiPaketTargets(supabase: Supabase, skus: string[]): Promise<Map<string, IsiPaketTarget>> {
+  const products = await selectIn<ProductRow>(supabase, 'products', 'id, sku, name, berat', 'sku', skus)
+  const ids = products.map((p) => p.id)
+  const variants = await selectIn<VariantRow>(supabase, 'product_variants', 'id, sku, product_id', 'product_id', ids)
+  const asComponent = await selectIn<{ paket_id: string; component_product_id: string }>(
+    supabase,
+    'product_paket_items',
+    'paket_id, component_product_id',
+    'component_product_id',
+    ids,
+  )
+  const asPaket = await selectIn<{ paket_id: string }>(supabase, 'product_paket_items', 'paket_id', 'paket_id', ids)
+  const paketSkus = new Map(
+    (await selectIn<ProductRow>(supabase, 'products', 'id, sku, berat', 'id', asComponent.map((r) => r.paket_id))).map((p) => [p.id, p.sku]),
+  )
+  const out = new Map<string, IsiPaketTarget>()
+  for (const p of products) {
+    out.set(p.sku.toUpperCase(), {
+      id: p.id,
+      sku: p.sku.toUpperCase(),
+      name: p.name ?? '',
+      berat: p.berat,
+      variantCount: variants.filter((v) => v.product_id === p.id).length,
+      usedInPaket: asComponent.filter((r) => r.component_product_id === p.id).map((r) => paketSkus.get(r.paket_id) ?? r.paket_id),
+      currentItems: asPaket.filter((r) => r.paket_id === p.id).length,
+    })
+  }
+  return out
+}
+
+// Mengganti isi paket satu produk + berat-nya. Tanpa transaksi (PostgREST): bila langkah mana pun
+// gagal, isi lama dipulihkan dan berat lama tidak diubah.
+async function replacePaketItems(
+  supabase: Supabase,
+  paketId: string,
+  items: ResolvedPaketItem[],
+  berat: number,
+  ids: Map<string, ComponentIds>,
+) {
+  const rows = items.map((i) => {
+    const c = ids.get(i.sku)
+    if (!c) throw new Error(`id isi ${i.sku} tidak terbaca`)
+    return { paket_id: paketId, component_product_id: c.productId, component_variant_id: c.variantId ?? null, quantity: i.quantity }
+  })
+
+  const { data: old, error: oErr } = await supabase
+    .from('product_paket_items')
+    .select('paket_id, component_product_id, component_variant_id, quantity')
+    .eq('paket_id', paketId)
+  if (oErr) throw new Error(`baca isi lama: ${oErr.message}`)
+
+  const restore = async () => {
+    await supabase.from('product_paket_items').delete().eq('paket_id', paketId)
+    if (old && old.length > 0) await supabase.from('product_paket_items').insert(old as never)
+  }
+
+  const { error: dErr } = await supabase.from('product_paket_items').delete().eq('paket_id', paketId)
+  if (dErr) throw new Error(`hapus isi lama: ${dErr.message}`)
+  const { error: iErr } = await supabase.from('product_paket_items').insert(rows as never)
+  if (iErr) {
+    await restore()
+    throw new Error(`simpan isi paket: ${iErr.message} (isi lama dipulihkan)`)
+  }
+  const { error: bErr } = await supabase.from('products').update({ berat } as never).eq('id', paketId)
+  if (bErr) {
+    await restore()
+    throw new Error(`simpan berat: ${bErr.message} (isi lama dipulihkan)`)
+  }
+}
+
 type Supabase = SupabaseClient
 
 // Produk yang slide-nya melebihi batas foto: dicatat mana yang dipasang dan mana yang tidak,
@@ -463,9 +846,21 @@ async function uploadPhotos(supabase: Supabase, photos: Buffer[], uploaded: stri
   return urls
 }
 
-async function saveProduct(supabase: Supabase, p: PlannedProduct, photos: Buffer[], warehouseId: string | undefined) {
+type PaketItemRow = { component_product_id: string; component_variant_id: string | null; quantity: number }
+// Produk paket: berat hasil hitung + baris product_paket_items. Paket tak punya varian maupun baris
+// stok gudang (stoknya turunan dari isinya).
+type SavePaket = { berat: number; rows: PaketItemRow[] }
+
+async function saveProduct(
+  supabase: Supabase,
+  p: PlannedProduct,
+  photos: Buffer[],
+  warehouseId: string | undefined,
+  paket?: SavePaket,
+): Promise<{ productId: string; variantIds: Map<string, string> }> {
   const uploaded: string[] = []
   let productId: string | null = null
+  const variantIds = new Map<string, string>()
   try {
     const urls = await uploadPhotos(supabase, photos, uploaded)
 
@@ -485,12 +880,20 @@ async function saveProduct(supabase: Supabase, p: PlannedProduct, photos: Buffer
         description: p.description,
         archived: !SHOW,
         min_order_qty: p.minOrderQty,
-        berat: p.berat,
+        berat: paket ? paket.berat : p.berat,
       } as never)
       .select('id')
       .single()
     if (pErr || !product) throw new Error(`simpan produk: ${pErr?.message ?? 'tanpa id'}`)
     productId = (product as { id: string }).id
+
+    if (paket) {
+      const { error: kErr } = await supabase
+        .from('product_paket_items')
+        .insert(paket.rows.map((r) => ({ ...r, paket_id: productId })) as never)
+      if (kErr) throw new Error(`simpan isi paket: ${kErr.message}`)
+      return { productId, variantIds }
+    }
 
     const stockRows: Record<string, unknown>[] = []
     if (p.variants.length > 0) {
@@ -506,9 +909,12 @@ async function saveProduct(supabase: Supabase, p: PlannedProduct, photos: Buffer
             is_default: v.isDefault,
           })) as never,
         )
-        .select('id')
+        .select('id, sku')
       if (vErr || !variants) throw new Error(`simpan varian: ${vErr?.message ?? 'tanpa id'}`)
-      for (const v of variants as { id: string }[]) stockRows.push({ product_id: productId, variant_id: v.id, warehouse_id: warehouseId, stok: 0 })
+      for (const v of variants as { id: string; sku: string }[]) {
+        variantIds.set(v.sku.toUpperCase(), v.id)
+        stockRows.push({ product_id: productId, variant_id: v.id, warehouse_id: warehouseId, stok: 0 })
+      }
     } else {
       stockRows.push({ product_id: productId, warehouse_id: warehouseId, stok: 0 })
     }
@@ -517,8 +923,9 @@ async function saveProduct(supabase: Supabase, p: PlannedProduct, photos: Buffer
       const { error: sErr } = await supabase.from('product_stock_per_warehouse').insert(stockRows as never)
       if (sErr) throw new Error(`simpan stok gudang: ${sErr.message}`)
     }
+    return { productId, variantIds }
   } catch (err) {
-    // Batalkan seluruhnya: varian & baris stok ikut terhapus lewat ON DELETE CASCADE.
+    // Batalkan seluruhnya: varian, baris stok, dan isi paket ikut terhapus lewat ON DELETE CASCADE.
     if (productId) await supabase.from('products').delete().eq('id', productId)
     if (uploaded.length > 0) await supabase.storage.from(BUCKET).remove(uploaded)
     throw err

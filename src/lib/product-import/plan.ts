@@ -5,7 +5,7 @@
 //
 // ── Bentuk spreadsheet (satu baris per produk ATAU per varian) ──
 //   sku_produk | nama_produk | kategori | deskripsi | berat_gram | min_beli | harga_coret |
-//   harga_jual | nama_varian | sku_varian | varian_utama
+//   harga_jual | nama_varian | sku_varian | varian_utama | sku_isi | jumlah_isi
 //
 // - Produk TANPA varian: satu baris, kolom varian dikosongkan.
 // - Produk BERVARIAN: satu baris per varian dengan sku_produk yang SAMA. Data produk (nama,
@@ -13,6 +13,8 @@
 //   berikutnya ikut diisi, isinya wajib sama — beda isi hampir selalu salah salin.
 // - Harga produk bervarian = harga_jual varian utama (kolom varian_utama "ya"; kosong → varian
 //   pertama), sama dengan yang dilakukan OMS.
+// - Produk PAKET: satu baris per isi paket (kolom sku_isi + jumlah_isi) dengan sku_produk yang sama;
+//   tanpa kolom varian dan tanpa berat (dihitung dari isinya). Aturannya di lib/product-import/paket.ts.
 // - Stok TIDAK ada di spreadsheet: semua produk masuk dengan stok 0 dan diisi tim gudang lewat
 //   OMS → Kelola Stok Gudang (keputusan pemilik 2026-10-14).
 //
@@ -41,6 +43,7 @@ import {
   validatePrice,
   validateSkuFormat,
 } from '@/lib/product-validation'
+import { parsePaketRows, type PlannedPaketItem } from '@/lib/product-import/paket'
 import type { ProductCategory } from '@/types/product'
 
 export const IMPORT_COLUMNS = [
@@ -55,10 +58,14 @@ export const IMPORT_COLUMNS = [
   'nama_varian',
   'sku_varian',
   'varian_utama',
+  'sku_isi',
+  'jumlah_isi',
 ] as const
 type Column = (typeof IMPORT_COLUMNS)[number]
 
-const REQUIRED_COLUMNS: Column[] = ['sku_produk', 'nama_produk', 'kategori', 'deskripsi', 'berat_gram', 'harga_jual']
+// berat_gram TIDAK wajib di baris judul: berkas yang isinya hanya produk paket (beratnya dihitung)
+// tak perlu kolom itu. Produk biasa tanpa berat tetap ditolak per baris ("Berat (gram) wajib diisi").
+const REQUIRED_COLUMNS: Column[] = ['sku_produk', 'nama_produk', 'kategori', 'deskripsi', 'harga_jual']
 
 // Kolom yang menjadi milik PRODUK (bukan varian) — wajib sama di setiap baris produk yang sama.
 const PRODUCT_LEVEL: Column[] = ['nama_produk', 'kategori', 'deskripsi', 'berat_gram', 'min_beli', 'harga_coret']
@@ -87,6 +94,9 @@ export type PlannedProduct = {
   price: number // harga jual (= promo_price)
   originalPrice?: number // harga coret, bila diisi
   variants: PlannedVariant[]
+  // Produk PAKET: isinya (belum dicocokkan ke database). `berat` paket = 0 di rencana ini dan
+  // dihitung skrip dari berat isinya (lib/product-import/paket.ts → resolvePaketItems).
+  paket?: PlannedPaketItem[]
   rows: number[]
 }
 
@@ -162,12 +172,14 @@ function isYes(raw: string): boolean {
   return ['ya', 'y', 'yes', 'true', '1', 'utama', 'x', 'v', '✓'].includes(raw.trim().toLowerCase())
 }
 
-export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issues: ImportIssue[] } {
+// `notes` = catatan yang tidak menggagalkan produk (mis. berat_gram paket yang diabaikan).
+export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issues: ImportIssue[]; notes: ImportIssue[] } {
   const issues: ImportIssue[] = []
-  if (rows.length === 0) return { products: [], issues: [{ message: 'Spreadsheet kosong.' }] }
+  const notes: ImportIssue[] = []
+  if (rows.length === 0) return { products: [], issues: [{ message: 'Spreadsheet kosong.' }], notes }
 
   const { map, issues: headerIssues } = mapHeader(rows[0])
-  if (headerIssues.length > 0) return { products: [], issues: headerIssues }
+  if (headerIssues.length > 0) return { products: [], issues: headerIssues, notes }
 
   // Kelompokkan baris per sku_produk, urutan kemunculan dipertahankan.
   const groups = new Map<string, RawRow[]>()
@@ -231,9 +243,18 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
     const descErr = validateDescription(description)
     if (descErr) fail(descErr + '.')
 
-    const berat = parseWholeNumber(first.get('berat_gram'))
-    const beratErr = berat === null ? 'Berat (gram) wajib diisi angka bulat' : validateBerat(berat)
-    if (beratErr) fail(beratErr + '.')
+    // Produk paket = ada baris yang mengisi sku_isi. Beratnya dihitung dari isi, bukan dari kolom.
+    const isPaket = group.some((r) => r.get('sku_isi') !== '')
+    let berat: number | null = 0
+    if (isPaket) {
+      if (group.some((r) => r.get('berat_gram') !== '')) {
+        notes.push({ row: first.row, sku, message: 'berat_gram diabaikan untuk produk paket — beratnya dihitung dari berat isi × jumlah.' })
+      }
+    } else {
+      berat = parseWholeNumber(first.get('berat_gram'))
+      const beratErr = berat === null ? 'Berat (gram) wajib diisi angka bulat' : validateBerat(berat)
+      if (beratErr) fail(beratErr + '.')
+    }
 
     const minRaw = first.get('min_beli')
     const minOrderQty = minRaw === '' ? 1 : parseWholeNumber(minRaw)
@@ -244,17 +265,35 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
     const variantRows = group.filter((r) => r.get('nama_varian') !== '' || r.get('sku_varian') !== '')
     const variants: PlannedVariant[] = []
     let price: number | null = null
+    let paket: PlannedPaketItem[] | undefined
 
-    if (variantRows.length > 0 && variantRows.length < group.length) {
-      fail('Produk bervarian: setiap barisnya wajib mengisi nama_varian dan sku_varian.')
-    }
-
-    if (variantRows.length === 0) {
+    if (isPaket) {
+      if (group.some((r) => r.get('nama_varian') !== '' || r.get('sku_varian') !== '' || r.get('varian_utama') !== '')) {
+        fail('Produk paket tidak boleh memakai kolom varian (nama_varian, sku_varian, varian_utama) — paket tidak bervarian. Tulis tiap isinya di sku_isi + jumlah_isi.')
+      }
+      // Harga satu untuk seluruh paket: baris isi berikutnya boleh kosong, tapi bila diisi harus sama.
+      for (const r of group.slice(1)) {
+        const v = r.get('harga_jual')
+        if (v !== '' && v !== first.get('harga_jual')) {
+          fail(`Kolom harga_jual berbeda dari baris ${first.row} untuk paket yang sama ("${v}" vs "${first.get('harga_jual')}"). Harga paket cukup di baris pertama.`, r.row)
+        }
+      }
+      const parsed = parsePaketRows(
+        sku,
+        group.map((r) => ({ row: r.row, skuIsi: r.get('sku_isi'), jumlah: r.get('jumlah_isi') })),
+      )
+      issues.push(...parsed.issues)
+      paket = parsed.items
+      price = parseWholeNumber(first.get('harga_jual'))
+      const priceErr = price === null ? 'Harga jual wajib diisi angka bulat' : validatePrice(price)
+      if (priceErr) fail(priceErr + '.')
+    } else if (variantRows.length === 0) {
       if (group.length > 1) fail(`sku_produk ${sku} muncul di ${group.length} baris tanpa varian. Isi nama_varian & sku_varian, atau hapus baris ganda.`)
       price = parseWholeNumber(first.get('harga_jual'))
       const priceErr = price === null ? 'Harga jual wajib diisi angka bulat' : validatePrice(price)
       if (priceErr) fail(priceErr + '.')
     } else {
+      if (variantRows.length < group.length) fail('Produk bervarian: setiap barisnya wajib mengisi nama_varian dan sku_varian.')
       const defaults = variantRows.filter((r) => isYes(r.get('varian_utama')))
       if (defaults.length > 1) fail(`Varian utama lebih dari satu (baris ${defaults.map((r) => r.row).join(', ')}). Pilih satu.`)
       const defaultRow = defaults[0] ?? variantRows[0]
@@ -298,12 +337,13 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
         price,
         originalPrice,
         variants,
+        ...(paket ? { paket } : {}),
         rows: group.map((r) => r.row),
       })
     }
   }
 
-  return { products, issues }
+  return { products, issues, notes }
 }
 
 // === Foto ===

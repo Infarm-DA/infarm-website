@@ -1,0 +1,7 @@
+﻿sku_produk;nama_produk;kategori;deskripsi;min_beli;harga_coret;harga_jual;sku_isi;jumlah_isi
+PKT-SELADA-STARTER;Paket Starter Selada Hidroponik;Paket;Paket lengkap untuk mulai menanam selada hidroponik: benih selada keriting dan pupuk NPK seimbang.;1;45000;38000;BNH-001;2
+PKT-SELADA-STARTER;;;;;;;PPK-010-250;1
+PKT-NPK-HEMAT;Paket Hemat Pupuk NPK 1,5 kg;Paket;Tiga kemasan pupuk NPK Mutiara 500 gram dalam satu paket hemat untuk kebun rumahan.;1;60000;54000;PPK-010-500;3
+PKT-KEBUN-LENGKAP;Paket Kebun Lengkap;Paket;Benih selada, pupuk NPK 1 kg, dan pupuk NPK 250 gram untuk satu musim tanam di pekarangan.;1;;65000;BNH-001;
+PKT-KEBUN-LENGKAP;;;;;;;PPK-010-1000;1
+PKT-KEBUN-LENGKAP;;;;;;;PPK-010-250;2
