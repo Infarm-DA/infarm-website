@@ -660,7 +660,7 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   `b***@domain`, `refundNote` dibuang; wilayah alamat tetap utuh. Dipasang di `/api/orders/list`,
   `/api/oms/orders/detail`, `/api/orders/update-status`, `/api/oms/refunds` GET, `/api/oms/search`,
   `/api/notifications` (nama di pesan "pesanan bermasalah"), dan tabel pesanan terbaru dashboard.
-  Ekspor CSV staff tanpa kolom Customer & Telepon (flag `buyerPiiMasked` dari `/api/orders/list`).
+  Ekspor CSV Pesanan (semua peran) tanpa data pembeli sama sekali — satu baris per produk, lihat `lib/order-export.ts`.
   Peran selain `'admin'` SELALU tersensor; identitas tak terbaca → diperlakukan sebagai staff.
   Nama pengulas di halaman Ulasan TIDAK disensor (sudah tampil publik di toko). Aksi tulis staff
   belum dikunci selain yang memakai `requireAdminRole` — menunggu keputusan pemilik.

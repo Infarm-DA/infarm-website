@@ -14,7 +14,7 @@ import PickupScheduleCard from '@/components/oms/PickupScheduleCard'
 import WarehouseMultiFilter from '@/components/oms/WarehouseMultiFilter'
 import DateRangePicker from '@/components/oms/DateRangePicker'
 import { paymentMethodLabel } from '@/lib/payment-method'
-import { orderExportFileName } from '@/lib/order-export'
+import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
 import type {
   Order,
@@ -65,9 +65,6 @@ function OrdersContent() {
 
   // === State ===
   const [orders, setOrders] = useState<Order[]>([])
-  // true = akun 'staff': data pembeli tersensor dari server & ekspor CSV tanpa kolom pembeli.
-  // Awalnya true (tertutup) sampai server menjawab.
-  const [buyerPiiMasked, setBuyerPiiMasked] = useState(true)
   const [couriers, setCouriers] = useState<string[]>([])
   // Gudang aktif untuk dropdown filter (dari endpoint list, bukan /api/warehouses/list — supaya
   // halaman ini tetap satu request).
@@ -227,10 +224,9 @@ function OrdersContent() {
 
     fetch(url)
       .then((res) => res.json())
-      .then((data: { orders?: Order[]; buyerPiiMasked?: boolean; couriers?: string[]; warehouses?: { id: string; nama: string }[] }) => {
+      .then((data: { orders?: Order[]; couriers?: string[]; warehouses?: { id: string; nama: string }[] }) => {
         if (active) {
           setOrders(data.orders ?? [])
-          setBuyerPiiMasked(data.buyerPiiMasked === true)
           if (data.couriers) setCouriers(data.couriers)
           if (data.warehouses) setWarehouses(data.warehouses)
         }
@@ -369,58 +365,19 @@ function OrdersContent() {
   }
 
   // === Helper: Ekspor pesanan ter-filter ke CSV ===
-  // Mengekspor `orders` (sudah difilter server-side sesuai filter aktif) sebagai file CSV.
+  // Mengekspor `orders` (sudah difilter server-side sesuai filter aktif) sebagai file CSV, SATU
+  // BARIS PER PRODUK — kolom & aturannya di lib/order-export.ts (pesanan Dibatalkan tidak ikut,
+  // data pembeli tidak ikut untuk peran apa pun).
   function exportCsv() {
-    if (orders.length === 0) return
+    const rows = orderItemExportRows(orders, formatDate, warehouseLabel)
+    if (rows.length === 0) return
 
     // Bungkus nilai dengan tanda kutip + escape kutip ganda (aman untuk koma/newline)
-    const esc = (val: string | number | undefined | null): string => {
-      const s = String(val ?? '')
-      return `"${s.replace(/"/g, '""')}"`
-    }
-
-    // Peran 'staff' (buyerPiiMasked) mengekspor TANPA kolom Customer & Telepon — keputusan pemilik
-    // 2026-10-13: file ekspor mudah berpindah tangan, jadi tak memuat data pembeli sama sekali,
-    // bahkan dalam bentuk tersensor. Datanya sendiri sudah tersensor dari server (lib/oms-pii.ts).
-    const buyerColumns = buyerPiiMasked ? [] : ['Customer', 'Telepon']
-    const headers = [
-      'No. Invoice',
-      ...buyerColumns,
-      'Total',
-      'Kurir',
-      'Layanan',
-      'No. Resi',
-      'Status Booking Kurir',
-      'Pembayaran',
-      // Dipakai saat merekap pesanan yang perlu pengembalian dana: jalur transfer bank dan
-      // e-wallet ditangani sangat berbeda, dan tanpa kolom ini rekapnya harus dicocokkan manual.
-      'Metode Bayar',
-      'Status',
-      'Gudang',
-      'Tanggal',
-    ]
-
-    const rows = orders.map((o) =>
-      [
-        formatInvoice(o.orderId),
-        ...(buyerPiiMasked ? [] : [o.customerName, o.customerPhone ?? '']),
-        o.totalAmount,
-        o.logistics?.courier ?? '',
-        o.logistics?.service ?? '',
-        o.trackingNumber ?? '',
-        o.shipmentStatus === 'FAILED' ? `GAGAL: ${o.shipmentError ?? ''}` : (o.shipmentStatus ?? ''),
-        o.paymentStatus,
-        paymentMethodLabel(o.paymentMethod) ?? '',
-        o.status ?? '',
-        warehouseLabel(o),
-        formatDate(o.date),
-      ]
-        .map(esc)
-        .join(','),
-    )
+    const esc = (val: string | number): string => `"${String(val).replace(/"/g, '""')}"`
+    const lines = [ORDER_ITEM_EXPORT_HEADERS, ...rows].map((r) => r.map(esc).join(','))
 
     // BOM (﻿) agar Excel membaca UTF-8 dengan benar (karakter Indonesia)
-    const csv = '﻿' + [headers.map(esc).join(','), ...rows].join('\r\n')
+    const csv = '﻿' + lines.join('\r\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
 
