@@ -59,6 +59,10 @@ create index if not exists product_paket_items_component_idx
 -- (service_role) saja.
 alter table public.product_paket_items enable row level security;
 revoke all on table public.product_paket_items from anon, authenticated;
+-- Izin server DITULIS EKSPLISIT: production tak memberi service_role akses otomatis ke tabel baru
+-- (27 Okt 2026: SELECT dari aplikasi ditolak 42501 walau migration sudah jalan). Preview memberi
+-- otomatis, jadi baris ini tak mengubah apa pun di sana.
+grant select, insert, update, delete on table public.product_paket_items to service_role;
 
 -- === 2. Penjaga isi paket ===
 --
@@ -458,6 +462,10 @@ grant execute on function public.create_order_with_items(
 --           position('PROMO_QUOTA_EXHAUSTED' in pg_get_functiondef(p.oid)) > 0 as kuota_terpasang
 --    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
 --    where n.nspname = 'public' and p.proname = 'create_order_with_items' and p.pronargs = 22;
+--
+-- a2. Izin server (harus memuat SELECT, INSERT, UPDATE, DELETE):
+--    select privilege_type from information_schema.role_table_grants
+--    where table_name = 'product_paket_items' and grantee = 'service_role' order by 1;
 --
 -- e. Belum ada paket (tabel masih kosong sampai OMS dipakai):
 --    select count(*) from public.product_paket_items;
