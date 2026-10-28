@@ -1148,6 +1148,32 @@ resi masih roadmap (dijalankan dengan mock).
    (Email WAJIB dan menjadi kunci Lacak Pesanan — lihat "Validasi Form Checkout" & "Layanan Pesanan Guest".)
 9. User isi form → klik "Bayar Sekarang" → `POST /api/orders/create` → RPC atomik `create_order_with_items`
    (insert `orders` + `order_items` + kurangi stok; rollback bila stok kurang; nomor invoice `INV-…`)
+   Sebelum RPC, server bisa menolak dengan **409** yang meminta pembeli melihat angka baru lalu
+   menekan bayar lagi: `SHIPPING_CHANGED`/`SHIPPING_MISMATCH` (ongkir), `PROMO_QUOTA_EXHAUSTED`
+   (kuota promo habis), dan `PRICE_CHANGED` (harga berubah — lihat di bawah).
+
+#### 409 `PRICE_CHANGED` — harga berubah sejak halaman dibuka
+
+Server selalu menagih harga otoritatif dari DB (K-3), tapi TIDAK diam-diam: bila admin mengubah
+harga selagi halaman produk/checkout pembeli terbuka (uji preview 28 Okt 2026: Rp15.000 → Rp10.000,
+checkout menampilkan Rp37.000 sementara pesanan dibuat Rp27.000), pesanan ditolak sebelum apa pun
+disimpan. Aturan perbandingannya satu fungsi murni, `src/lib/price-change.ts` (`detectPriceChange`):
+
+- **Per baris**: `items[].price` kiriman checkout vs harga satuan server (promo_price / harga varian /
+  alokasi paket `allocateComboPrices`). Hadiah promo tak dibandingkan (klien tak mengirimnya).
+- **Total**: `totalAmount` kiriman checkout vs total server (`subtotal + ongkir − diskon − subsidi
+  ongkir`) yang dihitung pada **ongkir pilihan pembeli** — pindah ke gudang bertarif lebih murah tetap
+  diterima tanpa bertanya seperti sebelumnya. Selisih total saja (mis. promo mulai/berakhir) juga
+  memicu `PRICE_CHANGED`, dengan `items` kosong.
+- Semua angka dibulatkan ke rupiah utuh.
+
+Respons: `{ code: 'PRICE_CHANGED', error, items: [{ productId, variantId?, comboId?, name, oldPrice,
+newPrice }], newTotal }`. Checkout (`src/app/checkout/page.tsx`) lalu memperbarui harga baris di cookie
+`infarm_checkout` (dicocokkan produk+varian+paket), memuat ulang produk (`by-ids`) dan promo dengan
+`?fresh=1`, menampilkan pesan menetap "Nama: Rp15.000 → Rp10.000" + "Total baru Rp…", dan TIDAK
+mengarahkan ke pembayaran. Percobaan kedua membawa harga baru, jadi cocok. Detail produk di checkout
+juga selalu ditarik dengan `?fresh=1` (lolos cache CDN). Klien API lama yang mengirim `totalAmount`
+asal (mis. 0) kini mendapat 409 ini.
 10. Backend **terbitkan sesi pembayaran** → `POST /api/payments/invoice` → Xendit Payment Sessions (`POST /sessions`) *(sudah ada, dipakai checkout)*
 11. Xendit kirim balik `payment_link_url` + `expires_at`; `payment_session_id` disimpan ke `orders.id_transaksi`, tautan & kedaluwarsanya ke `invoice_url`/`invoice_expires_at` *(sudah ada)*
 12. Pembeli diarahkan ke halaman pembayaran Xendit dan memilih metodenya di sana; menekan "Bayar Sekarang" lagi memakai ULANG sesi yang sama selama belum kedaluwarsa *(sudah ada)*

@@ -9,7 +9,7 @@ import { notFound } from 'next/navigation'
 // Halaman detail di-cache & revalidasi tiap 30 detik (ISR). Baca data lewat wrapper BER-CACHE
 // (cached-reads) agar query Supabase tak lagi memaksa halaman jadi dynamic. Update produk/ulasan/
 // combo/stok di OMS memicu revalidateTag(...) → cache langsung diperbarui tanpa tunggu 30 detik.
-export const revalidate = 30
+export const revalidate = 300
 // Aktifkan ISR untuk route dinamis: tanpa ini Next 16 menandai [id] sebagai fully dynamic.
 // Return [] = tidak ada halaman di-prebuild saat build; tiap id di-render on-demand lalu
 // di-cache (ISR blocking) sesuai `revalidate`/`revalidateTag`.
@@ -220,7 +220,7 @@ export default async function ProductDetailPage({
           <BundleOffer combos={productCombos} imageById={imageById} stockById={comboStockById} />
 
           {/* 6 — "Produk yang Pernah Anda Lihat" (dari localStorage real-time) */}
-          <RecentlyViewed currentProductId={id} allProducts={allProducts} />
+          <RecentlyViewed currentProductId={id} />
 
           {/* 7 — Ulasan pembeli: skor ringkas, filter, daftar komentar */}
           <ProductReviews

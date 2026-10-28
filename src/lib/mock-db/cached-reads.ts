@@ -28,10 +28,15 @@ import type { Product, CatalogCardProduct } from '@/types/product'
 
 // Durasi cache storefront (detik). Data e-commerce tak berubah tiap detik; 30s cukup segar.
 const REVALIDATE = 30
+// Katalog & detail produk: 5 menit. Setiap jalur yang mengubah produk/stok sudah memanggil
+// revalidateTag('products') sehingga perubahan tetap LANGSUNG tampil; jeda ini hanya cadangan.
+// Dinaikkan 28 Okt 2026: katalog 317 produk (±1 MB) yang ditulis ulang tiap 30 detik membengkakkan
+// ISR Writes Vercel.
+const PRODUCTS_REVALIDATE = 300
 
 // Seluruh produk (untuk peta stok/gambar combo & "dilihat sebelumnya" di detail produk).
 export const getCachedProducts = unstable_cache(readProducts, ['storefront-products'], {
-  revalidate: REVALIDATE,
+  revalidate: PRODUCTS_REVALIDATE,
   tags: ['products'],
 })
 
@@ -68,7 +73,7 @@ export const getCachedRatingSummaryByProduct = unstable_cache(
 // Satu produk berdasarkan id. keyParts menyertakan id agar tiap produk punya entri cache sendiri.
 export function getCachedProductById(id: string) {
   return unstable_cache(() => getProductById(id), ['storefront-product', id], {
-    revalidate: REVALIDATE,
+    revalidate: PRODUCTS_REVALIDATE,
     tags: ['products'],
   })()
 }
