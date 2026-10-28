@@ -3,7 +3,7 @@
 // pengatur jumlah (- qty +). Presentational — semua aksi dikirim lewat callback dari parent.
 
 import { useEffect, useState } from 'react'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { Check } from 'lucide-react'
 import type { CartLineItem } from '@/types/cart'
@@ -80,7 +80,7 @@ export default function CartItemRow({
         className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50 transition hover:opacity-80"
       >
         {/* unoptimized: placeholder SVG sementara */}
-        <Image src={imageUrl} alt={name} fill unoptimized sizes="96px" className="object-cover" />
+        <ThumbImage src={imageUrl} alt={name} fill unoptimized sizes="96px" className="object-cover" />
       </Link>
 
       {/* Detail & kontrol */}

@@ -2,7 +2,7 @@
 // Seksi "Kamu sempat lihat ini" pada halaman keranjang: grid 2 kartu produk dengan badge promo,
 // harga coret, dan harga diskon. Presentational.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { type Product, isProductOnSale } from '@/types/product'
 import { formatRupiah } from '@/lib/format'
@@ -42,7 +42,7 @@ function RecentCard({ product }: { product: Product }) {
     >
       <div className="relative aspect-square w-full bg-zinc-50">
         {/* unoptimized: placeholder SVG sementara */}
-        <Image
+        <ThumbImage
           src={imageUrl}
           alt={name}
           fill

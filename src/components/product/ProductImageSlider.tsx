@@ -3,9 +3,14 @@
 // src/components/product/ProductImageSlider.tsx
 // Slider foto produk (maks MAX_PRODUCT_IMAGES) dengan geser horizontal (scroll-snap) + indikator bulat (dots).
 // Client Component karena memantau posisi scroll untuk menandai foto yang sedang aktif.
+//
+// PERFORMA (LCP mobile): foto besar hanya dirender untuk slide aktif ±1; slide lain berupa kotak
+// kosong selebar slide (scroll-snap & dots tetap jalan). Slide yang pernah tampil diingat agar
+// tidak dimuat ulang saat digeser balik. Strip thumbnail 64 px memakai thumbnail 400 px (ThumbImage).
 
 import Image from 'next/image'
 import { useRef, useState } from 'react'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 
 // Menampilkan galeri foto yang bisa digeser; dot bawah menandai & memilih foto aktif.
@@ -20,19 +25,36 @@ export default function ProductImageSlider({
   const photos = images.slice(0, MAX_PRODUCT_IMAGES)
   const trackRef = useRef<HTMLDivElement>(null)
   const [activeIndex, setActiveIndex] = useState(0)
+  // Indeks slide yang <Image>-nya sudah pernah dirender (awal: foto 1 & 2)
+  const [pernahTampil, setPernahTampil] = useState<Set<number>>(() => new Set([0, 1]))
+
+  // Tandai slide index±1 boleh dirender (state baru hanya bila ada indeks yang bertambah)
+  function tandaiTampil(index: number) {
+    setPernahTampil((lama) => {
+      const kandidat = [index - 1, index, index + 1].filter((i) => i >= 0 && i < photos.length)
+      if (kandidat.every((i) => lama.has(i))) return lama
+      const baru = new Set(lama)
+      for (const i of kandidat) baru.add(i)
+      return baru
+    })
+  }
 
   // Hitung foto aktif dari posisi scroll (lebar 1 slide = lebar kontainer)
   function handleScroll() {
     const track = trackRef.current
     if (!track) return
     const index = Math.round(track.scrollLeft / track.clientWidth)
-    if (index !== activeIndex) setActiveIndex(index)
+    if (index !== activeIndex) {
+      setActiveIndex(index)
+      tandaiTampil(index)
+    }
   }
 
-  // Geser track ke foto tertentu saat dot diklik
+  // Geser track ke foto tertentu saat dot/thumbnail diklik (foto tujuan langsung mulai dimuat)
   function goTo(index: number) {
     const track = trackRef.current
     if (!track) return
+    tandaiTampil(index)
     track.scrollTo({ left: index * track.clientWidth, behavior: 'smooth' })
   }
 
@@ -47,16 +69,20 @@ export default function ProductImageSlider({
         >
           {photos.map((src, i) => (
             <div key={i} className="relative aspect-square w-full shrink-0 snap-center bg-zinc-50">
-              {/* unoptimized: imageUrl masih SVG placeholder; hapus saat memakai foto raster asli */}
-              <Image
-                src={src}
-                alt={`${alt} — foto ${i + 1}`}
-                fill
-                unoptimized
-                priority={i === 0}
-                sizes="(max-width: 1024px) 100vw, 512px"
-                className="object-cover"
-              />
+              {/* unoptimized: tanpa Vercel Image Optimization (tagihan). Slide di luar aktif±1 yang
+                  belum pernah tampil dibiarkan kosong — div slide tetap selebar kontainer. */}
+              {pernahTampil.has(i) && (
+                <Image
+                  src={src}
+                  alt={`${alt} — foto ${i + 1}`}
+                  fill
+                  unoptimized
+                  priority={i === 0}
+                  loading={i === 0 ? undefined : 'lazy'}
+                  sizes="(max-width: 1024px) 100vw, 512px"
+                  className="object-cover"
+                />
+              )}
             </div>
           ))}
         </div>
@@ -102,7 +128,7 @@ export default function ProductImageSlider({
                   : 'border-transparent opacity-60 hover:opacity-100'
               }`}
             >
-              <Image
+              <ThumbImage
                 src={src}
                 alt={`${alt} — thumbnail ${i + 1}`}
                 fill

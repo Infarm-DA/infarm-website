@@ -39,7 +39,8 @@
 //
 // Yang ditulis per produk, sama dengan produk yang dibuat lewat OMS (lib/mock-db/products.ts →
 // saveProduct, lib/mock-db/variants.ts → createVariant):
-//   1. foto → WebP maks. 1200 px → Storage `product-images/products/<uuid>.webp`, cache 1 tahun
+//   1. foto → WebP maks. 1200 px → Storage `product-images/products/<uuid>.webp`, cache 1 tahun,
+//      + thumbnail 400 px di `thumbs/<uuid>.webp` (src/lib/product-thumb.ts; gagal = peringatan saja)
 //   2. baris `products` (badge "Baru", stok 0, `archived` = true kecuali --tampilkan)
 //   3. baris `product_variants` (stok 0)
 //   4. baris `product_stock_per_warehouse` stok 0 di gudang default
@@ -80,6 +81,8 @@ import {
 } from '@/lib/product-import/paket'
 import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import { readSheet } from '@/lib/product-import/sheet-reader'
+import { thumbPath } from '@/lib/product-thumb'
+import { buatThumbnail } from './lib/thumbnail'
 
 const BUCKET = 'product-images'
 const FOLDER = 'products'
@@ -975,8 +978,8 @@ function reportOverflow(list: PhotoOverflow[]) {
   }
 }
 
-// Mengunggah foto hasil olahan ke Storage. Path yang sudah terunggah dicatat ke `uploaded` supaya
-// pemanggil bisa menghapusnya bila langkah berikutnya gagal.
+// Mengunggah foto hasil olahan ke Storage. Path yang sudah terunggah (foto asli DAN thumbnail-nya)
+// dicatat ke `uploaded` supaya pemanggil bisa menghapus keduanya bila langkah berikutnya gagal.
 async function uploadPhotos(supabase: Supabase, photos: Buffer[], uploaded: string[]): Promise<string[]> {
   const urls: string[] = []
   for (const photo of photos) {
@@ -987,8 +990,26 @@ async function uploadPhotos(supabase: Supabase, photos: Buffer[], uploaded: stri
     if (error) throw new Error(`unggah foto: ${error.message}`)
     uploaded.push(path)
     urls.push(supabase.storage.from(BUCKET).getPublicUrl(path).data.publicUrl)
+    await uploadThumbnail(supabase, path, photo, uploaded)
   }
   return urls
+}
+
+// Thumbnail 400 px untuk kartu katalog & strip thumbnail. Gagal TIDAK menggagalkan produk: toko
+// otomatis memakai foto asli bila thumbnail tak ada, dan `npm run buat-thumbnail` bisa menyusulkan.
+async function uploadThumbnail(supabase: Supabase, path: string, photo: Buffer, uploaded: string[]) {
+  const tPath = thumbPath(path)
+  if (!tPath) return
+  try {
+    const thumb = await buatThumbnail(photo)
+    const { error } = await supabase.storage
+      .from(BUCKET)
+      .upload(tPath, thumb, { contentType: 'image/webp', upsert: true, cacheControl: CACHE_SECONDS })
+    if (error) throw new Error(error.message)
+    uploaded.push(tPath)
+  } catch (e) {
+    say(`  ⚠️  thumbnail ${tPath} gagal diunggah (${e instanceof Error ? e.message : String(e)}) — susulkan: npm run buat-thumbnail -- --simpan`)
+  }
 }
 
 type PaketItemRow = { component_product_id: string; component_variant_id: string | null; quantity: number }

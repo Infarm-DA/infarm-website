@@ -1,7 +1,7 @@
 // src/components/checkout/CheckoutProductSummary.tsx
 // Seksi ringkasan produk yang sedang dibeli: thumbnail, nama, varian, kuantitas, dan harga.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import type { CheckoutItem } from '@/lib/data/dummy-checkout'
 import { formatRupiah } from '@/lib/format'
 
@@ -25,7 +25,7 @@ export default function CheckoutProductSummary({ items }: { items: CheckoutItem[
               }`}
             >
               {/* unoptimized: placeholder sementara */}
-              <Image src={item.imageUrl} alt={item.name} fill unoptimized sizes="64px" className="object-cover" />
+              <ThumbImage src={item.imageUrl} alt={item.name} fill unoptimized sizes="64px" className="object-cover" />
             </div>
 
             {/* Detail produk */}
