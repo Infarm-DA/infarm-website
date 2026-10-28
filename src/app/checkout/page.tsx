@@ -705,6 +705,10 @@ export default function CheckoutPage() {
     // Pembeli sudah melihat ongkir baru dan memutuskan bayar → pesannya selesai tugas.
     setShippingNotice(null)
     setPromoNotice(null)
+    // Total baru yang SUDAH dilihat pembeli di pesan PRICE_CHANGED. Dikirim sebagai `acceptedTotal`:
+    // server menerimanya bila sama persis dengan total resminya, jadi pembeli paling banyak sekali
+    // melihat pesan ini — tak pernah tertahan berulang karena selisih hitung kecil di sisi klien.
+    const acceptedTotal = priceNotice?.newTotal ?? null
     setPriceNotice(null)
 
     try {
@@ -737,6 +741,7 @@ export default function CheckoutPage() {
           // Total yang DILIHAT pembeli. Server menghitung ulang dari harga DB + ongkir + diskon dan
           // menolak (409 PRICE_CHANGED) bila hasilnya berbeda — bukan menagih angka lain diam-diam.
           totalAmount: total,
+          ...(acceptedTotal !== null ? { acceptedTotal } : {}),
           shippingCost: selectedCourier.price,
           // service = JENIS LAYANAN, bukan estimasi tiba. Dulu diisi estimatedDate sehingga
           // kolom jenis_layanan di OMS berisi "2-4 hari" — menyesatkan. Nilai final ditulis ulang

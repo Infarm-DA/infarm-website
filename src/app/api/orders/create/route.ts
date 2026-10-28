@@ -1008,7 +1008,11 @@ export async function POST(request: Request) {
     )
   }
   const priceChange = detectPriceChange(priceCheckLines, body.totalAmount, totalPadaOngkirPembeli)
-  if (priceChange.changed) {
+  // Pembeli sudah melihat total resmi ini di pesan PRICE_CHANGED sebelumnya lalu menekan bayar lagi
+  // → terima. Pengaman supaya selisih hitung klien yang tak terduga tak pernah mengunci checkout.
+  const acceptedTotal = (body as { acceptedTotal?: unknown }).acceptedTotal
+  const sudahDisetujui = typeof acceptedTotal === 'number' && Math.round(acceptedTotal) === totalAmount
+  if (priceChange.changed && !sudahDisetujui) {
     return priceChangedResponse(priceChange.items, body.totalAmount, totalAmount)
   }
 
