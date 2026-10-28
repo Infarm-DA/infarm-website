@@ -45,6 +45,12 @@ import {
 import { shippingWeightKg } from '@/lib/shipping-weight'
 import type { Warehouse } from '@/types/warehouse'
 import { formatRupiah } from '@/lib/format'
+import {
+  detectPriceChange,
+  priceChangedMessage,
+  type PriceChangedItem,
+  type PriceCheckLine,
+} from '@/lib/price-change'
 import { isValidPhone } from '@/lib/phone'
 import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE, isValidEmail } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
@@ -236,6 +242,31 @@ function shippingChangedResponse(previousShippingCost: number, newShippingCost?:
   )
 }
 
+// 409 PRICE_CHANGED: harga satuan atau total yang dihitung server berbeda dari yang dilihat pembeli
+// (mis. admin mengubah harga selagi halaman produk/checkout terbuka). Server tetap otoritatif — ia
+// tak menagih angka lama — tapi juga tak menagih angka baru diam-diam: checkout memuat ulang harga,
+// menampilkan "lama → baru" dan total barunya, lalu pembeli menekan bayar lagi. Dasar
+// perbandingannya di lib/price-change.ts.
+function priceChangedResponse(items: PriceChangedItem[], clientTotal: number, newTotal: number) {
+  const rincian =
+    items.length > 0
+      ? items
+          .map(
+            (it) =>
+              `${it.productId}${it.variantId ? `/${it.variantId}` : ''}: Rp${it.oldPrice} → Rp${it.newPrice}`,
+          )
+          .join(', ')
+      : 'harga satuan sama — selisih dari promo/diskon'
+  console.warn(
+    `${LOG} harga berubah sejak halaman dibuka: total client=Rp${Math.round(clientTotal)} → ` +
+      `server=Rp${newTotal} [${rincian}]`,
+  )
+  return NextResponse.json(
+    { error: priceChangedMessage(items.length > 0), code: 'PRICE_CHANGED', items, newTotal },
+    { status: 409 },
+  )
+}
+
 // Menyimpan pesanan baru dari checkout
 export async function POST(request: Request) {
   // Rate limit per-IP: cegah bot membanjiri pembuatan order (dicek sebelum pekerjaan DB apa pun)
@@ -368,7 +399,9 @@ export async function POST(request: Request) {
 
   // === K-3: harga OTORITATIF dari server (jangan percaya harga/total dari client) ===
   // Ambil ulang harga tiap produk dari DB (promo_price), hitung subtotal & total di server.
-  // Harga & totalAmount yang dikirim client diabaikan → cegah manipulasi (mis. bayar Rp1).
+  // Harga & totalAmount yang dikirim client TIDAK PERNAH ditagihkan → cegah manipulasi (mis. bayar
+  // Rp1). Keduanya hanya dibandingkan: bila berbeda dari hitungan server, pesanan ditolak 409
+  // PRICE_CHANGED supaya pembeli melihat angka barunya dulu (lib/price-change.ts).
   // warehouseId datang dari hasil perbandingan ongkir di checkout dan diverifikasi ulang di
   // server (lihat pickVerifiedWarehouse), tidak dipercaya mentah.
   // Field `weight` masih diterima demi kompatibilitas klien lama, tapi SENGAJA DIABAIKAN — berat
@@ -577,6 +610,18 @@ export async function POST(request: Request) {
       })
     }
   }
+
+  // Pasangan harga satuan klien ↔ server PER BARIS, untuk deteksi PRICE_CHANGED di bawah. Diambil
+  // di sini karena saat ini `pricedItems` masih tepat satu baris per `body.items` dengan urutan sama
+  // (hadiah promo baru disisipkan sesudahnya, dan tak pernah dibandingkan).
+  const priceCheckLines: PriceCheckLine[] = body.items.map((it, index) => ({
+    productId: it.productId,
+    ...(it.variantId ? { variantId: it.variantId } : {}),
+    ...(comboIdOf(it) ? { comboId: comboIdOf(it) } : {}),
+    name: pricedItems[index].name,
+    clientPrice: it.price,
+    serverPrice: pricedItems[index].price,
+  }))
 
   // === Minimum TOTAL belanja (store_settings.min_order_amount) — OTORITATIF di server ===
   // Dibandingkan dengan `subtotal` hasil hitung server (harga dari DB), BUKAN angka dari client.
@@ -938,6 +983,34 @@ export async function POST(request: Request) {
   const discount = promoResult.discount
   const shippingSubsidy = promoResult.shippingSubsidy
   const totalAmount = Math.max(0, subtotal + shippingCost - discount - shippingSubsidy)
+
+  // === Harga berubah sejak halaman dibuka → 409 PRICE_CHANGED (sebelum apa pun disimpan) ===
+  //
+  // Total pembanding harus berdasar ONGKIR YANG SAMA dengan yang dipilih pembeli. `shippingCost`
+  // bisa sah lebih murah dari pilihannya (gudang pengganti bertarif ≤, lihat blok gudang di atas) —
+  // itu bukan perubahan harga, dan sejak dulu diterima tanpa bertanya. Maka totalnya dihitung ulang
+  // dengan ongkir pilihan pembeli memakai fungsi promo yang sama (gratis ongkir bergantung ongkir).
+  let totalPadaOngkirPembeli = totalAmount
+  if (shippingCost !== clientShipping) {
+    const promoPadaOngkirPembeli = computeOrderPromos(
+      availablePromotions,
+      subtotal,
+      clientShipping,
+      nowMs,
+      { maxDiscountPercent, minTotal: XENDIT_MIN_AMOUNT },
+    )
+    totalPadaOngkirPembeli = Math.max(
+      0,
+      subtotal +
+        clientShipping -
+        promoPadaOngkirPembeli.discount -
+        promoPadaOngkirPembeli.shippingSubsidy,
+    )
+  }
+  const priceChange = detectPriceChange(priceCheckLines, body.totalAmount, totalPadaOngkirPembeli)
+  if (priceChange.changed) {
+    return priceChangedResponse(priceChange.items, body.totalAmount, totalAmount)
+  }
 
   // Nama ekspedisi diambil dari tarif sah yang terpilih (`chosen`), BUKAN dari teks kiriman klien:
   // kolom ini kini menentukan kurir yang dibooking (lib/mengantar-shipment.ts), jadi tak boleh bisa

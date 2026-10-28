@@ -40,8 +40,11 @@ import {
   subscribeCheckout,
   getCheckoutSnapshot,
   getServerCheckoutSnapshot,
+  getCheckoutItems,
+  setCheckoutItems,
   clearCart,
 } from '@/lib/cart-client'
+import { priceLineKey, priceChangedMessage, type PriceChangedItem } from '@/lib/price-change'
 import {
   trackBeginCheckout,
   trackAddShippingInfo,
@@ -216,6 +219,27 @@ export default function CheckoutPage() {
   // Pesan menetap di atas ringkasan: total berubah karena kuota promo habis. Dibersihkan saat
   // pembeli menekan bayar lagi (ia sudah melihat total barunya).
   const [promoNotice, setPromoNotice] = useState<string | null>(null)
+
+  // === Harga berubah sejak halaman dibuka (409 PRICE_CHANGED) ===
+  //
+  // Admin bisa mengubah harga selagi halaman produk/checkout pembeli terbuka. Server menagih harga
+  // otoritatif, tapi menolak dulu bila angkanya berbeda dari yang dikirim halaman ini — supaya
+  // pembeli tak ditagih (lebih mahal) tanpa melihatnya. Di sini harga baris diperbarui di cookie
+  // checkout, produk & promo dimuat ulang SEGAR, dan pesan "lama → baru" + total baru MENETAP
+  // sampai pembeli menekan bayar lagi (percobaan kedua membawa harga baru, jadi cocok).
+  const [priceNotice, setPriceNotice] = useState<{
+    message: string
+    items: PriceChangedItem[]
+    newTotal: number | null
+  } | null>(null)
+  const priceNoticeRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!priceNotice) return
+    priceNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [priceNotice])
+  // Dinaikkan setelah PRICE_CHANGED → detail produk ditarik ulang (lihat efek by-ids di bawah).
+  const [productsReloadKey, setProductsReloadKey] = useState(0)
+
   useEffect(() => {
     let active = true
     // Muatan pertama boleh dari cache CDN (60 dtk). Muat ULANG setelah server menolak karena kuota
@@ -269,7 +293,12 @@ export default function CheckoutPage() {
     let active = true
     const ctrl = new AbortController()
 
-    fetch(`/api/products/by-ids?ids=${encodeURIComponent(productIdsKey)}`, { signal: ctrl.signal })
+    // SELALU segar (lolos cache CDN, lib/cdn-cache.ts): checkout adalah titik bayar, jadi data
+    // produk di sini tak boleh tertinggal semenit di belakang perubahan admin. Biayanya kecil —
+    // hanya id di keranjang, sekali per buka halaman (dan sekali lagi setelah PRICE_CHANGED).
+    fetch(freshUrl(`/api/products/by-ids?ids=${encodeURIComponent(productIdsKey)}`), {
+      signal: ctrl.signal,
+    })
       .then((res) => res.json())
       .then((data) => {
         if (!active) return
@@ -287,7 +316,7 @@ export default function CheckoutPage() {
       active = false
       ctrl.abort()
     }
-  }, [productIdsKey])
+  }, [productIdsKey, productsReloadKey])
 
   // Lookup produk gabungan (OMS + dummy). Produk OMS menimpa dummy bila id sama.
   const productById = useMemo(() => {
@@ -676,6 +705,7 @@ export default function CheckoutPage() {
     // Pembeli sudah melihat ongkir baru dan memutuskan bayar → pesannya selesai tugas.
     setShippingNotice(null)
     setPromoNotice(null)
+    setPriceNotice(null)
 
     try {
       const res = await fetch('/api/orders/create', {
@@ -693,7 +723,9 @@ export default function CheckoutPage() {
             productId: item.id,
             name: item.name,
             quantity: item.quantity,
-            price: item.price, // diabaikan server — harga otoritatif diambil dari DB/varian (K-3)
+            // Tak pernah ditagihkan — harga otoritatif diambil dari DB/varian (K-3). Hanya
+            // dibandingkan: bila berbeda, server menolak 409 PRICE_CHANGED (lib/price-change.ts).
+            price: item.price,
             variantId: item.variantId, // server pakai untuk harga & stok varian (Tahap 4)
             // Penanda paket. Server memakainya untuk MENCARI harga combo di DB lalu mengalokasikan
             // ulang sendiri — bukan untuk mempercayai harga di `price` (SEC-033).
@@ -702,8 +734,9 @@ export default function CheckoutPage() {
           // Promo yang DITAMPILKAN ke pembeli. Bila salah satunya kuotanya habis, server menolak
           // (409 PROMO_QUOTA_EXHAUSTED) alih-alih menagih lebih mahal diam-diam — lib/promo-quota.ts
           expectedPromoIds: promos.filter((p) => isPromoEligible(p, subtotal, promoNowMs)).map((p) => p.id),
-          // Server menghitung ulang total dari harga DB + ongkir + diskon (totalAmount client diabaikan)
-          totalAmount: total, // dikirim untuk kompatibilitas; server tetap hitung ulang
+          // Total yang DILIHAT pembeli. Server menghitung ulang dari harga DB + ongkir + diskon dan
+          // menolak (409 PRICE_CHANGED) bila hasilnya berbeda — bukan menagih angka lain diam-diam.
+          totalAmount: total,
           shippingCost: selectedCourier.price,
           // service = JENIS LAYANAN, bukan estimasi tiba. Dulu diisi estimatedDate sehingga
           // kolom jenis_layanan di OMS berisi "2-4 hari" — menyesatkan. Nilai final ditulis ulang
@@ -756,6 +789,34 @@ export default function CheckoutPage() {
         invoice?: string
         error?: string
         code?: string
+        items?: PriceChangedItem[]
+        newTotal?: number
+      }
+
+      // Harga produk (atau total) berubah sejak halaman dibuka → perbarui harga baris di cookie
+      // checkout supaya ringkasan & total di layar memakai harga baru, muat ulang produk & promo
+      // SEGAR, lalu tampilkan pesan menetap. TIDAK diarahkan ke pembayaran: pembeli menekan bayar
+      // lagi setelah melihat angka barunya.
+      if (res.status === 409 && data.code === 'PRICE_CHANGED') {
+        const changed = Array.isArray(data.items) ? data.items : []
+        if (changed.length > 0) {
+          const hargaBaru = new Map(changed.map((it) => [priceLineKey(it), it.newPrice]))
+          setCheckoutItems(
+            getCheckoutItems().map((ci) => {
+              const baru = hargaBaru.get(priceLineKey(ci))
+              return baru === undefined ? ci : { ...ci, price: baru }
+            }),
+          )
+        }
+        setPriceNotice({
+          message: data.error ?? priceChangedMessage(changed.length > 0),
+          items: changed,
+          newTotal: typeof data.newTotal === 'number' ? data.newTotal : null,
+        })
+        setProductsReloadKey((n) => n + 1)
+        setPromoReloadKey((n) => n + 1)
+        setIsPaying(false)
+        return
       }
 
       // Ongkir yang dikirim tak lagi berlaku untuk gudang yang sanggup memenuhi pesanan → muat
@@ -1069,6 +1130,32 @@ export default function CheckoutPage() {
 
         {/* 5 — Ringkasan pesanan (rincian harga) */}
         <CheckoutCard className="lg:col-start-2">
+          {priceNotice && (
+            <div className="bg-white px-4 pt-4 lg:rounded-t-2xl">
+              <div
+                ref={priceNoticeRef}
+                role="alert"
+                className="flex gap-2.5 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden />
+                <div className="min-w-0 space-y-1 leading-relaxed">
+                  <p>{priceNotice.message}</p>
+                  {priceNotice.items.length > 0 && (
+                    <ul className="list-disc pl-4">
+                      {priceNotice.items.map((it) => (
+                        <li key={`${priceLineKey(it)}|${it.oldPrice}`}>
+                          {it.name}: {formatRupiah(it.oldPrice)} → {formatRupiah(it.newPrice)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {priceNotice.newTotal !== null && (
+                    <p className="font-semibold">Total baru {formatRupiah(priceNotice.newTotal)}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
           {promoNotice && (
             <div className="bg-white px-4 pt-4 lg:rounded-t-2xl">
               <div
