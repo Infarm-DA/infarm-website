@@ -6,6 +6,7 @@
 // Validasi transisi & field dilakukan ULANG di server (jangan percaya UI).
 
 import { NextResponse } from 'next/server'
+import { revalidatePath, revalidateTag } from 'next/cache'
 import { getAdminIdentity, requireAdmin } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
 import { maskOrderForRole } from '@/lib/oms-pii'
@@ -214,6 +215,14 @@ export async function PATCH(request: Request) {
     )
     // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
     await releasePromoQuota(order.orderId)
+
+    // Stok kembali → segarkan cache storefront (sama dengan /api/orders/cancel). Tanpa ini stok yang
+    // dikembalikan baru tampil di toko setelah jeda cache produk (5 menit) habis.
+    revalidatePath('/')
+    revalidatePath('/products')
+    for (const i of order.items) revalidatePath(`/produk/${i.productId}`)
+    revalidateTag('products', 'max')
+    revalidateTag('sales', 'max')
 
     // Riwayat mutasi. Di jalur ini pelakunya ADMIN (pembatalan dari OMS), jadi recordOrderStockChanges
     // tetap dipakai untuk alasan 'order_cancelled' — kolom "diubah oleh" memang tak diisi di sini

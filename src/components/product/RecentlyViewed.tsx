@@ -3,8 +3,13 @@
 // src/components/product/RecentlyViewed.tsx
 // Seksi "Produk yang Pernah Anda Lihat" — grid responsive kartu produk dari localStorage (client-side).
 // Baca riwayat real-time, resolve ke produk OMS, filter archived + produk saat ini, min 2 produk.
+//
+// Produk diambil SETELAH halaman terbuka lewat /api/products/by-ids (hanya id riwayat, ber-cache CDN),
+// sama dengan "Pernah Anda Lihat" di keranjang. Sebelum 28 Okt 2026 halaman produk mengirim SELURUH
+// katalog (317 produk + deskripsi) ke browser untuk diseleksi di sini → ±1 MB per halaman, dan setiap
+// pembaruan ISR menulis ulang 1 MB itu (lonjakan ISR Writes & Fast Origin Transfer Vercel).
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import type { Product, StoredProduct } from '@/types/product'
@@ -12,35 +17,36 @@ import { getRecentlyViewedIds } from '@/lib/recently-viewed'
 import { formatRupiah } from '@/lib/format'
 import { isProductOnSale } from '@/types/product'
 
-export default function RecentlyViewed({
-  currentProductId,
-  allProducts,
-}: {
-  currentProductId: string
-  allProducts: StoredProduct[]
-}) {
-  const [viewedIds, setViewedIds] = useState<string[]>([])
+// Diminta lebih dari 4 supaya tetap ada 4 kartu bila sebagian riwayat sudah diarsipkan/dihapus.
+const FETCH_LIMIT = 8
 
-  // Baca localStorage sekali saat mount (client-side only)
+export default function RecentlyViewed({ currentProductId }: { currentProductId: string }) {
+  const [products, setProducts] = useState<Product[]>([])
+
+  // Baca riwayat localStorage (client-side only), lalu ambil detail produknya saja.
   useEffect(() => {
-    setViewedIds(getRecentlyViewedIds())
-  }, [])
-
-  // Resolve product IDs → detail, filter archived + produk saat ini
-  const products = useMemo(() => {
-    const byId = new Map<string, Product>()
-    for (const p of allProducts) {
-      if (!p.archived) {
-        byId.set(p.id, p)
-      }
-    }
-
-    return viewedIds
+    const ids = getRecentlyViewedIds()
       .filter((id) => id !== currentProductId) // exclude produk saat ini
-      .map((id) => byId.get(id))
-      .filter((p): p is Product => Boolean(p))
-      .slice(0, 4) // limit 4 produk
-  }, [viewedIds, allProducts, currentProductId])
+      .slice(0, FETCH_LIMIT)
+    if (ids.length < 2) return
+    const ctrl = new AbortController()
+    fetch(`/api/products/by-ids?ids=${encodeURIComponent(ids.join(','))}`, { signal: ctrl.signal })
+      .then((res) => (res.ok ? res.json() : { products: [] }))
+      .then((data: { products?: StoredProduct[] }) => {
+        const byId = new Map<string, Product>()
+        for (const p of data.products ?? []) if (!p.archived) byId.set(p.id, p)
+        setProducts(
+          ids
+            .map((id) => byId.get(id))
+            .filter((p): p is Product => Boolean(p))
+            .slice(0, 4), // limit 4 produk, urutan riwayat
+        )
+      })
+      .catch(() => {
+        // Seksi pelengkap: gagal ambil = seksi tak tampil, halaman tetap normal.
+      })
+    return () => ctrl.abort()
+  }, [currentProductId])
 
   // Min 2 produk → jangan render jika kurang
   if (products.length < 2) return null
