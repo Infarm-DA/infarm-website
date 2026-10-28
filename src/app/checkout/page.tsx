@@ -44,7 +44,13 @@ import {
   setCheckoutItems,
   clearCart,
 } from '@/lib/cart-client'
-import { priceLineKey, priceChangedMessage, type PriceChangedItem } from '@/lib/price-change'
+import {
+  priceLineKey,
+  priceChangedMessage,
+  repriceLinesFromFreshProducts,
+  PRICE_CHANGED_SINCE_CART_MESSAGE,
+  type PriceChangedItem,
+} from '@/lib/price-change'
 import {
   trackBeginCheckout,
   trackAddShippingInfo,
@@ -302,7 +308,24 @@ export default function CheckoutPage() {
       .then((res) => res.json())
       .then((data) => {
         if (!active) return
-        if (Array.isArray(data.products)) setOmsProducts(data.products as CheckoutProduct[])
+        if (Array.isArray(data.products)) {
+          const fresh = data.products as CheckoutProduct[]
+          setOmsProducts(fresh)
+          // Harga baris di cookie = harga saat masuk keranjang. Samakan SEKARANG dengan harga segar
+          // (hanya baris satuan; varian & paket tetap dijaga 409 — lib/price-change.ts), supaya
+          // pembeli melihat harga terbaru sejak halaman dibuka, bukan baru setelah menekan bayar.
+          // Idempoten: bila harga sudah cocok, cookie & pesan tak disentuh (tak ada putaran).
+          const { items: berubah, lines } = repriceLinesFromFreshProducts(
+            getCheckoutItems(),
+            new Map(fresh.map((p) => [p.id, { name: p.name, promoPrice: p.promoPrice }])),
+          )
+          if (berubah.length > 0) {
+            setCheckoutItems(lines)
+            // newTotal SENGAJA null: `acceptedTotal` hanya boleh berasal dari total resmi server
+            // (409 PRICE_CHANGED). Total di layar dihitung ulang dari harga baris yang baru.
+            setPriceNotice({ message: PRICE_CHANGED_SINCE_CART_MESSAGE, items: berubah, newTotal: null })
+          }
+        }
         setResolvedFor(productIdsKey)
       })
       .catch(() => {

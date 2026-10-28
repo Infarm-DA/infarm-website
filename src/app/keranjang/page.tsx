@@ -238,7 +238,14 @@ export default function CartPage() {
           productId: ci.productId,
           name: product.name,
           imageUrl: product.imageUrl,
-          price: ci.price,
+          // Baris satuan biasa (tanpa varian, bukan paket) memakai harga produk TERKINI, bukan harga
+          // yang tersimpan saat masuk keranjang — supaya perubahan harga admin langsung terlihat.
+          // Nilai ini pula yang diteruskan ke cookie checkout (handleCheckout). Varian & paket tetap
+          // harga cookie; checkout & 409 PRICE_CHANGED menjaga keduanya (lib/price-change.ts).
+          price:
+            !ci.variantId && !ci.comboId && Number.isFinite(product.promoPrice) && product.promoPrice > 0
+              ? product.promoPrice
+              : ci.price,
           // Produk bervarian: harga = harga varian (ci.price), tanpa coret. Non-varian: pakai harga produk.
           originalPrice: ci.variantId ? ci.price : product.originalPrice,
           quantity: ci.quantity,

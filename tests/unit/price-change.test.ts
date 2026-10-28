@@ -9,6 +9,8 @@ import {
   detectPriceChange,
   priceChangedMessage,
   priceLineKey,
+  repriceLinesFromFreshProducts,
+  type FreshProductPrice,
   type PriceCheckLine,
 } from '@/lib/price-change'
 
@@ -121,5 +123,68 @@ describe('priceLineKey & pesan', () => {
       'Harga produk berubah sejak halaman dibuka. Periksa total baru lalu bayar lagi.',
     )
     expect(priceChangedMessage(false)).toContain('Total pembayaran berubah')
+  })
+})
+
+describe('repriceLinesFromFreshProducts (harga terbaru saat checkout dibuka)', () => {
+  const fresh = new Map<string, FreshProductPrice>([
+    ['a', { name: 'Pupuk A', promoPrice: 14_000 }],
+    ['b', { name: 'Benih B', promoPrice: 20_000 }],
+  ])
+
+  it('harga sama → tak berubah, referensi array sama (idempoten)', () => {
+    const lines = [{ productId: 'a', price: 14_000 }, { productId: 'b', price: 20_000 }]
+    const r = repriceLinesFromFreshProducts(lines, fresh)
+    expect(r.items).toEqual([])
+    expect(r.lines).toBe(lines)
+  })
+
+  it('baris satuan berubah → harga baru + daftar lama → baru', () => {
+    const lines = [
+      { productId: 'a', price: 13_000, quantity: 2 },
+      { productId: 'b', price: 20_000, quantity: 1 },
+    ]
+    const r = repriceLinesFromFreshProducts(lines, fresh)
+    expect(r.items).toEqual([{ productId: 'a', name: 'Pupuk A', oldPrice: 13_000, newPrice: 14_000 }])
+    expect(r.lines).toEqual([
+      { productId: 'a', price: 14_000, quantity: 2 },
+      { productId: 'b', price: 20_000, quantity: 1 },
+    ])
+    // Dijalankan lagi atas hasilnya → tak ada perubahan lagi.
+    const again = repriceLinesFromFreshProducts(r.lines, fresh)
+    expect(again.items).toEqual([])
+    expect(again.lines).toBe(r.lines)
+  })
+
+  it('baris varian & anggota paket dilewati (diurus 409 server)', () => {
+    const lines = [
+      { productId: 'a', variantId: 'v1', price: 13_000 },
+      { productId: 'a', comboId: 'c1', price: 9_000 },
+    ]
+    const r = repriceLinesFromFreshProducts(lines, fresh)
+    expect(r.items).toEqual([])
+    expect(r.lines).toBe(lines)
+  })
+
+  it('produk tak ada di data segar / harga tak masuk akal → tak disentuh', () => {
+    const bad = new Map<string, FreshProductPrice>([['a', { name: 'A', promoPrice: 0 }]])
+    const lines = [{ productId: 'a', price: 13_000 }, { productId: 'z', price: 5_000 }]
+    const r = repriceLinesFromFreshProducts(lines, bad)
+    expect(r.items).toEqual([])
+    expect(r.lines).toBe(lines)
+  })
+
+  it('pembulatan rupiah tak dianggap perubahan', () => {
+    const r = repriceLinesFromFreshProducts([{ productId: 'a', price: 14_000.4 }], fresh)
+    expect(r.items).toEqual([])
+  })
+
+  it('baris kembar dengan perubahan sama cukup disebut sekali', () => {
+    const r = repriceLinesFromFreshProducts(
+      [{ productId: 'a', price: 13_000 }, { productId: 'a', price: 13_000 }],
+      fresh,
+    )
+    expect(r.items).toHaveLength(1)
+    expect(r.lines.every((l) => l.price === 14_000)).toBe(true)
   })
 })
