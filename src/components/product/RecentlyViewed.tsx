@@ -10,7 +10,7 @@
 // pembaruan ISR menulis ulang 1 MB itu (lonjakan ISR Writes & Fast Origin Transfer Vercel).
 
 import { useEffect, useState } from 'react'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import type { Product, StoredProduct } from '@/types/product'
 import { getRecentlyViewedIds } from '@/lib/recently-viewed'
@@ -78,7 +78,7 @@ function RecentCard({ product }: { product: Product }) {
       className="group flex h-full flex-col overflow-hidden rounded-xl border border-zinc-100 bg-white shadow-sm transition hover:shadow-md"
     >
       <div className="relative aspect-square w-full bg-zinc-50">
-        <Image
+        <ThumbImage
           src={imageUrl}
           alt={name}
           fill

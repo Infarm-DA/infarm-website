@@ -5,7 +5,7 @@
 //
 // Server Component: data isi sudah disusun di page.tsx (susunIsiPaket), tak ada interaksi.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { formatRupiah } from '@/lib/format'
 import { hitungHematPaket, type IsiPaketTampil } from '@/lib/paket'
@@ -24,7 +24,7 @@ export default function IsiPaket({ isi, paketPrice }: { isi: IsiPaketTampil[]; p
             <>
               <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-lg border border-zinc-100 bg-brand-surface">
                 {item.imageUrl && (
-                  <Image src={item.imageUrl} alt={item.name} fill unoptimized sizes="48px" className="object-cover" />
+                  <ThumbImage src={item.imageUrl} alt={item.name} fill unoptimized sizes="48px" className="object-cover" />
                 )}
               </div>
               <div className="min-w-0 flex-1">

@@ -13,7 +13,7 @@
 // Form di bawah dipindah utuh dari halaman /review saat halaman Pesanan Saya dilebur (2026-10-09).
 
 import { useState } from 'react'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { CheckCircle2, ChevronRight, Star, X } from 'lucide-react'
 import BottomSheet from '@/components/checkout/BottomSheet'
 import { fmtInvoice } from '@/components/pesanan-saya/OrderCard'
@@ -112,7 +112,7 @@ function ReviewSheetBody({
                       }`}
                     >
                       <div className={`relative h-14 w-14 flex-none overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50 ${bisa ? '' : 'opacity-60'}`}>
-                        <Image src={it.imageUrl || PLACEHOLDER} alt={it.name} fill unoptimized sizes="56px" className="object-cover" />
+                        <ThumbImage src={it.imageUrl || PLACEHOLDER} alt={it.name} fill unoptimized sizes="56px" className="object-cover" />
                       </div>
                       <div className="min-w-0 flex-1">
                         <p className={`line-clamp-2 text-sm font-semibold ${bisa ? 'text-gray-900' : 'text-gray-500'}`}>{it.name}</p>
@@ -201,7 +201,7 @@ function ReviewProductForm({
       {/* Produk yang diulas */}
       <div className="flex items-center gap-3 border-b border-gray-100 pb-4">
         <div className="relative h-14 w-14 flex-none overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50">
-          <Image src={item.imageUrl || PLACEHOLDER} alt={item.name} fill unoptimized sizes="56px" className="object-cover" />
+          <ThumbImage src={item.imageUrl || PLACEHOLDER} alt={item.name} fill unoptimized sizes="56px" className="object-cover" />
         </div>
         <p className="line-clamp-2 text-sm font-semibold text-gray-900">{item.name}</p>
       </div>

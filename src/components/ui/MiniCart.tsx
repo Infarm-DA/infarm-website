@@ -18,7 +18,7 @@
 // membebani setiap kunjungan halaman.
 
 import Link from 'next/link'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { AlertTriangle, CheckCircle2, Gift, Package, ShoppingBag, Trash2 } from 'lucide-react'
@@ -491,7 +491,7 @@ function MiniCartFreeRow({ name, imageUrl }: { name: string; imageUrl: string })
         1× hadiah
       </span>
       <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-brand-surface">
-        <Image src={imageUrl} alt={name} fill unoptimized sizes="44px" className="object-cover" />
+        <ThumbImage src={imageUrl} alt={name} fill unoptimized sizes="44px" className="object-cover" />
       </span>
       <span className="min-w-0 flex-1">
         <span className="inline-flex items-center gap-1 rounded-full bg-brand-light/40 px-2 py-0.5 text-[11px] font-semibold text-brand-primary">
@@ -562,7 +562,7 @@ function MiniCartRow({
       <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-brand-surface">
         {/* unoptimized: URL Supabase Storage belum didaftarkan di remotePatterns
             (pola sama dengan CartItemRow) */}
-        <Image src={line.imageUrl} alt={line.name} fill unoptimized sizes="44px" className="object-cover" />
+        <ThumbImage src={line.imageUrl} alt={line.name} fill unoptimized sizes="44px" className="object-cover" />
       </span>
 
       {/* Nama + harga */}
@@ -699,7 +699,7 @@ function MiniCartComboCard({
         {members.map((m) => (
           <li key={m.key} className="flex items-center gap-2">
             <span className="relative h-8 w-8 shrink-0 overflow-hidden rounded bg-brand-surface">
-              <Image src={m.imageUrl} alt={m.name} fill unoptimized sizes="32px" className="object-cover" />
+              <ThumbImage src={m.imageUrl} alt={m.name} fill unoptimized sizes="32px" className="object-cover" />
             </span>
             <span className="min-w-0 flex-1 truncate text-xs text-zinc-700" title={m.name}>
               {m.name}

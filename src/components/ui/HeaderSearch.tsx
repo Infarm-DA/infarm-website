@@ -8,7 +8,7 @@
 // (state, debounce, keyboard, klik-luar, toggle overlay mobile).
 
 import { useEffect, useId, useRef, useState } from 'react'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Loader2, Search, X } from 'lucide-react'
@@ -247,7 +247,7 @@ export default function HeaderSearch() {
                   }`}
                 >
                   <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-50">
-                    <Image src={product.imageUrl} alt="" fill unoptimized sizes="44px" className="object-cover" />
+                    <ThumbImage src={product.imageUrl} alt="" fill unoptimized sizes="44px" className="object-cover" />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="line-clamp-1 text-sm font-medium text-zinc-800">{product.name}</span>

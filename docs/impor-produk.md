@@ -212,6 +212,26 @@ baris `products` (badge "Baru", stok 0), `product_variants` (stok 0), dan
 seluruhnya (baris & foto dihapus), skrip lanjut ke produk berikutnya. SKU yang sudah ada di database
 ditolak — produk lama diubah lewat OMS.
 
+## Thumbnail foto (kartu katalog, keranjang, strip galeri)
+
+Setiap foto `products/<nama>.webp` yang diunggah skrip (impor biasa maupun `--foto-saja`) ikut
+dibuatkan thumbnail **400×400 maks.** di `product-images/thumbs/<nama>.webp` (WebP q75, cache 1 tahun).
+Toko memakai thumbnail ini untuk foto yang tampil kecil (kartu katalog/beranda, keranjang, mini-cart,
+pencarian, checkout, Pesanan Saya, strip thumbnail galeri) — foto utama galeri tetap ukuran penuh.
+Konvensinya ada di `src/lib/product-thumb.ts`; komponen `ThumbImage` otomatis kembali ke foto asli bila
+thumbnail belum ada, jadi gagal unggah thumbnail hanya menghasilkan peringatan, bukan produk gagal.
+
+Foto lama, foto dari OMS (OMS belum membuat thumbnail), atau thumbnail yang gagal → susulkan:
+
+```bash
+npm run buat-thumbnail                        # periksa: jumlah foto, thumbnail ada, yang akan dibuat
+npm run buat-thumbnail -- --simpan            # buat yang belum ada (4 sekaligus)
+npm run buat-thumbnail -- --simpan --timpa    # buat ulang semuanya
+npm run buat-thumbnail -- --target=preview    # sama, untuk database & Storage preview
+```
+
+Tak perlu menyegarkan cache toko setelahnya — HTML halaman tidak berubah.
+
 ## Catatan Google Drive
 
 - Folder Drive yang diunduh menjadi ZIP; Google Sheets di dalamnya menjadi `.xlsx` — keduanya dibaca

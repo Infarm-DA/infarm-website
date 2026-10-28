@@ -16,7 +16,7 @@
 // Angkanya dibaca reaktif dari keranjang (useSyncExternalStore), jadi selalu sama dengan stepper
 // di kepala paket pada halaman keranjang dan tetap benar setelah reload.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { useSyncExternalStore } from 'react'
 import { calcNormalPrice, type ProductCombo } from '@/types/combo'
 import { formatRupiah } from '@/lib/format'
@@ -250,7 +250,7 @@ export default function BundleOffer({
 function ComboThumb({ src, alt }: { src: string; alt: string }) {
   return (
     <div className="relative h-14 w-14 overflow-hidden rounded-lg border border-zinc-100 bg-white">
-      <Image src={src} alt={alt} fill unoptimized sizes="56px" className="object-cover" />
+      <ThumbImage src={src} alt={alt} fill unoptimized sizes="56px" className="object-cover" />
     </div>
   )
 }

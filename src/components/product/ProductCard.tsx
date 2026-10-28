@@ -4,7 +4,7 @@
 // CATATAN: kategori sengaja TIDAK ditampilkan (hanya filter internal).
 // rating/terjual OPSIONAL (tipe CatalogCardProduct) → bila data tak ada, baris itu disembunyikan.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { type CatalogCardProduct, isProductOnSale } from '@/types/product'
 import { formatRupiah, formatSold } from '@/lib/format'
@@ -25,7 +25,7 @@ export default function ProductCard({ product }: { product: CatalogCardProduct }
       {/* Foto produk dengan rasio 1:1 */}
       <div className="relative aspect-square w-full bg-zinc-50">
         {/* unoptimized dipakai karena imageUrl masih placeholder; hapus saat memakai foto produk asli */}
-        <Image
+        <ThumbImage
           src={imageUrl}
           alt={name}
           fill

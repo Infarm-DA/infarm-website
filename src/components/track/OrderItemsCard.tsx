@@ -11,7 +11,7 @@
 // checkout — BUKAN harga produk saat ini. Harga katalog bisa sudah berubah setelah pesanan dibuat;
 // menampilkannya akan membuat angka di halaman ini tak cocok dengan yang dibayar pembeli.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { formatRupiah } from '@/lib/format'
 import type { Order, OrderItem } from '@/types/order'
 
@@ -64,7 +64,7 @@ export default function OrderItemsCard({ order }: { order: Order }) {
               >
                 {/* unoptimized mengikuti pola kartu produk lain (keranjang & halaman sukses):
                     next.config belum mendaftarkan remotePatterns untuk Supabase Storage. */}
-                <Image
+                <ThumbImage
                   src={item.imageUrl || '/images/product-placeholder.png'}
                   alt={item.name}
                   fill

@@ -11,7 +11,7 @@
 // yang tak berhubungan. Jangan kembalikan opacity/shade khusus per blok di sini.
 
 import Link from 'next/link'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { X, Leaf, Clock, MapPin, Star, Ban, ShoppingBag } from 'lucide-react'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
 import { generateCancelToken } from '@/lib/order-token'
@@ -285,7 +285,7 @@ export default async function CheckoutSuccessPage({
                         item.isPromoItem ? 'border-brand-light' : 'border-zinc-100'
                       }`}
                     >
-                      <Image
+                      <ThumbImage
                         src={item.imageUrl || '/images/product-placeholder.png'}
                         alt={item.name}
                         fill
