@@ -8,7 +8,7 @@
 
 // Kode verifikasi Google Search Console (properti Awalan URL https://shop.infarm.co.id, metode
 // Tag HTML). Bukan rahasia — memang tampil di <head> setiap halaman. Kosong = tag tak dipasang.
-export const GOOGLE_SITE_VERIFICATION = ''
+export const GOOGLE_SITE_VERIFICATION = 'Bg3ALpK3iVganrfTTPdCrY-mykRJdM04b1Kr9y9fOWw'
 
 // Asal URL situs untuk URL absolut di sitemap, canonical, Open Graph, dan JSON-LD.
 // NEXT_PUBLIC_SITE_URL menang bila diisi (dipakai juga oleh redirect pembayaran); cadangannya
