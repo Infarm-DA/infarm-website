@@ -41,6 +41,7 @@ import {
   MAX_PRODUCT_IMAGES,
 } from '@/lib/product-validation'
 import { validateProductImages } from '@/lib/product-image-validation'
+import { isReorderOnly } from '@/lib/photo-order'
 import type { StoredProduct } from '@/types/product'
 import { diffFields, logAdminActivity } from '@/lib/admin-activity'
 
@@ -252,7 +253,12 @@ export async function PATCH(request: Request) {
     changes.description = 'diubah'
   }
   if (patch.images !== undefined && JSON.stringify(patch.images) !== JSON.stringify(before?.images)) {
-    changes.images = { before: before?.images?.length ?? 0, after: patch.images.length }
+    changes.images = {
+      before: before?.images?.length ?? 0,
+      after: patch.images.length,
+      // Foto sama, hanya digeser di OMS — tanpa penanda ini log hanya berbunyi "5 → 5".
+      ...(isReorderOnly(before?.images ?? [], patch.images) ? { urutanDiubah: true } : {}),
+    }
   }
   if (!isPaket && perWarehouse.entries?.length) changes.stokPerGudang = perWarehouse.entries
   if (paket) {
