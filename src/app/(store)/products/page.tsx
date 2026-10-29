@@ -7,6 +7,13 @@ import { preload } from 'react-dom'
 import ProductCatalog from '@/components/product/ProductCatalog'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { catalogPriorityImages, toCatalogItems } from '@/lib/catalog-items'
+import type { Metadata } from 'next'
+
+// Canonical katalog: varian ?category=/?sort= dianggap halaman yang sama oleh Google.
+export const metadata: Metadata = {
+  title: 'Katalog Produk — infarm.id',
+  alternates: { canonical: '/products' },
+}
 
 // Revalidasi halaman tiap 5 menit (ISR), sama dengan cache data produk. Daftar produk kini ikut
 // dikirim bersama halaman (lihat src/lib/catalog-items.ts); setiap perubahan produk/stok tetap
