@@ -10,7 +10,14 @@ import { type CatalogCardProduct, isProductOnSale } from '@/types/product'
 import { formatRupiah, formatSold } from '@/lib/format'
 
 // Menampilkan satu kartu produk yang menautkan ke halaman detail produk.
-export default function ProductCard({ product }: { product: CatalogCardProduct }) {
+// priority: kartu teratas (terlihat tanpa scroll) — fotonya dimuat langsung, prioritas tinggi.
+export default function ProductCard({
+  product,
+  priority = false,
+}: {
+  product: CatalogCardProduct
+  priority?: boolean
+}) {
   const { id, name, originalPrice, promoPrice, imageUrl, badge, rating, reviewCount, soldCount } =
     product
   const onSale = isProductOnSale(product)
@@ -30,6 +37,8 @@ export default function ProductCard({ product }: { product: CatalogCardProduct }
           alt={name}
           fill
           unoptimized
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
           className="object-cover transition group-hover:scale-[1.02]"
         />
