@@ -88,3 +88,16 @@ export function productJsonLd(p: ProductSeoInput, base: string = siteUrl()): Rec
 export function serializeJsonLd(data: unknown): string {
   return JSON.stringify(data).replace(/</g, '\\u003c')
 }
+
+// schema.org WebSite untuk beranda: memberi tahu Google nama situs yang ditampilkan di atas URL
+// hasil pencarian ("infarm", bukan "infarm.co.id" yang diambil dari domain). Ikon di samping nama
+// itu = src/app/icon.png — Google mensyaratkan persegi kelipatan 48 px (sekarang 96×96).
+export function websiteJsonLd(base: string = siteUrl()): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'infarm',
+    alternateName: ['Infarm', 'infarm.id'],
+    url: `${base}/`,
+  }
+}

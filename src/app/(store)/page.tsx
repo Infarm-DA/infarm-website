@@ -9,6 +9,7 @@ import CategoryGrid from '@/components/home/CategoryGrid'
 import BestSellingProducts from '@/components/home/BestSellingProducts'
 import Footer from '@/components/home/Footer'
 import { getBestSellingCatalogPage } from '@/lib/mock-db/cached-reads'
+import { serializeJsonLd, websiteJsonLd } from '@/lib/seo'
 import type { Metadata } from 'next'
 
 // Canonical beranda: tanpa query string (mis. ?utm_*) agar Google menganggapnya satu halaman.
@@ -35,6 +36,12 @@ export default async function HomePage() {
 
   return (
     <main className="flex flex-1 flex-col bg-brand-surface">
+      {/* Nama situs untuk hasil pencarian Google (lihat websiteJsonLd di lib/seo.ts) */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd()) }}
+      />
+
       {/* Section 1 — Hero & Navigation (berisi kolom pencarian + autocomplete) */}
       <HeroSection />
 
