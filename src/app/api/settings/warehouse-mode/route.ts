@@ -54,6 +54,8 @@ export async function PATCH(request: Request) {
     })
     // Mode menentukan cara stok efektif dihitung → segarkan cache baca storefront.
     revalidateTag('products', 'max')
+    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+    revalidateTag('variants', 'max')
     revalidateTag('settings', 'max')
     return NextResponse.json({ success: true, mode: saved })
   } catch (e) {

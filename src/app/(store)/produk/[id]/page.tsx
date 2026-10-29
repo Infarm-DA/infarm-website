@@ -6,10 +6,12 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
-// Halaman detail di-cache & revalidasi tiap 30 detik (ISR). Baca data lewat wrapper BER-CACHE
-// (cached-reads) agar query Supabase tak lagi memaksa halaman jadi dynamic. Update produk/ulasan/
-// combo/stok di OMS memicu revalidateTag(...) → cache langsung diperbarui tanpa tunggu 30 detik.
-export const revalidate = 300
+// Halaman detail di-cache (ISR) dengan cadangan 1 jam. Baca data lewat wrapper BER-CACHE
+// (cached-reads) agar query Supabase tak memaksa halaman jadi dynamic. Update produk/ulasan/
+// combo/varian/stok/pesanan memicu revalidateTag(...) → cache langsung diperbarui.
+// Masa ISR efektif = nilai terkecil di antara angka ini dan cache data yang dibaca halaman
+// (STOREFRONT_REVALIDATE di cached-reads.ts) — keduanya 1 jam sejak 29 Okt 2026.
+export const revalidate = 3600
 // Aktifkan ISR untuk route dinamis: tanpa ini Next 16 menandai [id] sebagai fully dynamic.
 // Return [] = tidak ada halaman di-prebuild saat build; tiap id di-render on-demand lalu
 // di-cache (ISR blocking) sesuai `revalidate`/`revalidateTag`.

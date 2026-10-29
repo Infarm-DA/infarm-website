@@ -106,6 +106,8 @@ export function revalidateAfterExpiry(productIds: string[]): void {
   revalidatePath('/products')
   for (const id of new Set(productIds)) revalidatePath(`/produk/${id}`)
   revalidateTag('products', 'max')
+  // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+  revalidateTag('variants', 'max')
   revalidateTag('sales', 'max')
   revalidatePath('/oms/dashboard')
 }

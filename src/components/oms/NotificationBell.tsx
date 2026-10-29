@@ -38,9 +38,15 @@ type NotificationResponse = {
   unreadCount?: number
 }
 
-// Jeda polling. 60 detik dipilih karena notifikasi ini bersifat operasional (pesanan menunggu
-// diproses), bukan real-time trading — lebih rapat hanya menambah beban tanpa mengubah keputusan.
-const POLL_INTERVAL_MS = 60_000
+// Jeda polling: 2 menit, dan HANYA selama tab terlihat. Lonceng berisi peringatan operasional,
+// bukan real-time. Dulu 60 detik tanpa henti, termasuk di tab yang ditinggal di belakang — tiap tab
+// OMS yang terbuka sepanjang hari = ±480 panggilan, dan /api/notifications menjadi ±65% Fluid
+// Active CPU Vercel proyek ini (Observability 29 Okt 2026). Server juga meng-cache hitungannya 3
+// menit (lib/mock-db/notifications.ts), jadi polling lebih rapat tak membuat datanya lebih segar.
+const POLL_INTERVAL_MS = 120_000
+// Kembali ke tab memicu `visibilitychange` DAN `focus` sekaligus; tanpa jeda minimum ini satu kali
+// kembali = dua panggilan, dan bolak-balik antar tab memanggil server tiap kali.
+const MIN_REFRESH_GAP_MS = 30_000
 const PANEL_LIMIT = 10
 
 // Waktu relatif ringkas dalam Bahasa Indonesia. Sengaja tidak memakai Intl.RelativeTimeFormat
@@ -160,23 +166,35 @@ export default function NotificationBell() {
     setGroup(next)
   }
 
+  // Waktu pemuatan terakhir — dasar MIN_REFRESH_GAP_MS. Ref, bukan state: tak perlu render ulang.
+  const lastLoadAt = useRef(0)
+  const refresh = useCallback(() => {
+    lastLoadAt.current = Date.now()
+    void load()
+  }, [load])
+
   // Muat pertama + polling berkala.
   // Pemuatan pertama dijadwalkan lewat timer 0ms, BUKAN dipanggil langsung di badan efek: lint
   // `react-hooks/set-state-in-effect` melarang setState sinkron di dalam efek. Datanya memang
   // efek samping sesudah render, bukan state yang dibutuhkan pada render pertama.
   useEffect(() => {
-    const kickoff = window.setTimeout(() => void load(), 0)
-    const timer = window.setInterval(() => void load(), POLL_INTERVAL_MS)
+    const kickoff = window.setTimeout(refresh, 0)
+    // Tab tersembunyi (ditinggal di belakang, jendela diminimalkan) dilewati: tak ada yang melihat.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh()
+    }, POLL_INTERVAL_MS)
     return () => {
       window.clearTimeout(kickoff)
       window.clearInterval(timer)
     }
-  }, [load])
+  }, [refresh])
 
   // Segarkan saat admin kembali ke tab — menutup jeda polling setelah lama ditinggal.
   useEffect(() => {
     function onVisible() {
-      if (document.visibilityState === 'visible') void load()
+      if (document.visibilityState !== 'visible') return
+      if (Date.now() - lastLoadAt.current < MIN_REFRESH_GAP_MS) return
+      refresh()
     }
     document.addEventListener('visibilitychange', onVisible)
     window.addEventListener('focus', onVisible)
@@ -184,7 +202,7 @@ export default function NotificationBell() {
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', onVisible)
     }
-  }, [load])
+  }, [refresh])
 
   // Penunda tutup-saat-hover tak boleh menembak setelah komponen dilepas.
   useEffect(() => {

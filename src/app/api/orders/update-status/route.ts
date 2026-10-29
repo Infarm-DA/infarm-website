@@ -222,6 +222,8 @@ export async function PATCH(request: Request) {
     revalidatePath('/products')
     for (const i of order.items) revalidatePath(`/produk/${i.productId}`)
     revalidateTag('products', 'max')
+    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+    revalidateTag('variants', 'max')
     revalidateTag('sales', 'max')
 
     // Riwayat mutasi. Di jalur ini pelakunya ADMIN (pembatalan dari OMS), jadi recordOrderStockChanges
