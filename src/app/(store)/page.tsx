@@ -9,6 +9,10 @@ import CategoryGrid from '@/components/home/CategoryGrid'
 import BestSellingProducts from '@/components/home/BestSellingProducts'
 import Footer from '@/components/home/Footer'
 import { getBestSellingCatalogPage } from '@/lib/mock-db/cached-reads'
+import type { Metadata } from 'next'
+
+// Canonical beranda: tanpa query string (mis. ?utm_*) agar Google menganggapnya satu halaman.
+export const metadata: Metadata = { alternates: { canonical: '/' } }
 
 // Halaman di-cache & revalidasi tiap 60 detik (ISR). Data produk tak berubah tiap detik, jadi
 // cukup segar per menit. Perubahan produk dari OMS memicu revalidatePath('/') → cache langsung fresh.

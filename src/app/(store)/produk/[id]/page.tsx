@@ -29,6 +29,7 @@ import {
   getCachedVariantsByIds,
 } from '@/lib/mock-db/cached-reads'
 import { susunIsiPaket } from '@/lib/paket'
+import { absoluteUrl, metaDescription, productJsonLd, serializeJsonLd } from '@/lib/seo'
 import type { StoredProduct, ProductDetail, ProductReview } from '@/types/product'
 import { comboShowsOnProduct } from '@/types/combo'
 import ProductImageSlider from '@/components/product/ProductImageSlider'
@@ -81,9 +82,28 @@ export async function generateMetadata({
   const stored = await getCachedProductById(id)
   const name = stored && !stored.archived ? stored.name : getProductDetail(id)?.name
   if (!name) return { title: 'Produk — infarm.id' }
+  // Deskripsi asli produk (bukan kalimat seragam) supaya teks di bawah judul hasil Google berbeda
+  // per produk; canonical & og:image hanya untuk produk OMS — produk dummy lama tak perlu diindeks.
+  const live = stored && !stored.archived ? stored : null
+  const description = metaDescription(name, live?.description)
+  const image = live ? (live.images[0] ?? live.imageUrl) : undefined
   return {
     title: `${name} — infarm.id`,
-    description: `Beli ${name} original di infarm.id.`,
+    description,
+    ...(live
+      ? {
+          alternates: { canonical: `/produk/${id}` },
+          openGraph: {
+            type: 'website',
+            title: name,
+            description,
+            url: `/produk/${id}`,
+            siteName: 'infarm',
+            locale: 'id_ID',
+            ...(image ? { images: [{ url: absoluteUrl(image) }] } : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -168,6 +188,28 @@ export default async function ProductDetailPage({
     // pt-14: ruang untuk AppBar fixed (h-14). pb-24: ruang agar konten tak tertutup bilah aksi
     // mengambang — hanya perlu di mobile; di desktop (lg+) bilah itu statis, jadi padding dikecilkan.
     <main className="flex flex-1 flex-col bg-brand-surface pt-14 pb-24 lg:pb-8">
+      {/* Data terstruktur schema.org Product (lib/seo.ts): harga, stok, rating di hasil Google.
+          Hanya produk OMS; produk bervarian memakai harga varian termurah. */}
+      {stored && !stored.archived && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: serializeJsonLd(
+              productJsonLd({
+                id: product.id,
+                name: product.name,
+                description: stored.description,
+                sku: product.sku,
+                images: product.images,
+                price: hasVariants ? Math.min(...variants.map((v) => v.price)) : product.promoPrice,
+                inStock: hasVariants ? variants.some((v) => v.stock > 0) : stored.stock > 0,
+                rating: product.rating,
+                reviewCount: product.reviewCount,
+              }),
+            ),
+          }}
+        />
+      )}
       {/* Container terpusat: full-bleed di mobile, dibatasi lebar di desktop */}
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 lg:gap-4 lg:px-6 lg:py-4">
         {/* Bagian atas: 2 kolom sejajar di desktop (foto kiri, info kanan),
