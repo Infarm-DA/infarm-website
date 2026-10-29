@@ -174,6 +174,8 @@ export async function POST(request: Request) {
     revalidatePath('/products')
     for (const productId of productIds) revalidatePath(`/produk/${productId}`)
     revalidateTag('products', 'max')
+    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+    revalidateTag('variants', 'max')
   }
 
   // Sebagian gagal ditulis → beri tahu, tapi jangan sembunyikan yang berhasil (UI perlu tahu

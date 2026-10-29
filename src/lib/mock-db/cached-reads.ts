@@ -1,7 +1,7 @@
 // src/lib/mock-db/cached-reads.ts
 // Pembungkus baca data BER-CACHE khusus untuk STOREFRONT (halaman publik yang di-render server,
 // mis. detail produk /produk/[id]). Memakai unstable_cache Next.js: hasil query Supabase disimpan
-// & di-revalidasi tiap 30 detik, ATAU langsung saat mutasi memanggil revalidateTag(tag terkait).
+// & di-revalidasi tiap 1 jam (cadangan), ATAU langsung saat mutasi memanggil revalidateTag(tag terkait).
 //
 // KENAPA terpisah dari fungsi dasar di products.ts/reviews.ts/combos.ts/orders.ts:
 // - Fungsi dasar dipakai juga oleh API OMS & pembuatan order yang WAJIB baca data FRESH
@@ -12,6 +12,7 @@
 //
 // TAG revalidasi (dipanggil dari API mutasi via revalidateTag):
 //   'products' → create/update/delete produk, order create/cancel (stok berubah)
+//   'variants' → kelola varian, + semua jalur yang mengubah stok (stok varian ikut berubah)
 //   'reviews'  → review create/reply/visibility
 //   'combos'   → combo create/update/delete/toggle
 //   'sales'    → order create/cancel (jumlah terjual berubah)
@@ -26,13 +27,20 @@ import { getVariantsByIds, getVariantsByProduct } from './variants'
 import { getMinOrderAmount } from './settings'
 import type { Product, CatalogCardProduct } from '@/types/product'
 
-// Durasi cache storefront (detik). Data e-commerce tak berubah tiap detik; 30s cukup segar.
-const REVALIDATE = 30
-// Katalog & detail produk: 5 menit. Setiap jalur yang mengubah produk/stok sudah memanggil
-// revalidateTag('products') sehingga perubahan tetap LANGSUNG tampil; jeda ini hanya cadangan.
-// Dinaikkan 28 Okt 2026: katalog 317 produk (±1 MB) yang ditulis ulang tiap 30 detik membengkakkan
-// ISR Writes Vercel.
-const PRODUCTS_REVALIDATE = 300
+// Durasi cache storefront (detik): 1 jam, hanya CADANGAN. Setiap jalur yang mengubah data di sini
+// sudah memanggil revalidateTag(tag terkait) — produk/stok, ulasan, combo, varian, jumlah terjual,
+// pengaturan — sehingga perubahan tetap LANGSUNG tampil.
+//
+// ⚠️ Nilai ini ikut MENENTUKAN masa ISR halaman yang memakainya: unstable_cache menurunkan
+// `revalidate` halaman ke nilai terkecil cache yang dibacanya (next/dist/.../unstable-cache.js).
+// Dulu 30 detik di sini membuat /produk/[id] — yang tertulis `revalidate = 300` — dirender ulang
+// tiap 30 detik per pengunjung/bot: 428 render dalam 12 jam, pemakai Fluid Active CPU kedua setelah
+// lonceng OMS (Observability 29 Okt 2026). Menurunkan angka ini = menaikkan CPU Vercel.
+// Riwayat: 30/300 detik (28 Okt 2026: katalog ±1 MB ditulis ulang tiap 30 detik membengkakkan
+// ISR Writes) → 3600 detik (29 Okt 2026).
+const STOREFRONT_REVALIDATE = 3600
+const REVALIDATE = STOREFRONT_REVALIDATE
+const PRODUCTS_REVALIDATE = STOREFRONT_REVALIDATE
 
 // Seluruh produk (untuk peta stok/gambar combo & "dilihat sebelumnya" di detail produk).
 export const getCachedProducts = unstable_cache(readProducts, ['storefront-products'], {

@@ -1099,6 +1099,8 @@ export async function POST(request: Request) {
     for (const it of pricedItems) revalidatePath(`/produk/${it.productId}`)
     // Invalidasi cache baca storefront: stok (products) & jumlah terjual (sales) berubah
     revalidateTag('products', 'max')
+    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+    revalidateTag('variants', 'max')
     revalidateTag('sales', 'max')
 
     // invoice dikembalikan agar checkout bisa redirect ke ?invoice=...

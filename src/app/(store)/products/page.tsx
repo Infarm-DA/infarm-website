@@ -15,11 +15,11 @@ export const metadata: Metadata = {
   alternates: { canonical: '/products' },
 }
 
-// Revalidasi halaman tiap 5 menit (ISR), sama dengan cache data produk. Daftar produk kini ikut
+// Revalidasi halaman cadangan tiap 1 jam (ISR), sama dengan cache data produk (STOREFRONT_REVALIDATE). Daftar produk kini ikut
 // dikirim bersama halaman (lihat src/lib/catalog-items.ts); setiap perubahan produk/stok tetap
 // langsung tampil karena jalur ubah produk memanggil revalidatePath('/products') +
 // revalidateTag('products').
-export const revalidate = 300
+export const revalidate = 3600
 
 export default async function ProductsPage() {
   const items = toCatalogItems(await getCachedProducts())

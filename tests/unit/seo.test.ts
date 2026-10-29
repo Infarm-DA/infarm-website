@@ -9,6 +9,7 @@ import {
   productJsonLd,
   serializeJsonLd,
   siteUrl,
+  websiteJsonLd,
 } from '@/lib/seo'
 
 describe('siteUrl', () => {
@@ -76,5 +77,11 @@ describe('productJsonLd', () => {
 describe('serializeJsonLd', () => {
   it('tidak bisa menutup tag <script> lebih awal', () => {
     expect(serializeJsonLd({ d: '</script><x>' })).not.toContain('</script>')
+  })
+})
+
+describe('websiteJsonLd', () => {
+  it('memberi nama situs dan URL beranda', () => {
+    expect(websiteJsonLd('https://s.id')).toMatchObject({ '@type': 'WebSite', name: 'infarm', url: 'https://s.id/' })
   })
 })

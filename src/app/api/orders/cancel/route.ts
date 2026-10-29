@@ -170,6 +170,8 @@ export async function PATCH(request: Request) {
   for (const i of order.items) revalidatePath(`/produk/${i.productId}`)
   // Invalidasi cache baca storefront: stok (products) & jumlah terjual (sales) berubah
   revalidateTag('products', 'max')
+  // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+  revalidateTag('variants', 'max')
   revalidateTag('sales', 'max')
 
   return NextResponse.json({ success: true, order: toPublicOrder(updated) })
