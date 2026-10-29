@@ -424,7 +424,7 @@ src/
 # public/images/value-props/<slug>.png: ikon 4 keunggulan beranda (512px, BERWARNA, transparan —
 #   lingkaran latar #E8F5E0 terang; nama file = slug judul, lihat ValuePropositionBanner)
 # public/images/banners/: banner beranda (1080×400, dipakai StoreBanner di bawah Kategori Produk)
-# public/images/hero-background(.jpg) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
+# public/images/hero-background(.webp) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
 #   (desktop landscape 16:9 / mobile portrait 9:16; HeroSection resolve fs, fallback ke desktop)
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)
 ```

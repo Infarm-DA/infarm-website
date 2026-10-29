@@ -19,6 +19,8 @@ const HERO_DESKTOP_BASE = 'hero-background'
 const HERO_MOBILE_BASE = 'hero-background-mobile'
 
 // Cari file hero di public/images/ dengan basis nama tertentu; coba jpg→webp→png.
+// Sejak 29 Okt 2026 hero = hero-background.webp (1068×1600, q72, 40 KB; dulu JPG 167 KB) — foto yang
+// sama, hanya dikompres, karena banner ini elemen terbesar (LCP) beranda di HP.
 // Kembalikan path publik yang ada, atau null. Server-only (Server Component) → aman pakai fs.
 function resolveHeroImage(base: string): string | null {
   for (const ext of ['jpg', 'webp', 'png'] as const) {
