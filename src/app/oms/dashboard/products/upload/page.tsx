@@ -11,6 +11,8 @@ import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { ChevronRight, UploadCloud, Check, X } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import { PhotoOrderControls, usePhotoDrag } from '@/components/oms/PhotoOrder'
+import { moveItem } from '@/lib/photo-order'
 import PaketComposer, {
   paketDraftToPayload,
   type PaketComposerStatus,
@@ -194,6 +196,12 @@ export default function UploadProductPage() {
     setImages((prev) => prev.filter((img) => img.id !== id))
     markTouched('images')
   }
+
+  // Memindahkan foto (seret atau ◀ ▶) — urutan = urutan slide di toko, foto pertama = utama
+  function moveImage(from: number, to: number) {
+    setImages((prev) => moveItem(prev, from, to))
+  }
+  const photoDrag = usePhotoDrag(moveImage)
 
   // === Cek duplikat SKU (onBlur, server) ===
   async function checkSkuDuplicate() {
@@ -671,12 +679,18 @@ export default function UploadProductPage() {
               )}
 
               {/* Preview gambar */}
+              {images.length > 1 && (
+                <p className="mt-4 text-xs text-gray-400">
+                  Urutan foto = urutan slide di toko. Seret foto, atau pakai ◀ ▶, untuk memindahkannya.
+                </p>
+              )}
               {images.length > 0 ? (
                 <div className="mt-4 grid grid-cols-3 gap-4 sm:grid-cols-4">
                   {images.map((img, index) => (
                     <div
                       key={img.id}
-                      className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-100"
+                      {...photoDrag.tileProps(index)}
+                      className={`group relative aspect-square cursor-grab overflow-hidden rounded-lg border border-gray-200 bg-gray-100 active:cursor-grabbing ${photoDrag.tileState(index)}`}
                     >
                       <Image
                         src={img.src}
@@ -700,6 +714,7 @@ export default function UploadProductPage() {
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
+                      <PhotoOrderControls index={index} count={images.length} label={img.name} onMove={moveImage} />
                     </div>
                   ))}
                 </div>

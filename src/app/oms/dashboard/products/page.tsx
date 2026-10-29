@@ -20,6 +20,8 @@ import OmsHeader from '@/components/oms/OmsHeader'
 import DateRangePicker from '@/components/oms/DateRangePicker'
 import VariantManagerModal from '@/components/oms/VariantManagerModal'
 import ProductImagePreview from '@/components/oms/ProductImagePreview'
+import { PhotoOrderControls, usePhotoDrag } from '@/components/oms/PhotoOrder'
+import { moveItem } from '@/lib/photo-order'
 import PaketComposer, {
   paketDraftToPayload,
   type PaketComposerStatus,
@@ -698,6 +700,11 @@ function ProductsContent() {
   // Menghapus satu foto dari galeri berdasarkan indeks
   function removeEditImage(index: number) {
     setForm((f) => (f ? { ...f, images: f.images.filter((_, i) => i !== index) } : f))
+  }
+
+  // Memindahkan foto (seret atau ◀ ▶) — urutan = urutan slide di toko, foto pertama = utama
+  function moveEditImage(from: number, to: number) {
+    setForm((f) => (f ? { ...f, images: moveItem(f.images, from, to) } : f))
   }
 
   async function handleSaveEdit() {
@@ -1449,33 +1456,13 @@ function ProductsContent() {
               <label className="mb-1.5 block text-sm font-medium text-gray-700">
                 Foto Produk <span className="font-normal text-gray-400">(maks {MAX_IMAGES}, foto pertama = utama)</span>
               </label>
+              {form.images.length > 1 && (
+                <p className="mb-2 text-xs text-gray-400">
+                  Urutan foto = urutan slide di toko. Seret foto, atau pakai ◀ ▶, untuk memindahkannya.
+                </p>
+              )}
               <div className="grid grid-cols-4 gap-3 sm:grid-cols-5">
-                {form.images.map((src, index) => (
-                  <div
-                    key={index}
-                    className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-100"
-                  >
-                    {/* Klik thumbnail → preview ukuran penuh. Lihat ProductImagePreview:
-                        state-nya lokal per sel supaya membuka preview tak me-render ulang tabel
-                        produk di belakang modal ini. */}
-                    <ProductImagePreview src={src} alt={`Foto ${index + 1}`} />
-                    {/* Penanda foto utama. `pointer-events-none` supaya badge tak menghalangi klik
-                        preview di pojok kiri atas thumbnail. */}
-                    {index === 0 && (
-                      <span className="pointer-events-none absolute left-1 top-1 z-10 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                        Utama
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => removeEditImage(index)}
-                      aria-label={`Hapus foto ${index + 1}`}
-                      className="absolute right-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900/60 text-xs leading-none text-white opacity-0 transition group-hover:opacity-100"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
+                <EditPhotoTiles images={form.images} onMove={moveEditImage} onRemove={removeEditImage} />
                 {/* Tombol tambah foto (muncul selama < MAX_IMAGES foto) */}
                 {form.images.length < MAX_IMAGES && (
                   <label className="flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 text-gray-400 transition hover:border-emerald-400 hover:bg-emerald-50/40">
@@ -1711,6 +1698,57 @@ function ProductsContent() {
 // === Sub-komponen ===
 
 // Kelas input modal; border merah saat error
+// Sel-sel foto di modal Edit Produk. Komponen tersendiri (pola sama dengan ProductImagePreview):
+// state seret berubah tiap kali kursor melewati foto lain, dan menaruhnya di ProductsContent
+// berarti me-render ulang seluruh tabel produk di belakang modal.
+function EditPhotoTiles({
+  images,
+  onMove,
+  onRemove,
+}: {
+  images: string[]
+  onMove: (from: number, to: number) => void
+  onRemove: (index: number) => void
+}) {
+  const { tileProps, tileState } = usePhotoDrag(onMove)
+  // src sebagai key (bukan indeks) supaya preview tiap foto ikut berpindah bersama fotonya;
+  // nomor kemunculan menjaga key tetap unik bila file yang sama diunggah dua kali.
+  const seen = new Map<string, number>()
+  const keys = images.map((src) => {
+    const n = (seen.get(src) ?? 0) + 1
+    seen.set(src, n)
+    return `${src}#${n}`
+  })
+  return images.map((src, index) => (
+    <div
+      key={keys[index]}
+      {...tileProps(index)}
+      className={`group relative aspect-square cursor-grab overflow-hidden rounded-lg border border-gray-200 bg-gray-100 active:cursor-grabbing ${tileState(index)}`}
+    >
+      {/* Klik thumbnail → preview ukuran penuh. Lihat ProductImagePreview:
+          state-nya lokal per sel supaya membuka preview tak me-render ulang tabel
+          produk di belakang modal ini. */}
+      <ProductImagePreview src={src} alt={`Foto ${index + 1}`} />
+      {/* Penanda foto utama. `pointer-events-none` supaya badge tak menghalangi klik
+          preview di pojok kiri atas thumbnail. */}
+      {index === 0 && (
+        <span className="pointer-events-none absolute left-1 top-1 z-10 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+          Utama
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => onRemove(index)}
+        aria-label={`Hapus foto ${index + 1}`}
+        className="absolute right-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900/60 text-xs leading-none text-white opacity-0 transition group-hover:opacity-100"
+      >
+        ×
+      </button>
+      <PhotoOrderControls index={index} count={images.length} label={`foto ${index + 1}`} onMove={onMove} />
+    </div>
+  ))
+}
+
 function modalInput(hasError = false): string {
   const base = 'w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-gray-900 outline-none transition focus:ring-2'
   return hasError
