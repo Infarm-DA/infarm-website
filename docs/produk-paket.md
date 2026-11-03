@@ -21,6 +21,33 @@ sendiri) yang **tidak punya stok sendiri**. Isinya 1+ produk lain. Berbeda dari 
 - Stok paket tak bisa diedit: Kelola Stok, impor CSV, dan stok menipis melewati produk paket.
   Produk paket tak bisa diberi varian; produk yang dipakai sebagai isi (tanpa varian) juga tidak.
 
+## Khusus Isi Paket (`products.khusus_paket`, keputusan pemilik 3 Nov 2026)
+
+Sebagian isi paket tidak dijual satuan (mis. baskom, netpot, panduan sudah dihapus). SKU-nya tetap
+didaftarkan supaya stok & berat paket terhitung, tapi produknya **tidak tampil & tidak bisa dibeli
+satuan**. Aturan tunggalnya di `src/lib/khusus-paket.ts` (`tampilDiToko`, `bisaDibeliSatuan`,
+`syaratTayangSatuan`); migration `20261103130000_produk_khusus_paket.sql`.
+
+| | `archived` | `khusus_paket` |
+|---|---|---|
+| Tampil di toko (katalog, cari, beranda, kategori, terlaris, `/produk/[id]` → 404, sitemap, JSON-LD) | tidak | tidak |
+| Bisa dibeli satuan | tidak | tidak (API `/api/orders/create` + RPC) |
+| Stok sebagai isi paket | **0** (paket ikut berhenti) | **dihitung normal** |
+| OMS (daftar, Kelola Stok, CSV stok, stok menipis, PaketComposer, ekspor) | ada | ada, badge "Khusus Isi Paket" |
+
+- Halaman paket: nama isi khusus tetap tampil **tanpa tautan**. Isi tanpa harga (≤ 0) → label
+  "Hemat" disembunyikan; isi khusus yang sudah berharga ikut dihitung.
+- Keranjang/checkout/mini cart/"baru dilihat" menerima produk khusus sebagai `archived: true` dari
+  `/api/products/by-ids` (satu titik), sehingga tampil "tidak tersedia".
+- **Ditayangkan satuan kapan saja**: OMS → Produk → Edit → lepas centang "Khusus isi paket". Server
+  memeriksa `syaratTayangSatuan` (nama, harga jual ≥ Rp 100, deskripsi ≥ 20 karakter, berat); kurang →
+  ditolak dengan daftar yang kurang (422 `SYARAT_TAYANG`), bukan tayang setengah jadi. Foto tak wajib
+  (logo Infarm). Setelah tayang, produk masuk sitemap otomatis (revalidate `/sitemap.xml`).
+- Paket tak bisa dijadikan khusus isi paket. Produk khusus tidak diarsipkan oleh impor.
+- **Impor massal**: kolom opsional `khusus_paket` = `ya`. Cukup `sku_produk` + `berat_gram`; nama →
+  SKU, kategori → ditebak dari awalan SKU (`categoryFromSku`; tak dikenal → Garden Tools + catatan), harga
+  0, deskripsi kosong. Template: `scripts/templates/template-impor-khusus-paket.csv`.
+
 ## Tampilan
 
 - **Halaman produk paket** (`/produk/<id paket>`): seksi "Isi Paket" di antara info harga dan

@@ -122,6 +122,7 @@ type ProductRow = {
   created_at: string
   min_order_qty: number | null // null bila kolom belum di-migrate (produk lama)
   berat: number | null // berat satuan (GRAM); null = belum diisi admin ATAU kolom belum di-migrate
+  khusus_paket?: boolean // undefined bila migration 20261103130000 belum dijalankan → produk biasa
 }
 
 // Mengubah baris DB (snake_case) menjadi StoredProduct (camelCase) yang dipakai aplikasi.
@@ -154,6 +155,7 @@ function rowToStored(row: ProductRow): StoredProduct {
     // Cadangan hanya berlaku saat menghitung ongkir (lib/shipping-weight.ts); OMS butuh tahu
     // bedanya "belum diisi" (badge peringatan) dan "sudah diisi".
     ...(typeof row.berat === 'number' && row.berat >= 1 ? { berat: row.berat } : {}),
+    ...(row.khusus_paket ? { khususPaket: true } : {}),
   }
 }
 
@@ -447,6 +449,7 @@ export async function updateProduct(
   if (patch.sku !== undefined) dbPatch.sku = patch.sku
   if (patch.description !== undefined) dbPatch.description = patch.description
   if (patch.archived !== undefined) dbPatch.archived = patch.archived
+  if (patch.khususPaket !== undefined) dbPatch.khusus_paket = patch.khususPaket
   // Clamp ≥ 1 agar tak melanggar CHECK products_min_order_qty_check
   if (patch.minOrderQty !== undefined) {
     dbPatch.min_order_qty = Math.max(1, Math.floor(patch.minOrderQty))

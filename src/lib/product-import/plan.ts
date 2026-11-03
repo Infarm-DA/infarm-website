@@ -5,8 +5,10 @@
 //
 // ── Bentuk spreadsheet (satu baris per produk ATAU per varian) ──
 //   sku_produk | nama_produk | kategori | deskripsi | berat_gram | min_beli | harga_coret |
-//   harga_jual | nama_varian | sku_varian | varian_utama | sku_isi | jumlah_isi
+//   harga_jual | nama_varian | sku_varian | varian_utama | sku_isi | jumlah_isi | khusus_paket
 //
+// - khusus_paket (opsional, "ya"): produk KHUSUS ISI PAKET — tak dijual satuan & tak tampil di toko,
+//   cukup sku_produk + berat_gram (nama → SKU, kategori → dari awalan SKU, harga 0). Lihat lib/khusus-paket.ts.
 // - Produk TANPA varian: satu baris, kolom varian dikosongkan.
 // - Produk BERVARIAN: satu baris per varian dengan sku_produk yang SAMA. Data produk (nama,
 //   kategori, deskripsi, berat, min_beli, harga_coret) cukup diisi di baris pertamanya; bila baris
@@ -60,12 +62,16 @@ export const IMPORT_COLUMNS = [
   'varian_utama',
   'sku_isi',
   'jumlah_isi',
+  'khusus_paket',
 ] as const
 type Column = (typeof IMPORT_COLUMNS)[number]
 
 // berat_gram TIDAK wajib di baris judul: berkas yang isinya hanya produk paket (beratnya dihitung)
 // tak perlu kolom itu. Produk biasa tanpa berat tetap ditolak per baris ("Berat (gram) wajib diisi").
 const REQUIRED_COLUMNS: Column[] = ['sku_produk', 'nama_produk', 'kategori', 'deskripsi', 'harga_jual']
+// Berkas yang memakai kolom khusus_paket boleh hanya berisi sku_produk + berat_gram untuk produk
+// khusus isi paket; produk biasa di berkas yang sama tetap ditolak PER BARIS bila nama/harga/dst kosong.
+const REQUIRED_COLUMNS_KHUSUS: Column[] = ['sku_produk']
 
 // Kolom yang menjadi milik PRODUK (bukan varian) — wajib sama di setiap baris produk yang sama.
 const PRODUCT_LEVEL: Column[] = ['nama_produk', 'kategori', 'deskripsi', 'berat_gram', 'min_beli', 'harga_coret']
@@ -97,6 +103,10 @@ export type PlannedProduct = {
   // Produk PAKET: isinya (belum dicocokkan ke database). `berat` paket = 0 di rencana ini dan
   // dihitung skrip dari berat isinya (lib/product-import/paket.ts → resolvePaketItems).
   paket?: PlannedPaketItem[]
+  // Produk KHUSUS ISI PAKET (kolom khusus_paket = ya): tak dijual satuan & tak tampil di toko, tapi
+  // stok & beratnya dihitung untuk paket. Harga/deskripsi boleh kosong (harga 0), nama → SKU,
+  // kategori → ditebak dari awalan SKU. Lihat lib/khusus-paket.ts.
+  khususPaket?: boolean
   rows: number[]
 }
 
@@ -158,10 +168,31 @@ export function mapHeader(header: string[]): { map: HeaderMap; issues: ImportIss
       else map[key as Column] = i
     }
   })
-  for (const col of REQUIRED_COLUMNS) {
+  for (const col of map.khusus_paket === undefined ? REQUIRED_COLUMNS : REQUIRED_COLUMNS_KHUSUS) {
     if (map[col] === undefined) issues.push({ row: 1, message: `Kolom wajib "${col}" tidak ada di baris judul.` })
   }
   return { map, issues }
+}
+
+// Kategori produk khusus isi paket yang kolom kategorinya kosong, ditebak dari awalan SKU
+// (angka jumlah di depan — "20POT-…" — diabaikan). null = tak dikenali → KATEGORI_KHUSUS_BAWAAN.
+export const KATEGORI_KHUSUS_BAWAAN: ProductCategory = 'garden-tools'
+
+const SKU_PREFIX_CATEGORY: Record<string, ProductCategory> = {
+  PKT: 'paket',
+  MT: 'media-tanam',
+  NT: 'fertilizer',
+  GT: 'garden-tools',
+  POT: 'pot',
+  BAG: 'bag',
+  BCA: 'benih-bca',
+  BNH: 'benih-bca',
+  ABMC: 'hidroponik',
+}
+
+export function categoryFromSku(sku: string): ProductCategory | null {
+  const prefix = sku.toUpperCase().replace(/^\d+/, '').split('-')[0]
+  return SKU_PREFIX_CATEGORY[prefix] ?? null
 }
 
 // === Rencana dari baris ===
@@ -229,22 +260,42 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
       }
     }
 
-    const name = first.get('nama_produk')
+    // Khusus isi paket: cukup SKU + berat. Yang lain opsional, tapi bila diisi tetap divalidasi.
+    const khususPaket = isYes(first.get('khusus_paket'))
+
+    const name = first.get('nama_produk') || (khususPaket ? sku : '')
     const nameErr = validateName(name)
     if (nameErr) fail(nameErr + '.')
 
-    const category = resolveCategory(first.get('kategori'))
+    // Khusus isi paket tak tampil di toko, jadi kategorinya tak penting (keputusan pemilik 3 Nov) —
+    // tapi kolom DB wajib berisi kategori sah. Kosong → tebak dari awalan SKU, tak dikenal → bawaan.
+    // Tim sales mengisinya sendiri di OMS saat produknya siap dijual satuan.
+    const kategoriRaw = first.get('kategori')
+    let category: ProductCategory | null
+    if (kategoriRaw === '' && khususPaket) {
+      category = categoryFromSku(sku)
+      if (!category) {
+        category = KATEGORI_KHUSUS_BAWAAN
+        notes.push({ row: first.row, sku, message: `Kategori tak bisa ditebak dari awalan SKU — diisi ${KATEGORI_KHUSUS_BAWAAN}. Ubah di OMS bila produknya kelak dijual satuan.` })
+      }
+    } else {
+      category = resolveCategory(kategoriRaw)
+    }
     if (!category) {
       const options = PRODUCT_CATEGORIES.map((c) => c.label).join(', ')
-      fail(`Kategori "${first.get('kategori')}" tidak dikenal. Pilihan: ${options}.`)
+      fail(`Kategori "${kategoriRaw}" tidak dikenal. Pilihan: ${options}.`)
     }
 
     const description = first.get('deskripsi')
-    const descErr = validateDescription(description)
+    const descErr = khususPaket && description === '' ? undefined : validateDescription(description)
     if (descErr) fail(descErr + '.')
 
     // Produk paket = ada baris yang mengisi sku_isi. Beratnya dihitung dari isi, bukan dari kolom.
     const isPaket = group.some((r) => r.get('sku_isi') !== '')
+    if (khususPaket && isPaket) fail('Produk khusus isi paket tidak boleh berupa paket (kosongkan sku_isi).')
+    if (khususPaket && group.some((r) => r.get('nama_varian') !== '' || r.get('sku_varian') !== '')) {
+      fail('Produk khusus isi paket tidak boleh bervarian.')
+    }
     let berat: number | null = 0
     if (isPaket) {
       if (group.some((r) => r.get('berat_gram') !== '')) {
@@ -289,9 +340,13 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
       if (priceErr) fail(priceErr + '.')
     } else if (variantRows.length === 0) {
       if (group.length > 1) fail(`sku_produk ${sku} muncul di ${group.length} baris tanpa varian. Isi nama_varian & sku_varian, atau hapus baris ganda.`)
-      price = parseWholeNumber(first.get('harga_jual'))
-      const priceErr = price === null ? 'Harga jual wajib diisi angka bulat' : validatePrice(price)
-      if (priceErr) fail(priceErr + '.')
+      if (khususPaket && first.get('harga_jual') === '') {
+        price = 0 // tak dijual satuan; harga diisi nanti bila produknya ditayangkan
+      } else {
+        price = parseWholeNumber(first.get('harga_jual'))
+        const priceErr = price === null ? 'Harga jual wajib diisi angka bulat' : validatePrice(price)
+        if (priceErr) fail(priceErr + '.')
+      }
     } else {
       if (variantRows.length < group.length) fail('Produk bervarian: setiap barisnya wajib mengisi nama_varian dan sku_varian.')
       const defaults = variantRows.filter((r) => isYes(r.get('varian_utama')))
@@ -319,7 +374,7 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
 
     const origRaw = first.get('harga_coret')
     let originalPrice: number | undefined
-    if (origRaw !== '') {
+    if (origRaw !== '' && !(khususPaket && price === 0)) {
       const parsed = parseWholeNumber(origRaw)
       const origErr = parsed === null ? 'Harga coret harus angka bulat' : validateOriginalPrice(parsed, price ?? '')
       if (origErr) fail(origErr + '.')
@@ -338,6 +393,7 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
         originalPrice,
         variants,
         ...(paket ? { paket } : {}),
+        ...(khususPaket ? { khususPaket: true } : {}),
         rows: group.map((r) => r.row),
       })
     }
