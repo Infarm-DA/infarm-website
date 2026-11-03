@@ -18,6 +18,7 @@ import { readProducts } from '@/lib/mock-db/products'
 import { getMaxDiscountPercent } from '@/lib/mock-db/settings'
 import { isPromotionQuotaFull } from '@/types/promotion'
 import { publicCacheHeaders } from '@/lib/cdn-cache'
+import { bisaDibeliSatuan } from '@/lib/khusus-paket'
 
 export const runtime = 'nodejs'
 // Fungsi selalu baca data terbaru; respons disimpan CDN 60 dtk (lib/cdn-cache.ts). Checkout memuat
@@ -51,7 +52,7 @@ export async function GET(request: Request) {
     .map((p) => {
       if (p.type !== 'free_product' || !p.freeProductId) return { ...p, freeProductAvailable: true }
       const prod = productById.get(p.freeProductId)
-      const available = Boolean(prod && !prod.archived && prod.stock > 0)
+      const available = Boolean(prod && bisaDibeliSatuan(prod) && prod.stock > 0)
       return { ...p, freeProductAvailable: available }
     })
     .sort((a, b) => a.minPurchase - b.minPurchase)

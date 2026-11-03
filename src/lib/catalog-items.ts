@@ -10,6 +10,7 @@
 
 import type { Product, StoredProduct } from '@/types/product'
 import { thumbUrl } from '@/lib/product-thumb'
+import { tampilDiToko } from '@/lib/khusus-paket'
 
 /** Produk katalog: field kartu (Product) + createdAt untuk urutan "Terbaru". */
 export type CatalogItem = Product & { createdAt: string }
@@ -17,10 +18,10 @@ export type CatalogItem = Product & { createdAt: string }
 /** Jumlah kartu teratas yang fotonya dimuat paling awal (2 baris di HP). */
 export const CATALOG_PRIORITY_COUNT = 4
 
-/** Produk tampil (tidak diarsipkan), dipangkas ke field katalog, urut terbaru dulu. */
+/** Produk tampil (tidak diarsipkan, bukan khusus isi paket), dipangkas ke field katalog, urut terbaru dulu. */
 export function toCatalogItems(products: readonly StoredProduct[]): CatalogItem[] {
   return products
-    .filter((p) => !p.archived)
+    .filter(tampilDiToko)
     .map((p) => ({
       id: p.id,
       name: p.name,

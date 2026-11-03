@@ -265,8 +265,10 @@ export function parsePaketSpec(
 
 // Satu isi paket yang siap ditampilkan di halaman produk paket ("Isi Paket").
 // `unitPrice` = harga jual SAAT INI per satuan (varian → harga varian); null bila produknya tak
-// terbaca — baris tetap tampil, tapi ringkasan hemat dilewati supaya angkanya tak menyesatkan.
-// `linkable` = produk isi masih tayang (tidak diarsipkan) sehingga boleh ditautkan.
+// terbaca ATAU belum berharga (≤ 0, mis. produk khusus isi paket) — baris tetap tampil, tapi
+// ringkasan hemat dilewati supaya angkanya tak menyesatkan.
+// `linkable` = produk isi tayang satuan (tidak diarsipkan & bukan khusus isi paket) sehingga boleh
+// ditautkan ke halamannya.
 export type IsiPaketTampil = {
   key: string
   productId: string
@@ -281,13 +283,16 @@ export type IsiPaketTampil = {
 
 export function susunIsiPaket(
   items: readonly PaketItem[],
-  productOf: (productId: string) => { name: string; imageUrl: string; price: number; archived: boolean } | undefined,
+  productOf: (
+    productId: string,
+  ) => { name: string; imageUrl: string; price: number; archived: boolean; khususPaket?: boolean } | undefined,
   variantOf: (variantId: string) => { name: string; price: number } | undefined,
 ): IsiPaketTampil[] {
   return items.map((item) => {
     const product = productOf(item.productId)
     const variant = item.variantId ? variantOf(item.variantId) : undefined
-    const unitPrice = !product ? null : item.variantId ? (variant ? variant.price : null) : product.price
+    const raw = !product ? null : item.variantId ? (variant ? variant.price : null) : product.price
+    const unitPrice = raw !== null && raw > 0 ? raw : null
     return {
       key: paketItemKey(item),
       productId: item.productId,
@@ -297,7 +302,7 @@ export function susunIsiPaket(
       imageUrl: product?.imageUrl ?? '',
       quantity: item.quantity,
       unitPrice,
-      linkable: Boolean(product && !product.archived),
+      linkable: Boolean(product && !product.archived && !product.khususPaket),
     }
   })
 }
