@@ -7,7 +7,6 @@
 import { NextResponse } from 'next/server'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { publicCacheHeaders } from '@/lib/cdn-cache'
-import { tampilDiToko } from '@/lib/khusus-paket'
 
 export const runtime = 'nodejs'
 
@@ -26,12 +25,7 @@ export async function GET(request: Request) {
   if (ids.size === 0) return NextResponse.json({ products: [] }, { headers: publicCacheHeaders(request) })
 
   // Ambil dari cache lalu saring hanya id yang diminta (payload ringan: hanya item terkait).
-  // Produk khusus isi paket dikirim dengan archived: true — semua pemakai endpoint ini (keranjang,
-  // checkout, mini cart, "baru dilihat") memperlakukan archived sebagai "tak tersedia untuk dibeli".
-  // Satu titik ini cukup; stok paket tak terpengaruh karena dihitung server dari kolom aslinya.
   const all = await getCachedProducts()
-  const products = all
-    .filter((p) => ids.has(p.id))
-    .map((p) => (tampilDiToko(p) || p.archived ? p : { ...p, archived: true }))
+  const products = all.filter((p) => ids.has(p.id))
   return NextResponse.json({ products }, { headers: publicCacheHeaders(request) })
 }

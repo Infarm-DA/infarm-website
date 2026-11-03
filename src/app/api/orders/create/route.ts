@@ -56,7 +56,6 @@ import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE, isValidEmail } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
 import { isPromotionExpired } from '@/types/promotion'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
-import { bisaDibeliSatuan } from '@/lib/khusus-paket'
 import type {
   CreateOrderInput,
   OrderItem,
@@ -543,9 +542,8 @@ export async function POST(request: Request) {
   const pricedItems: OrderItem[] = []
   for (const it of body.items) {
     const prod = byId.get(it.productId)
-    // Produk wajib ada, tidak diarsipkan, dan bukan khusus isi paket (tak dijual satuan); harga
-    // diambil dari DB, bukan dari payload. RPC create_order_with_items menolak hal yang sama.
-    if (!prod || !bisaDibeliSatuan(prod)) {
+    // Produk wajib ada & tidak diarsipkan; harga diambil dari DB, bukan dari payload.
+    if (!prod || prod.archived) {
       return NextResponse.json(
         { error: 'Salah satu produk tidak tersedia. Muat ulang keranjang lalu coba lagi.' },
         { status: 422 },
@@ -686,7 +684,7 @@ export async function POST(request: Request) {
     //
     // Checkout SENGAJA tidak diblokir: menggagalkan pembelian gara-gara bonus yang kebetulan habis
     // jauh lebih merugikan pembeli daripada memberitahunya dengan jujur.
-    if (!prod || !bisaDibeliSatuan(prod) || prod.stock <= 0) {
+    if (!prod || prod.archived || prod.stock <= 0) {
       freeProductWarnings.push({
         code: 'FREE_PRODUCT_UNAVAILABLE',
         promotionId: promo.id,

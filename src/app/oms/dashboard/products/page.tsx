@@ -73,7 +73,6 @@ type Product = {
   createdAt?: string // ISO date dari DB; bila kosong, baris tersaring keluar saat filter tanggal aktif
   isPaket?: boolean // produk paket: stok turunan dari isinya, berat dihitung dari isinya
   paketItems?: PaketItem[]
-  khususPaket?: boolean // khusus isi paket: tak tampil & tak dijual satuan (lib/khusus-paket.ts)
 }
 
 // Bentuk data form pada modal edit
@@ -88,7 +87,6 @@ type EditForm = {
   berat: number | '' // berat satuan (gram) — dasar perhitungan ongkir
   description: string // deskripsi produk
   images: string[] // galeri foto (maks MAX_PRODUCT_IMAGES); images[0] = foto utama
-  khususPaket: boolean // centang "Khusus isi paket" — harga & deskripsi boleh kosong selama tercentang
 }
 
 // Ambang "stok menipis" = persen dari stok terakhir diisi, per gudang (setelan admin di
@@ -160,7 +158,6 @@ function mapStored(p: StoredProduct): Product {
     createdAt: p.createdAt,
     isPaket: p.isPaket,
     paketItems: p.paketItems,
-    khususPaket: p.khususPaket,
   }
 }
 
@@ -600,7 +597,6 @@ function ProductsContent() {
       berat: product.berat ?? '',
       description: product.description ?? '',
       images: gallery,
-      khususPaket: Boolean(product.khususPaket),
     })
   }
 
@@ -616,20 +612,17 @@ function ProductsContent() {
   // Stok TIDAK divalidasi di sini karena tidak bisa diubah dari modal ini.
   const editErrors = useMemo(() => {
     if (!form) return {} as Record<string, string | undefined>
-    // Khusus isi paket (tercentang): harga & deskripsi boleh kosong — produknya tak dijual satuan.
-    // Bila diisi tetap divalidasi. Melepas centang = syarat tayang penuh berlaku (pesan per field).
-    const tanpaHarga = form.khususPaket && (form.price === '' || form.price === 0)
     return {
       sku: validateSkuFormat(form.sku),
       name: validateName(form.name),
       category: validateCategory(form.slug),
-      price: tanpaHarga ? undefined : validatePrice(form.price),
-      originalPrice: tanpaHarga ? undefined : validateOriginalPrice(form.originalPrice, form.price),
+      price: validatePrice(form.price),
+      originalPrice: validateOriginalPrice(form.originalPrice, form.price),
       minOrderQty: validateMinOrderQty(form.minOrderQty),
       // Produk paket: berat dihitung dari isinya, tak diketik.
       berat: editPaket ? undefined : validateBerat(form.berat),
-      description: form.khususPaket && form.description.trim() === '' ? undefined : validateDescription(form.description),
-      images: form.khususPaket ? undefined : validateImages(form.images.length),
+      description: validateDescription(form.description),
+      images: validateImages(form.images.length),
     }
   }, [form, editPaket])
 
@@ -756,8 +749,6 @@ function ProductsContent() {
           description: form.description.trim(),
           imageUrl: form.images[0],
           images: form.images,
-          // Hanya dikirim untuk produk satuan; server memvalidasi syarat tayang saat centang dilepas.
-          ...(editPaket ? {} : { khususPaket: form.khususPaket }),
         }),
       })
       if (!res.ok) {
@@ -1251,14 +1242,6 @@ function ProductsContent() {
                               Paket
                             </span>
                           )}
-                          {product.khususPaket && (
-                            <span
-                              title="Khusus isi paket — tidak tampil & tidak dijual satuan di toko; stok & berat tetap dihitung untuk paket"
-                              className="mr-1 mt-1 inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700"
-                            >
-                              Khusus Isi Paket
-                            </span>
-                          )}
                           {product.archived && (
                             <span className="mt-1 inline-flex rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
                               Diarsipkan
@@ -1603,27 +1586,6 @@ function ProductsContent() {
                     <span className="text-xs text-gray-400">(produk bervarian tidak bisa dijadikan paket)</span>
                   )}
                 </label>
-              )}
-              {/* Khusus isi paket: hanya untuk produk satuan (paket tak bisa menjadi isi paket lain). */}
-              {!editPaket && (
-                <div className="mt-3">
-                  <label className="flex items-center gap-2 text-sm text-gray-700">
-                    <input
-                      type="checkbox"
-                      checked={form.khususPaket}
-                      onChange={(e) => setForm({ ...form, khususPaket: e.target.checked })}
-                      className="h-4 w-4 accent-violet-700"
-                    />
-                    Khusus isi paket (tidak tampil &amp; tidak dijual satuan di toko)
-                  </label>
-                  <p className="mt-1 text-xs text-gray-400">
-                    {form.khususPaket
-                      ? 'Stok & berat tetap dihitung untuk paket. Harga, deskripsi, dan foto boleh kosong.'
-                      : editTarget.khususPaket
-                        ? 'Centang dilepas: produk akan TAYANG satuan setelah disimpan — harga jual, deskripsi, dan berat wajib lengkap.'
-                        : 'Centang bila produk ini hanya dipakai sebagai isi paket.'}
-                  </p>
-                </div>
               )}
               {editPaket && (
                 <div className="mt-3">

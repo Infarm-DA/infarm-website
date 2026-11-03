@@ -9,15 +9,13 @@
 import type { MetadataRoute } from 'next'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { siteUrl } from '@/lib/seo'
-import { tampilDiToko } from '@/lib/khusus-paket'
 
 // Dibangun ulang paling lama tiap jam; Google membacanya jauh lebih jarang dari itu.
 export const revalidate = 3600
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = siteUrl()
-  // Hanya produk yang tampil satuan di toko — khusus isi paket tak punya halaman yang boleh diindeks.
-  const products = (await getCachedProducts()).filter(tampilDiToko)
+  const products = (await getCachedProducts()).filter((p) => !p.archived)
   return [
     { url: `${base}/`, changeFrequency: 'daily', priority: 1 },
     { url: `${base}/products`, changeFrequency: 'daily', priority: 0.9 },

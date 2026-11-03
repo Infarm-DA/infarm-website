@@ -47,7 +47,6 @@ import StickyBuyBar from '@/components/product/StickyBuyBar'
 import CartToast from '@/components/product/CartToast'
 import TrackProductView from '@/components/product/TrackProductView'
 import ProductAnalytics from '@/components/product/ProductAnalytics'
-import { tampilDiToko } from '@/lib/khusus-paket'
 
 // Membangun ProductDetail dari produk Supabase (StoredProduct) + ulasan & rating real.
 // Galeri memakai kolom images (maks MAX_PRODUCT_IMAGES); fallback ke foto utama bila galeri kosong.
@@ -83,11 +82,11 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params
   const stored = await getCachedProductById(id)
-  const name = stored && tampilDiToko(stored) ? stored.name : getProductDetail(id)?.name
+  const name = stored && !stored.archived ? stored.name : getProductDetail(id)?.name
   if (!name) return { title: 'Produk — infarm.id' }
   // Deskripsi asli produk (bukan kalimat seragam) supaya teks di bawah judul hasil Google berbeda
   // per produk; canonical & og:image hanya untuk produk OMS — produk dummy lama tak perlu diindeks.
-  const live = stored && tampilDiToko(stored) ? stored : null
+  const live = stored && !stored.archived ? stored : null
   const description = metaDescription(name, live?.description)
   const image = live ? (live.images[0] ?? live.imageUrl) : undefined
   return {
@@ -123,7 +122,7 @@ export default async function ProductDetailPage({
   // Fallback: produk dummy lama agar halaman contoh tetap bisa dibuka.
   const stored = await getCachedProductById(id)
   let product: ProductDetail | null
-  if (stored && tampilDiToko(stored)) {
+  if (stored && !stored.archived) {
     // Ambil ulasan tampil & rating agregat untuk produk ini
     const [reviews, summary] = await Promise.all([
       getCachedReviewsByProduct(stored.id),
@@ -142,7 +141,7 @@ export default async function ProductDetailPage({
   // Produk PAKET: isinya (dari applyEffectiveStock) dilengkapi nama/foto/harga. Produk isi diambil
   // dari daftar produk yang memang sudah dibaca di bawah (termasuk yang diarsipkan); varian isi
   // dibaca SEKALI untuk semua id varian. Produk biasa → tak ada query tambahan.
-  const paketItems = stored && tampilDiToko(stored) && stored.isPaket ? (stored.paketItems ?? []) : []
+  const paketItems = stored && !stored.archived && stored.isPaket ? (stored.paketItems ?? []) : []
   const paketVariantIds = paketItems.map((i) => i.variantId).filter((v): v is string => Boolean(v))
   const [allCombos, allProducts, salesCounts, variants, paketVariants] = await Promise.all([
     getCachedCombos(),
@@ -169,7 +168,7 @@ export default async function ProductDetailPage({
             paketItems,
             (pid) => {
               const p = productById.get(pid)
-              return p && { name: p.name, imageUrl: p.imageUrl, price: p.promoPrice, archived: Boolean(p.archived), khususPaket: Boolean(p.khususPaket) }
+              return p && { name: p.name, imageUrl: p.imageUrl, price: p.promoPrice, archived: Boolean(p.archived) }
             },
             (vid) => variantById.get(vid),
           )
@@ -193,7 +192,7 @@ export default async function ProductDetailPage({
     <main className="flex flex-1 flex-col bg-brand-surface pt-14 pb-24 lg:pb-8">
       {/* Data terstruktur schema.org Product (lib/seo.ts): harga, stok, rating di hasil Google.
           Hanya produk OMS; produk bervarian memakai harga varian termurah. */}
-      {stored && tampilDiToko(stored) && (
+      {stored && !stored.archived && (
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{

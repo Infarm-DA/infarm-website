@@ -26,7 +26,6 @@ import { getSalesCountByProduct } from './orders'
 import { getVariantsByIds, getVariantsByProduct } from './variants'
 import { getMinOrderAmount } from './settings'
 import type { Product, CatalogCardProduct } from '@/types/product'
-import { tampilDiToko } from '@/lib/khusus-paket'
 
 // Durasi cache storefront (detik): 1 jam, hanya CADANGAN. Setiap jalur yang mengubah data di sini
 // sudah memanggil revalidateTag(tag terkait) — produk/stok, ulasan, combo, varian, jumlah terjual,
@@ -137,7 +136,7 @@ export async function getBestSellingCatalogPage(
     getCachedSalesCountByProduct(),
     getCachedRatingSummaryByProduct(),
   ])
-  const active = all.filter(tampilDiToko)
+  const active = all.filter((p) => !p.archived)
 
   const sorted = active
     .map((p, index) => ({ p, index, s: sold[p.id] ?? 0 }))

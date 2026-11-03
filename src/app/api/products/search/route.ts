@@ -7,7 +7,6 @@
 
 import { NextResponse } from 'next/server'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
-import { tampilDiToko } from '@/lib/khusus-paket'
 import type { Product } from '@/types/product'
 import { publicCacheHeaders } from '@/lib/cdn-cache'
 
@@ -21,9 +20,9 @@ export async function GET(request: Request) {
   const q = (searchParams.get('q') || '').trim().toLowerCase()
   if (!q) return NextResponse.json({ products: [] }, { headers: publicCacheHeaders(request) })
 
-  // HANYA produk OMS yang tampil di toko (non-arsip, bukan khusus isi paket). Tanpa dummy.
+  // HANYA produk OMS non-arsip (real dari Supabase, cached). Tanpa dummy.
   const pool: Product[] = (await getCachedProducts())
-    .filter(tampilDiToko)
+    .filter((p) => !p.archived)
     .map((p) => ({
       id: p.id,
       name: p.name,
