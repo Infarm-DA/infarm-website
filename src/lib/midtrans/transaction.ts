@@ -78,7 +78,7 @@ export async function getTransactionStatus(orderId: string): Promise<StatusResul
 
 export type ExpireResult =
   | { ok: true; status: string }
-  | { ok: false; reason: 'not-configured' | 'already-settled' | 'http-error' | 'network'; detail: string }
+  | { ok: false; reason: 'not-configured' | 'already-settled' | 'http-error' | 'network'; detail: string; paymentType?: string }
 
 // Menutup tagihan supaya TIDAK BISA dibayar lagi. Dipanggil saat pesanan dibatalkan — padanan
 // cancelXenditSession(). TIDAK memindahkan uang dan TIDAK menyentuh database.
@@ -145,7 +145,7 @@ export async function expireTransaction(orderId: string, transactionId?: string)
       return { ok: true, status: 'CANCELLED' }
     }
   }
-  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(text)}` }
+  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(text)}`, paymentType: status.transaction.paymentType }
 }
 
 // Status dengan beberapa kandidat id, dicoba berurutan; yang pertama ditemukan dipakai.

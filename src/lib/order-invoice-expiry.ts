@@ -49,6 +49,8 @@ export type InvoiceExpiryReport =
   | { attempted: false; reason: 'NO_INVOICE' | 'ALREADY_PAID' | 'ALREADY_EXPIRED' }
   | { attempted: true; ok: true }
   | { attempted: true; ok: false; reason: string; detail: string; needsManual: true; provider: 'midtrans' | 'xendit' }
+  // Tagihan DANA yang tak bisa ditutup lewat API — mati sendiri ≤15 menit, jadi bukan pekerjaan manual.
+  | { attempted: true; ok: false; reason: string; detail: string; needsManual: false; provider: 'midtrans'; selfExpiring: true }
 
 // Membatalkan sesi pembayaran pesanan yang sudah dibatalkan.
 //
@@ -82,6 +84,19 @@ export async function expireInvoiceForCancelledOrder(order: Order): Promise<Invo
   }
 
   const detail = `${hasil.reason}: ${hasil.detail}`
+
+  // DANA: Midtrans menjawab 404 untuk expire MAUPUN cancel lewat order_id dan transaction_id (uji
+  // preview 3 Nov 2026: PBT6RJ9T, ZT00D90H, DFPTT370), walau Get Status menemukan transaksinya.
+  // Tagihan DANA kedaluwarsa sendiri dalam 15 menit (docs DANA Midtrans), jadi peringatan "tangani
+  // manual" hanya mengajari admin mengabaikan peringatan. Tetap dicatat di invoice_expire_error.
+  // Bila pembeli sempat membayar di jendela itu, webhook menangkapnya sebagai "dibayar setelah
+  // dibatalkan" → daftar Pengembalian Dana.
+  if (provider === 'midtrans' && hasil.reason === 'http-error' && 'paymentType' in hasil && hasil.paymentType === 'dana' && hasil.detail.startsWith('404')) {
+    await setInvoiceExpiry(order.orderId, { expired: false, error: `DANA tak bisa ditutup lewat API, kedaluwarsa sendiri ≤15 menit — ${detail}` })
+    console.warn(`${LOG} ${order.orderId} tagihan DANA tak bisa ditutup lewat API (${detail}) — dibiarkan kedaluwarsa sendiri`)
+    return { attempted: true, ok: false, reason: hasil.reason, detail: hasil.detail, needsManual: false, provider, selfExpiring: true }
+  }
+
   await setInvoiceExpiry(order.orderId, { expired: false, error: detail })
   console.error(
     `${LOG} ${order.orderId} DIBATALKAN tapi sesi pembayarannya MASIH HIDUP — ${detail}. ` +
