@@ -8,13 +8,16 @@ import { describe, expect, it } from 'vitest'
 import {
   DEFAULT_PICKUP_SCHEDULE,
   MAX_PICKUP_HOLIDAYS,
+  MENGANTAR_MAX_PICKUP_AHEAD_DAYS,
   NO_HOLIDAYS,
   PICKUP_HOLIDAY_LABEL_MAX,
   countOrdersOnChangedHour,
   cutoffOptionsFor,
+  daysBetween,
   distinctPickupHours,
   formatPickupHour,
   isPickupDay,
+  isWithinBookingWindow,
   nextPickupDate,
   normalizePickupHolidays,
   normalizePickupSchedule,
@@ -546,5 +549,37 @@ describe('parsePickupSchedule per ekspedisi (toleran)', () => {
       couriers: { spx: { pickupHour: 14, cutoffHour: 12 } },
       overrides: [{ date: RABU_14, pickupHour: 16, cutoffHour: 14, courier: 'spx' }],
     })
+  })
+})
+
+describe('jendela booking Mengantar H+0..H+2 (MGT-85)', () => {
+  it('daysBetween menghitung hari kalender, null untuk tanggal rusak', () => {
+    expect(daysBetween(SABTU_10, SENIN_12)).toBe(2)
+    expect(daysBetween(SABTU_10, SABTU_10)).toBe(0)
+    expect(daysBetween('2026-12-31', '2027-01-02')).toBe(2)
+    expect(daysBetween(SABTU_10, '2026-02-31')).toBeNull()
+  })
+
+  it('hari ini, besok, lusa boleh dibooking; H+3 ke atas ditunda', () => {
+    expect(MENGANTAR_MAX_PICKUP_AHEAD_DAYS).toBe(2)
+    expect(isWithinBookingWindow(SABTU_10, SABTU_10)).toBe(true)
+    expect(isWithinBookingWindow(SABTU_10, SENIN_12)).toBe(true)
+    expect(isWithinBookingWindow(SABTU_10, '2026-10-13')).toBe(false)
+  })
+
+  it('tanggal tak terbaca dibiarkan dibooking (gagalnya terlihat sebagai Booking gagal)', () => {
+    expect(isWithinBookingWindow(SABTU_10, 'bukan-tanggal')).toBe(true)
+  })
+
+  it('kasus nyata: Senin 12 lewat cutoff dengan libur Selasa–Sabtu → jemput Senin 19 (H+7) → ditunda', () => {
+    const r = resolvePickupDate(wib(2026, 10, 12, 16), LIBUR_LIMA_HARI)
+    expect(r.date).toBe(SENIN_19)
+    expect(isWithinBookingWindow(r.today, r.date)).toBe(false)
+  })
+
+  it('Jumat sore biasa → jemput Sabtu (H+1) → langsung dibooking', () => {
+    const r = resolvePickupDate(wib(2026, 10, 9, 16))
+    expect(r.date).toBe(SABTU_10)
+    expect(isWithinBookingWindow(r.today, r.date)).toBe(true)
   })
 })

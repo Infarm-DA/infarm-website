@@ -695,6 +695,16 @@ function OrdersContent() {
                             <AlertTriangle className="h-3 w-3" />
                             Booking gagal
                           </span>
+                        ) : order.shipmentStatus === 'DEFERRED' ? (
+                          // Ditunda karena tanggal jemputnya di luar jendela H+2 Mengantar (libur
+                          // panjang). Bukan masalah: cron mengantar-pickup membookingnya sendiri.
+                          <span
+                            title="Mengantar hanya menerima penjemputan sampai lusa. Resi terbit otomatis saat tanggalnya masuk jendela (cron 06.00 WIB)."
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-1 font-sans text-[11px] font-semibold text-sky-800"
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            Dibooking otomatis{order.pickupDate ? ` · jemput ${formatPickupDay(order.pickupDate)}` : ''}
+                          </span>
                         ) : (
                           '—'
                         )}
@@ -926,6 +936,14 @@ function formatRupiah(value: number): string {
 // Pastikan invoice diawali '#'
 function formatInvoice(id: string): string {
   return id.startsWith('#') ? id : `#${id}`
+}
+
+// Tanggal jemput "YYYY-MM-DD" (WIB) → "Sen, 9 Nov". Dibaca sebagai tanggal UTC supaya zona waktu
+// peramban tak menggesernya sehari.
+function formatPickupDay(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return date
+  return new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(d)
 }
 
 // Format ISO date → "24 Mei 2024, 14:20"

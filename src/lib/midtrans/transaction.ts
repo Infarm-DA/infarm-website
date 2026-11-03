@@ -78,7 +78,7 @@ export async function getTransactionStatus(orderId: string): Promise<StatusResul
 
 export type ExpireResult =
   | { ok: true; status: string }
-  | { ok: false; reason: 'not-configured' | 'already-settled' | 'http-error' | 'network'; detail: string }
+  | { ok: false; reason: 'not-configured' | 'already-settled' | 'http-error' | 'network'; detail: string; paymentType?: string }
 
 // Menutup tagihan supaya TIDAK BISA dibayar lagi. Dipanggil saat pesanan dibatalkan — padanan
 // cancelXenditSession(). TIDAK memindahkan uang dan TIDAK menyentuh database.
@@ -89,8 +89,12 @@ export type ExpireResult =
 // tetap bisa dibuka sampai `page_expiry` (Midtrans tak punya API untuk mematikan token Snap); pembeli
 // yang membayar di tab yang masih terbuka akan tertangkap webhook sebagai "pembayaran masuk untuk
 // pesanan yang sudah dibatalkan" → perlu refund manual, sama seperti jalur Xendit.
-export async function expireTransaction(orderId: string): Promise<ExpireResult> {
-  const status = await getTransactionStatus(orderId)
+//
+// `transactionId` (orders.id_transaksi) dicoba bila order_id tak dikenal — DANA hanya bisa dicari &
+// ditutup lewat transaction_id (lihat getTransactionStatusByAny di bawah). Token Snap yang masih
+// tersimpan di kolom itu tak dikenal Get Status, jadi tak mengubah hasil untuk metode lain.
+export async function expireTransaction(orderId: string, transactionId?: string): Promise<ExpireResult> {
+  const status = await getTransactionStatusByAny([orderId, transactionId])
   if (!status.ok) {
     if (status.reason === 'not-found') {
       console.log(`${LOG} ${orderId} belum punya transaksi Midtrans — tak ada yang perlu dikedaluwarsakan`)
@@ -107,14 +111,41 @@ export async function expireTransaction(orderId: string): Promise<ExpireResult> 
     return { ok: true, status: s.toUpperCase() }
   }
 
-  const r = await call('POST', orderId, 'expire')
-  if (!r.ok) return r
-  const code = statusCodeOf(r.raw)
-  if (code === '407' || r.raw.body.transaction_status === 'expire') {
-    console.log(`${LOG} ${orderId} dikedaluwarsakan`)
-    return { ok: true, status: 'EXPIRED' }
+  // Expire dicoba lewat order_id dulu (semua metode selain DANA), lalu lewat transaction_id bila
+  // order_id dijawab 404. Jangan menebak dari order_id di jawaban Get Status: untuk DANA, Get Status
+  // lewat transaction_id mengembalikan order_id = nomor invoice kita, padahal expire lewat nomor
+  // invoice itu tetap 404 "Transaction doesn't exist" (uji preview INV-20261103-PBT6RJ9T, 3 Nov 2026).
+  //
+  // DANA sama sekali TIDAK mendukung Expire — lewat transaction_id pun 404 (INV-20261103-ZT00D90H).
+  // Docs DANA Midtrans hanya menyediakan Get Status, Refund, dan CANCEL, semuanya lewat
+  // transaction_id. Jadi bila semua expire 404, tagihan ditutup dengan Cancel; hasilnya sama-sama
+  // tak bisa dibayar lagi.
+  const targets = [...new Set([orderId, status.transaction.transactionId, transactionId].map((id) => id?.trim()).filter((id): id is string => Boolean(id)))]
+  let code = ''
+  let text = ''
+  for (const target of targets) {
+    const r = await call('POST', target, 'expire')
+    if (!r.ok) return r
+    code = statusCodeOf(r.raw)
+    text = r.raw.text
+    if (code === '407' || r.raw.body.transaction_status === 'expire') {
+      console.log(`${LOG} ${orderId} dikedaluwarsakan${target === orderId ? '' : ` lewat transaction_id ${target}`}`)
+      return { ok: true, status: 'EXPIRED' }
+    }
+    if (code !== '404' && r.raw.httpStatus !== 404) break
   }
-  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(r.raw.text)}` }
+  const txId = status.transaction.transactionId?.trim() || transactionId?.trim()
+  if ((code === '404' || code === '') && txId) {
+    const r = await call('POST', txId, 'cancel')
+    if (!r.ok) return r
+    code = statusCodeOf(r.raw)
+    text = r.raw.text
+    if (code === '200' || r.raw.body.transaction_status === 'cancel') {
+      console.log(`${LOG} ${orderId} dibatalkan lewat cancel transaction_id ${txId} (metode tanpa expire, mis. DANA)`)
+      return { ok: true, status: 'CANCELLED' }
+    }
+  }
+  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(text)}`, paymentType: status.transaction.paymentType }
 }
 
 // Status dengan beberapa kandidat id, dicoba berurutan; yang pertama ditemukan dipakai.

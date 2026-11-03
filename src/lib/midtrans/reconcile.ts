@@ -60,13 +60,20 @@ export function decideBeforeExpire(status: StatusResult, expectedAmount: number)
 
 // Status terkini + keputusan untuk satu pesanan Midtrans. Untuk 'close-then-expire', transaksinya
 // SUDAH dicoba ditutup di sini: berhasil → 'expire'; ternyata sudah lunas → dibaca ulang; gagal → 'skip'.
-// `transactionId` = orders.id_transaksi. Untuk pesanan yang belum lunas isinya token Snap (tak
-// dikenal Get Status), jadi ia hanya membantu bila webhook sempat menyimpan transaction_id.
+// `transactionId` = orders.id_transaksi. Sebelum pembeli memilih metode isinya token Snap (tak
+// dikenal Get Status); begitu notifikasi `pending` pertama tiba, webhook menimpanya dengan
+// transaction_id Midtrans (rememberTransactionId di route webhook). Itulah yang membuat pesanan DANA
+// — yang TAK BISA dicari lewat order_id — tetap terbaca di sini dan tidak dibatalkan walau sudah
+// dibayar (INV-20261021-BHQEA8GD/YCZAJXW3, INV-20261022-QN6H3A2P).
+//
+// Sisa celah yang diterima: bila SEMUA notifikasi DANA sebuah pesanan hilang (termasuk `pending`),
+// order_id tetap 404 dan pesanan dibatalkan setelah 24 jam. Pembayaran yang tiba sesudahnya
+// tertangkap webhook sebagai "dibayar setelah dibatalkan" dan masuk daftar Pengembalian Dana.
 export async function reconcileBeforeExpire(orderId: string, expectedAmount: number, transactionId?: string): Promise<ReconcileDecision> {
   const decision = decideBeforeExpire(await getTransactionStatusByAny([orderId, transactionId]), expectedAmount)
   if (decision.action !== 'close-then-expire') return decision
 
-  const closed = await expireTransaction(orderId)
+  const closed = await expireTransaction(orderId, transactionId)
   if (closed.ok) return { action: 'expire' }
   if (closed.reason === 'already-settled') {
     // Dibayar tepat di sela-sela pembacaan dan penutupan — baca ulang supaya tercatat Lunas.

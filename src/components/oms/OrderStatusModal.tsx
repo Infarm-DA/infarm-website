@@ -34,6 +34,10 @@ type ThirdPartyReport = {
   // Hanya diisi laporan penghapusan penjemputan (MGT-66); laporan Xendit tak punya keduanya.
   httpStatus?: number
   attempts?: number
+  // Hanya laporan penutupan tagihan: gateway yang menerbitkannya (pesanan lama bisa masih Xendit).
+  provider?: 'midtrans' | 'xendit'
+  // Tagihan DANA yang tak bisa ditutup lewat API tapi mati sendiri — catatan, bukan pekerjaan manual.
+  selfExpiring?: boolean
 }
 
 // Modal update status untuk satu pesanan.
@@ -59,6 +63,8 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
   const [issues, setIssues] = useState<PostCancelIssue[]>([])
   // Pesanan yang sudah tersimpan, ditahan sampai admin menutup peringatan di atas.
   const [savedOrder, setSavedOrder] = useState<Order | null>(null)
+  // Catatan setelah pembatalan yang TIDAK menuntut tindakan (mis. tagihan DANA yang mati sendiri).
+  const [notes, setNotes] = useState<string[]>([])
 
   const requiresShipping = status === 'Dikirim'
   const changed = status !== current
@@ -153,18 +159,26 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
       }
 
       const tagihan = data.invoiceExpiry
-      if (tagihan?.attempted && tagihan.ok === false) {
+      const catatan: string[] = []
+      if (tagihan?.attempted && tagihan.ok === false && tagihan.selfExpiring) {
+        catatan.push(
+          'Tagihan DANA tidak bisa ditutup lewat API Midtrans, tapi akan kedaluwarsa sendiri dalam 15 menit sejak dibuat. Tidak perlu tindakan. Bila pembeli sempat membayar, pesanan otomatis masuk daftar Pengembalian Dana.',
+        )
+      } else if (tagihan?.attempted && tagihan.ok === false) {
+        const midtrans = tagihan.provider === 'midtrans'
         gagal.push({
-          judul: 'Tagihan Xendit MASIH BISA DIBAYAR',
-          penjelasan:
-            'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
+          judul: `Tagihan ${midtrans ? 'Midtrans' : 'Xendit'} MASIH BISA DIBAYAR`,
+          penjelasan: midtrans
+            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari nomor invoice (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
+            : 'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
           detail: `${tagihan.reason ?? 'unknown'}${tagihan.detail ? `: ${tagihan.detail}` : ''}`,
         })
       }
 
-      if (gagal.length > 0) {
+      if (gagal.length > 0 || catatan.length > 0) {
         setSavedOrder(data.order)
         setIssues(gagal)
+        setNotes(catatan)
         return
       }
 
@@ -379,7 +393,7 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
           )}
 
           {/* === Apa yang akan terjadi pada penjemputannya (sebelum menyimpan) === */}
-          {willCancelPickup && issues.length === 0 && (
+          {willCancelPickup && issues.length === 0 && notes.length === 0 && (
             <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3.5">
               <p className="flex items-start gap-2 text-sm font-semibold text-sky-900">
                 <Truck className="mt-0.5 h-4 w-4 flex-none" />
@@ -405,7 +419,7 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
               Muncul saat membatalkan pesanan yang SUDAH LUNAS. Membatalkan tidak mengembalikan
               uang apa pun — dan untuk transfer bank, Xendit bahkan tak bisa melakukannya.
               Peringatan ini ada supaya admin tak menutup modal dengan anggapan urusannya selesai. */}
-          {willNeedRefund && issues.length === 0 && (
+          {willNeedRefund && issues.length === 0 && notes.length === 0 && (
             <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3.5">
               <p className="flex items-start gap-2 text-sm font-semibold text-amber-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
@@ -448,6 +462,18 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
             </div>
           )}
 
+          {/* === Catatan setelah pembatalan — informasi, bukan pekerjaan manual === */}
+          {notes.length > 0 && (
+            <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3.5">
+              <p className="text-sm font-semibold text-sky-900">Pesanan sudah dibatalkan.</p>
+              {notes.map((note) => (
+                <p key={note} className="mt-1.5 text-xs leading-relaxed text-sky-800">
+                  {note}
+                </p>
+              ))}
+            </div>
+          )}
+
           {/* Pesan error */}
           {error && (
             <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
@@ -468,6 +494,14 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
               className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700"
             >
               Mengerti, saya tangani manual
+            </button>
+          ) : notes.length > 0 ? (
+            <button
+              type="button"
+              onClick={acknowledgeFailure}
+              className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
+            >
+              Tutup
             </button>
           ) : (
             <>

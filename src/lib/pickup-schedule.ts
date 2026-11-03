@@ -178,6 +178,31 @@ export function resolvePickupDate(
   return { date: today, reason: 'hari-ini', today, hour }
 }
 
+// === Jendela booking Mengantar: H+0 sampai H+2 ===
+//
+// Mengantar hanya menerima penjemputan hari ini, besok, atau lusa. Bila libur admin + Minggu
+// mendorong tanggal jemput ke H+3 atau lebih (Jumat sore + Sabtu libur, cuti bersama, Lebaran),
+// POST /order ditolak 400 dan pesanan lunas jatuh ke "Booking gagal" (MGT-85,
+// INV-20261009-GF0NDJSZ). Pesanan seperti itu DITUNDA (shipment_status DEFERRED) lalu dibooking
+// cron mengantar-pickup begitu tanggalnya masuk jendela — lihat lib/shipment-booking.ts.
+export const MENGANTAR_MAX_PICKUP_AHEAD_DAYS = 2
+
+// Selisih hari kalender antara dua tanggal YYYY-MM-DD (WIB). null bila salah satunya tak valid.
+export function daysBetween(from: string, to: string): number | null {
+  const a = parsePickupDate(from)
+  const b = parsePickupDate(to)
+  if (a === null || b === null) return null
+  return Math.round((b - a) / 86_400_000)
+}
+
+// true bila tanggal jemput boleh dibooking HARI INI. Tanggal tak terbaca → true: biarkan Mengantar
+// yang menilai, supaya galat tanggal tetap tampil sebagai "Booking gagal" yang bisa ditindak admin,
+// bukan tertunda tanpa ujung.
+export function isWithinBookingWindow(today: string, pickupDate: string): boolean {
+  const selisih = daysBetween(today, pickupDate)
+  return selisih === null || selisih <= MENGANTAR_MAX_PICKUP_AHEAD_DAYS
+}
+
 // === Daftar libur: baca dari simpanan & validasi masukan admin ===
 
 // Mengurai nilai mentah store_settings.pickup_holidays (teks JSON) menjadi daftar yang bersih.

@@ -28,6 +28,7 @@ import {
 } from '@/lib/pickup-schedule'
 import { OFFERED_COURIER_IDS } from '@/lib/mengantar-estimate'
 import { listPickupAddressIds } from '@/lib/warehouse'
+import { bookDeferredShipments } from '@/lib/shipment-booking'
 import { timingSafeEqual } from 'node:crypto'
 
 // createAdminClient (Supabase) + node:crypto butuh runtime Node.js, bukan Edge
@@ -113,6 +114,15 @@ export async function GET(request: Request) {
     ),
   )
 
+  // Pesanan yang booking kurirnya DITUNDA karena tanggal jemputnya dulu di luar jendela H+0..H+2
+  // Mengantar (libur panjang). Dijalankan SETELAH slot hari ini dibuat dan pada SEMUA hasil di bawah
+  // — termasuk hari libur & slot yang sebagian gagal: hari libur justru saat paling umum pesanan
+  // tertunda masuk jendela (mis. Sabtu libur untuk penjemputan Senin).
+  const deferred = await bookDeferredShipments(LOG)
+  if (deferred.length > 0) {
+    console.log(`${LOG} booking tertunda: ${deferred.map((d) => `${d.orderId}=${d.status}`).join(', ')}`)
+  }
+
   const items = results.map(({ addressId, pickupHour, outcome }) => ({
     addressId,
     pickupHour,
@@ -131,7 +141,7 @@ export async function GET(request: Request) {
         .map((i) => `${i.addressId}@${i.pickupHour}:00=${i.reason}`)
         .join(', ')}`,
     )
-    return NextResponse.json({ date: today, status: 'failed', items }, { status: 500 })
+    return NextResponse.json({ date: today, status: 'failed', items, deferred }, { status: 500 })
   }
 
   // Minggu (bila jadwal cron diubah atau dipicu manual) atau hari libur yang didaftarkan admin —
@@ -140,8 +150,8 @@ export async function GET(request: Request) {
   if (items.every((i) => i.status === 'skipped-non-pickup-day')) {
     const reason = holidays.has(today) ? 'HARI_LIBUR' : 'BUKAN_HARI_PICKUP'
     console.log(`${LOG} ${today} ${reason === 'HARI_LIBUR' ? 'hari libur' : 'bukan hari pickup'} — dilewati`)
-    return NextResponse.json({ date: today, status: 'skipped', reason })
+    return NextResponse.json({ date: today, status: 'skipped', reason, deferred })
   }
 
-  return NextResponse.json({ date: today, status: 'ok', items })
+  return NextResponse.json({ date: today, status: 'ok', items, deferred })
 }
