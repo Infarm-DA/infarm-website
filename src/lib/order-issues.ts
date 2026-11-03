@@ -101,7 +101,12 @@ export function classifyOrderIssue(row: OrderIssueInput, nowMs: number): OrderIs
   // 3. Sudah dibayar, tak ada resi, dan TIDAK ada tanda FAILED: booking tak pernah tercatat gagal
   //    karena memang tak pernah berjalan (webhook Xendit tak sampai) atau terputus di tengah.
   //    Inilah kegagalan yang paling sunyi — tak ada satu pun kolom galat yang terisi.
-  if (lunas && diproses && !punyaResi && row.shipment_status !== 'FAILED') {
+  //    Booking yang DITUNDA (DEFERRED) karena tanggal jemputnya di luar jendela H+2 Mengantar bukan
+  //    masalah selama tanggal itu belum lewat — cron membookingnya sendiri. Sudah lewat dan masih
+  //    DEFERRED = cron tak berhasil membooking → ikut dilaporkan di sini.
+  const menungguJendela =
+    row.shipment_status === 'DEFERRED' && !!row.pickup_date && row.pickup_date >= wibDateString(nowMs)
+  if (lunas && diproses && !punyaResi && row.shipment_status !== 'FAILED' && !menungguJendela) {
     const umur = umurMs(row.created_at, nowMs)
     if (umur !== null && umur >= LUNAS_TANPA_RESI_MENIT * MENIT_MS) return 'lunas_tanpa_resi'
   }

@@ -25,8 +25,10 @@ vi.mock('@/lib/midtrans/transaction', () => ({
   getTransactionStatusByAny: (ids: Array<string | undefined>) => getTransactionStatus(ids.find(Boolean)),
 }))
 vi.mock('@/lib/ga-refund', () => ({ reportRefundToGa: vi.fn() }))
+const setOrderTransactionId = vi.fn(async () => true)
 vi.mock('@/lib/mock-db/orders', () => ({
   getOrderByOrderId: async (id: string) => (id === INVOICE ? order : null),
+  setOrderTransactionId,
   settleRefundByReference: vi.fn(async () => null),
 }))
 
@@ -106,6 +108,24 @@ describe('POST /api/webhooks/midtrans', () => {
     const res = await POST(notifikasi({ ...settlement, status_code: '201', transaction_status: 'pending' }))
     expect(res.status).toBe(200)
     expect((await res.json()).reason).toBe('STILL_PENDING')
+  })
+
+  it('notifikasi pending menyimpan transaction_id → cron bisa membaca status DANA lewat id ini', async () => {
+    apiSays('pending', { transactionId: 'dana-tx-9', paymentType: 'dana' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    await POST(notifikasi({ ...settlement, status_code: '201', transaction_status: 'pending' }))
+    expect(setOrderTransactionId).toHaveBeenCalledWith(INVOICE, 'dana-tx-9')
+    expect(handlePaid).not.toHaveBeenCalled()
+  })
+
+  it('transaction_id yang sama tidak ditulis ulang', async () => {
+    apiSays('pending', { transactionId: 'dana-tx-9' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const sebelumnya = { ...order }
+    Object.assign(order, { transactionId: 'dana-tx-9' })
+    await POST(notifikasi({ ...settlement, status_code: '201', transaction_status: 'pending' }))
+    Object.assign(order, sebelumnya, { transactionId: undefined })
+    expect(setOrderTransactionId).not.toHaveBeenCalled()
   })
 
   it('pengulangan berikutnya saat Get Status sudah settlement → Lunas dengan metode DANA', async () => {

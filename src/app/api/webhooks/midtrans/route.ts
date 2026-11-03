@@ -21,7 +21,7 @@
 // retry; non-2xx disimpan untuk yang layak diulang: env kosong / gagal membaca status / gagal tulis DB.
 
 import { NextResponse } from 'next/server'
-import { getOrderByOrderId, settleRefundByReference } from '@/lib/mock-db/orders'
+import { getOrderByOrderId, setOrderTransactionId, settleRefundByReference } from '@/lib/mock-db/orders'
 import { handleFailed, handlePaid } from '@/lib/payment-settlement'
 import { reportRefundToGa } from '@/lib/ga-refund'
 import {
@@ -33,6 +33,7 @@ import {
   type MidtransTransaction,
 } from '@/lib/midtrans/notification'
 import { getTransactionStatusByAny } from '@/lib/midtrans/transaction'
+import type { Order } from '@/types/order'
 
 // node:crypto + Supabase butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -132,11 +133,13 @@ export async function POST(request: Request) {
         )
         return NextResponse.json({ error: 'Status transaksi belum diperbarui, kirim ulang.' }, { status: 503 })
       }
+      await rememberTransactionId(order, tx)
       return NextResponse.json({ received: true, handled: false, reason: 'STILL_PENDING' })
 
     case 'attempt-failed':
       // Satu percobaan ditolak (deny/failure); halaman Snap masih hidup dan pembeli bisa mencoba
       // metode lain. Pesanan & stok TIDAK disentuh — yang menutupnya hanya expire/cancel atau cron.
+      await rememberTransactionId(order, tx)
       console.log(`${LOG} invoice=${tx.orderId} percobaan bayar gagal (${tx.transactionStatus}) — tak ada perubahan`)
       return NextResponse.json({ received: true, handled: false, reason: 'ATTEMPT_FAILED' })
 
@@ -159,6 +162,23 @@ export async function POST(request: Request) {
     case 'failed':
       return handleFailed(order, tx.orderId, tx.transactionId)
   }
+}
+
+// === Jejak transaksi untuk penyapu ===
+//
+// Menyimpan transaction_id Midtrans ke orders.id_transaksi sejak notifikasi PERTAMA (pembeli baru
+// memilih metode), bukan baru saat lunas. Cron expire-orders mencari status lewat order_id DAN id ini;
+// untuk DANA hanya id ini yang dikenal Get Status. Tanpa jejak ini, pesanan DANA yang notifikasi
+// lunasnya hilang terbaca 404 ("tak pernah memilih metode") lalu DIBATALKAN padahal sudah dibayar.
+//
+// Tak pernah menggagalkan notifikasi: kalau penyimpanannya gagal, keadaannya sama dengan sebelum
+// perbaikan ini — dicatat di log, lalu Midtrans tetap dibalas 200.
+async function rememberTransactionId(order: Order, tx: MidtransTransaction) {
+  const id = tx.transactionId?.trim()
+  if (!id || order.paymentStatus === 'Lunas' || order.transactionId === id) return
+  const ok = await setOrderTransactionId(order.orderId, id)
+  if (ok) console.log(`${LOG} invoice=${order.orderId} transaction_id ${id} disimpan (tipe=${tx.paymentType ?? '-'})`)
+  else console.error(`${LOG} invoice=${order.orderId} GAGAL menyimpan transaction_id ${id}`)
 }
 
 // === Notifikasi pengembalian dana ===

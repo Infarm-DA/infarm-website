@@ -11,13 +11,23 @@
 import { revalidatePath } from 'next/cache'
 import { courierDisplayName, courierIdFromLabel } from '@/lib/mengantar-estimate'
 import { createShipmentOrder } from '@/lib/mengantar-shipment'
-import { claimShipmentBooking, updateShipment } from '@/lib/mock-db/orders'
+import {
+  claimShipmentBooking,
+  deferShipment,
+  getOrderByOrderId,
+  readDeferredShipments,
+  updateShipment,
+} from '@/lib/mock-db/orders'
+import { getPickupHolidays, getPickupSchedule } from '@/lib/mock-db/settings'
+import { isWithinBookingWindow, resolvePickupDate, toHolidaySet } from '@/lib/pickup-schedule'
 import type { Order } from '@/types/order'
 
 // Ringkasan hasil untuk log & badan respons. Bukan untuk ditampilkan ke pembeli.
 export type BookingOutcome =
   | { status: 'BOOKED'; trackingNumber: string; service: string }
   | { status: 'ALREADY_BOOKED'; trackingNumber?: string }
+  // Tanggal jemput di luar jendela H+0..H+2 Mengantar — dibooking cron mengantar-pickup nanti.
+  | { status: 'DEFERRED'; pickupDate: string }
   // Pemicu lain sedang/sudah membooking pesanan ini (kunci BOOKING dipegang pihak lain).
   | { status: 'IN_PROGRESS' }
   | { status: 'FAILED'; reason: string; detail: string }
@@ -43,6 +53,24 @@ export async function bookShipmentForPaidOrder(
       status: 'ALREADY_BOOKED',
       ...(order.trackingNumber ? { trackingNumber: order.trackingNumber } : {}),
     }
+  }
+
+  // Mengantar hanya menerima penjemputan H+0..H+2. Tanggal jemputnya dihitung dengan aturan yang
+  // SAMA dengan slot yang akan dipakai createShipmentOrder (libur admin, jam & cutoff per ekspedisi).
+  // Di luar jendela → ditunda, bukan dikirim lalu ditolak 400 menjadi "Booking gagal" (MGT-85).
+  const deferredTo = await pickupDateOutsideWindow(order)
+  if (deferredTo) {
+    const deferral = await deferShipment(invoice, deferredTo)
+    if (deferral === 'DEFERRED') {
+      console.log(`${logPrefix} invoice=${invoice} jemput ${deferredTo} di luar jendela H+2 — booking ditunda`)
+      revalidatePath('/oms/dashboard/orders')
+      return { status: 'DEFERRED', pickupDate: deferredTo }
+    }
+    if (deferral === 'TAKEN') {
+      console.log(`${logPrefix} invoice=${invoice} sedang/sudah dibooking pemicu lain — dilewati`)
+      return { status: 'IN_PROGRESS' }
+    }
+    // UNAVAILABLE (migration belum jalan) → lanjut booking seperti sebelum perbaikan ini.
   }
 
   // Pemeriksaan di atas membaca `order` yang mungkin sudah basi; kunci ini yang menentukan, karena
@@ -101,4 +129,35 @@ export async function bookShipmentForPaidOrder(
   console.log(`${logPrefix} invoice=${invoice} resi ${result.trackingNumber} (${result.serviceCode})`)
   revalidatePath('/oms/dashboard/orders')
   return { status: 'BOOKED', trackingNumber: result.trackingNumber, service: result.serviceCode }
+}
+
+// Membooking pesanan yang booking kurirnya DITUNDA (DEFERRED). Dipanggil cron mengantar-pickup tiap
+// pagi; bookShipmentForPaidOrder menilai ulang jendelanya, jadi pesanan yang tanggalnya masih jauh
+// cukup tetap DEFERRED sampai pagi berikutnya. Berurutan, bukan paralel: jumlahnya kecil (hanya
+// pesanan menjelang libur panjang) dan tiap booking bisa membuat slot pickup baru di Mengantar.
+export async function bookDeferredShipments(
+  logPrefix: string,
+): Promise<Array<{ orderId: string; status: BookingOutcome['status'] }>> {
+  const invoices = await readDeferredShipments()
+  const hasil: Array<{ orderId: string; status: BookingOutcome['status'] }> = []
+  for (const invoice of invoices) {
+    const order = await getOrderByOrderId(invoice)
+    if (!order) continue
+    const outcome = await bookShipmentForPaidOrder(order, logPrefix)
+    hasil.push({ orderId: invoice, status: outcome.status })
+  }
+  return hasil
+}
+
+// Tanggal jemput (YYYY-MM-DD WIB) bila masih di luar jendela booking Mengantar, atau null bila boleh
+// dibooking sekarang. Gagal membaca pengaturan → null: lebih baik mencoba booking (kegagalannya
+// terlihat sebagai "Booking gagal") daripada menunda tanpa dasar.
+async function pickupDateOutsideWindow(order: Order): Promise<string | null> {
+  try {
+    const [holidays, schedule] = await Promise.all([getPickupHolidays().then(toHolidaySet), getPickupSchedule()])
+    const resolved = resolvePickupDate(Date.now(), holidays, schedule, courierIdFromLabel(order.logistics?.courier))
+    return isWithinBookingWindow(resolved.today, resolved.date) ? null : resolved.date
+  } catch {
+    return null
+  }
 }

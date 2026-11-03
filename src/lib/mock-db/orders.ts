@@ -404,6 +404,7 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
   // dilacak: kalau hanya di sini, database menolak tulisannya (23514); kalau hanya di database,
   // nilainya tersimpan tapi hilang saat dibaca dan pesanan tampak "belum pernah dibooking".
   if (
+    row.shipment_status === "DEFERRED" ||
     row.shipment_status === "BOOKING" ||
     row.shipment_status === "BOOKED" ||
     row.shipment_status === "FAILED" ||
@@ -1726,7 +1727,8 @@ export async function updateShipment(
 export type ShipmentBookingClaim = 'CLAIMED' | 'TAKEN' | 'UNAVAILABLE'
 
 // Mengunci pesanan untuk booking kurir: shipment_status → 'BOOKING', hanya bila belum ber-resi dan
-// belum pernah dibooking (NULL) atau gagal sebelumnya (FAILED, booking ulang).
+// belum pernah dibooking (NULL), gagal sebelumnya (FAILED, booking ulang), atau ditunda (DEFERRED,
+// dibooking cron setelah tanggal jemputnya masuk jendela Mengantar).
 //
 // Lapis KEDUA penjaga booking ganda. Lapis pertama (claimPaidTransition) hanya melindungi jalur
 // webhook; kunci ini melindungi SETIAP pemicu booking, termasuk simulate-payment dan booking ulang
@@ -1741,7 +1743,7 @@ export async function claimShipmentBooking(orderId: string): Promise<ShipmentBoo
     .update({ shipment_status: 'BOOKING' })
     .eq('nomor_invoice', orderId)
     .is('no_tracking', null)
-    .or('shipment_status.is.null,shipment_status.eq.FAILED')
+    .or('shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED')
     .select('id')
     .maybeSingle()
 
@@ -1757,6 +1759,62 @@ export async function claimShipmentBooking(orderId: string): Promise<ShipmentBoo
     return 'UNAVAILABLE'
   }
   return data ? 'CLAIMED' : 'TAKEN'
+}
+
+// === Booking kurir ditunda (di luar jendela H+0..H+2 Mengantar) ===
+
+export type ShipmentDeferral = 'DEFERRED' | 'TAKEN' | 'UNAVAILABLE'
+
+// Menandai booking DITUNDA: shipment_status → 'DEFERRED' + pickup_date = tanggal jemput tujuan.
+// Syaratnya sama dengan claimShipmentBooking (belum ber-resi; NULL/FAILED/DEFERRED), jadi pesanan
+// yang sedang dibooking pemicu lain tidak ikut ditimpa.
+//
+// 'UNAVAILABLE' = constraint belum mengenal DEFERRED (migration 20261103120000 belum dijalankan) atau
+// galat lain → pemanggil melanjutkan booking seperti biasa, perilaku sebelum perbaikan ini.
+export async function deferShipment(orderId: string, pickupDate: string): Promise<ShipmentDeferral> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ shipment_status: 'DEFERRED', pickup_date: pickupDate, shipment_error: null })
+    .eq('nomor_invoice', orderId)
+    .is('no_tracking', null)
+    .or('shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED')
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    if (error.code === '23514') {
+      console.error(
+        `[orders] penundaan booking ${orderId} DITOLAK constraint — jalankan migration 20261103120000_shipment_status_deferred.sql. Booking dilanjutkan seperti biasa.`,
+      )
+    } else {
+      console.error(`[orders] penundaan booking ${orderId} gagal ditulis (${error.message}) — booking dilanjutkan seperti biasa`)
+    }
+    return 'UNAVAILABLE'
+  }
+  return data ? 'DEFERRED' : 'TAKEN'
+}
+
+// Nomor invoice pesanan berjalan yang booking kurirnya ditunda — dibooking cron mengantar-pickup.
+// Pesanan yang dibatalkan saat masih DEFERRED tak ikut (order_status bukan PROCESSING).
+export async function readDeferredShipments(limit = 100): Promise<string[]> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('nomor_invoice')
+    .eq('shipment_status', 'DEFERRED')
+    .eq('order_status', STATUS_TO_DB['Diproses'])
+    .eq('status_pembayaran', PAYMENT_TO_DB['Lunas'])
+    .is('no_tracking', null)
+    .order('created_at', { ascending: true })
+    .limit(limit)
+
+  if (error) {
+    console.error('Gagal membaca pesanan yang booking kurirnya ditunda:', error.message)
+    return []
+  }
+  const rows = (data as Pick<OrderRow, 'nomor_invoice'>[]) ?? []
+  return rows.map((row) => row.nomor_invoice).filter((invoice): invoice is string => !!invoice)
 }
 
 // === Hasil pembatalan penjemputan ===

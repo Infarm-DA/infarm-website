@@ -184,7 +184,9 @@ export type Order = {
   // tindakan yang berlawanan.
   // BOOKING = kunci sementara selama POST /order berjalan (claimShipmentBooking), supaya dua
   // pemicu serentak tak membooking pesanan yang sama dua kali.
-  shipmentStatus?: "BOOKING" | "BOOKED" | "FAILED" | "CANCELLED" | "CANCEL_FAILED"
+  // DEFERRED = booking DITUNDA karena tanggal jemput (pickupDate) masih di luar jendela H+0..H+2
+  // Mengantar; dibooking otomatis oleh cron mengantar-pickup (lib/shipment-booking.ts).
+  shipmentStatus?: "DEFERRED" | "BOOKING" | "BOOKED" | "FAILED" | "CANCELLED" | "CANCEL_FAILED"
   shipmentError?: string // alasan kegagalan terakhir (untuk admin OMS)
   shipmentBookedAt?: string // ISO, kapan resi terbit
   // Tanggal (WIB, YYYY-MM-DD) kurir DIJADWALKAN mengambil paket dari gudang — slot pickup Mengantar

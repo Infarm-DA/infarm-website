@@ -89,8 +89,12 @@ export type ExpireResult =
 // tetap bisa dibuka sampai `page_expiry` (Midtrans tak punya API untuk mematikan token Snap); pembeli
 // yang membayar di tab yang masih terbuka akan tertangkap webhook sebagai "pembayaran masuk untuk
 // pesanan yang sudah dibatalkan" → perlu refund manual, sama seperti jalur Xendit.
-export async function expireTransaction(orderId: string): Promise<ExpireResult> {
-  const status = await getTransactionStatus(orderId)
+//
+// `transactionId` (orders.id_transaksi) dicoba bila order_id tak dikenal — DANA hanya bisa dicari &
+// ditutup lewat transaction_id (lihat getTransactionStatusByAny di bawah). Token Snap yang masih
+// tersimpan di kolom itu tak dikenal Get Status, jadi tak mengubah hasil untuk metode lain.
+export async function expireTransaction(orderId: string, transactionId?: string): Promise<ExpireResult> {
+  const status = await getTransactionStatusByAny([orderId, transactionId])
   if (!status.ok) {
     if (status.reason === 'not-found') {
       console.log(`${LOG} ${orderId} belum punya transaksi Midtrans — tak ada yang perlu dikedaluwarsakan`)
@@ -107,7 +111,10 @@ export async function expireTransaction(orderId: string): Promise<ExpireResult> 
     return { ok: true, status: s.toUpperCase() }
   }
 
-  const r = await call('POST', orderId, 'expire')
+  // Ditemukan lewat order_id → tutup lewat order_id seperti biasa. Ditemukan lewat transaction_id
+  // (DANA: Get Status mengembalikan order_id internal DANA) → tutup lewat transaction_id juga.
+  const target = status.transaction.orderId === orderId ? orderId : status.transaction.transactionId || orderId
+  const r = await call('POST', target, 'expire')
   if (!r.ok) return r
   const code = statusCodeOf(r.raw)
   if (code === '407' || r.raw.body.transaction_status === 'expire') {

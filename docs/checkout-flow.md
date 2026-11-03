@@ -301,6 +301,16 @@ perantara yang diisi cron, dan checkout hanya **membaca**.
   waktu resi terbit. Pesanan lama (NULL) sengaja **tidak di-backfill**; kartu menyebut jumlahnya
   sebagai "tanpa jadwal tercatat". Keputusan pemilik: jadwal rutin di **kartu**, penyimpangan di
   **lonceng** — kartu tidak pernah menghasilkan notifikasi.
+- **Mengantar hanya menerima penjemputan H+0 sampai H+2** (hari ini, besok, lusa — MGT-85,
+  2026-11-03). Bila libur admin + Minggu mendorong tanggal jemput ke H+3 atau lebih, booking **ditunda**:
+  `bookShipmentForPaidOrder` menulis `shipment_status = 'DEFERRED'` + `pickup_date` tujuan
+  (`deferShipment`, migration `20261103120000`) alih-alih mengirim `POST /order` yang pasti ditolak 400.
+  Cron `mengantar-pickup` (06.00 WIB, Senin–Sabtu, **termasuk hari libur**) memanggil
+  `bookDeferredShipments()` dan membookingnya begitu tanggalnya masuk jendela (aturan di
+  `isWithinBookingWindow`, `MENGANTAR_MAX_PICKUP_AHEAD_DAYS = 2`). OMS menampilkan lencana biru
+  "Dibooking otomatis · jemput …"; bila tanggalnya lewat dan masih DEFERRED, pesanan muncul di
+  `lunas_tanpa_resi`. Migration belum jalan → constraint menolak DEFERRED → booking dilanjutkan
+  seperti dulu (tak ada pesanan yang tertahan).
 
 - **⚠️ Cron Vercel memakai UTC, bukan WIB.** 06:00 WIB = **23:00 UTC hari SEBELUMNYA**, jadi
   "Senin–Sabtu WIB" ditulis sebagai **Minggu–Jumat UTC** → `0 23 * * 0-5`. Menulis `0 6 * * 1-6`

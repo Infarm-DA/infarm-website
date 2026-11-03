@@ -71,8 +71,9 @@ export async function expireInvoiceForCancelledOrder(order: Order): Promise<Invo
   if (order.invoiceExpiredAt) return { attempted: false, reason: 'ALREADY_EXPIRED' }
 
   const provider = providerOfOrder(order)
-  // Midtrans menutup tagihan lewat order_id (= nomor invoice), bukan lewat id yang tersimpan.
-  const hasil = provider === 'midtrans' ? await expireTransaction(order.orderId) : await cancelXenditSession(sessionId)
+  // Midtrans menutup tagihan lewat order_id (= nomor invoice); id yang tersimpan hanya cadangan untuk
+  // DANA, yang dikenal Midtrans lewat transaction_id saja.
+  const hasil = provider === 'midtrans' ? await expireTransaction(order.orderId, sessionId) : await cancelXenditSession(sessionId)
 
   if (hasil.ok) {
     await setInvoiceExpiry(order.orderId, { expired: true })
