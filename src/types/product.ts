@@ -52,6 +52,9 @@ export type StoredProduct = Product & {
   // (lib/paket.ts → deriveBundleStock) dan `berat` dihitung dari berat isinya. Tak diisi = produk biasa.
   isPaket?: boolean
   paketItems?: PaketItem[] // isi paket, per SATU paket
+  // KHUSUS ISI PAKET (products.khusus_paket): tak tampil di toko & tak dijual satuan, tapi stok &
+  // beratnya tetap dihitung untuk paket — BEDA dengan archived. Aturannya di lib/khusus-paket.ts.
+  khususPaket?: boolean
 }
 
 // Payload dari form upload produk OMS (sebelum disimpan).

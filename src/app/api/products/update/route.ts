@@ -42,6 +42,7 @@ import {
 } from '@/lib/product-validation'
 import { validateProductImages } from '@/lib/product-image-validation'
 import { isReorderOnly } from '@/lib/photo-order'
+import { syaratTayangSatuan } from '@/lib/khusus-paket'
 import type { StoredProduct } from '@/types/product'
 import { diffFields, logAdminActivity } from '@/lib/admin-activity'
 
@@ -101,7 +102,17 @@ export async function PATCH(request: Request) {
   // originalPrice sengaja hanya divalidasi bersama price: validateOriginalPrice menuntut keduanya
   // untuk bisa menilai "harga asli harus di atas harga jual", dan modal edit OMS memang selalu
   // mengirim keduanya sekaligus.
-  if (body.price !== undefined) {
+  // Versi sebelum diubah — untuk status khusus isi paket (harga/deskripsi boleh kosong), log
+  // aktivitas (field mana berubah dari apa ke apa), dan untuk tahu apakah produk ini paket.
+  const before = await getProductById(body.id)
+  // Status khusus isi paket SETELAH simpan: nilai kiriman, atau nilai lama bila tak dikirim.
+  const khususSesudah = typeof body.khususPaket === 'boolean' ? body.khususPaket : Boolean(before?.khususPaket)
+
+  if (body.price !== undefined && khususSesudah && (body.price === 0 || body.price === null || body.price === '')) {
+    // Khusus isi paket tak dijual satuan → boleh tanpa harga (0). Diisi nanti saat ditayangkan.
+    patch.promoPrice = 0
+    patch.originalPrice = 0
+  } else if (body.price !== undefined) {
     const price = typeof body.price === 'number' ? body.price : ''
     const priceErr = validatePrice(price)
     if (priceErr) return NextResponse.json({ error: priceErr }, { status: 422 })
@@ -139,12 +150,37 @@ export async function PATCH(request: Request) {
     if (typeof body.description !== 'string') {
       return NextResponse.json({ error: 'Deskripsi tidak valid.' }, { status: 422 })
     }
-    const descErr = validateDescription(body.description)
+    // Khusus isi paket boleh tanpa deskripsi; bila diisi tetap divalidasi.
+    const descErr = khususSesudah && body.description.trim() === '' ? undefined : validateDescription(body.description)
     if (descErr) return NextResponse.json({ error: descErr }, { status: 422 })
     patch.description = body.description
   }
 
   if (typeof body.archived === 'boolean') patch.archived = body.archived
+
+  // Khusus isi paket. Melepas centang = produk TAYANG satuan → syarat tayang produk biasa wajib
+  // lengkap (nilai kiriman di atas, atau nilai lama bila tak dikirim). Tak lengkap → ditolak dengan
+  // daftar yang kurang, bukan tayang setengah jadi.
+  if (typeof body.khususPaket === 'boolean') {
+    if (body.khususPaket && (before?.isPaket || body.paketItems !== undefined)) {
+      return NextResponse.json({ error: 'Produk paket tidak bisa dijadikan khusus isi paket.' }, { status: 422 })
+    }
+    if (!body.khususPaket && before?.khususPaket) {
+      const kurang = syaratTayangSatuan({
+        name: patch.name ?? before.name,
+        promoPrice: patch.promoPrice ?? before.promoPrice,
+        description: patch.description ?? before.description,
+        berat: patch.berat ?? before.berat,
+      })
+      if (kurang.length > 0) {
+        return NextResponse.json(
+          { error: `Belum bisa ditayangkan satuan — lengkapi dulu: ${kurang.join('; ')}.`, code: 'SYARAT_TAYANG' },
+          { status: 422 },
+        )
+      }
+    }
+    patch.khususPaket = body.khususPaket
+  }
   if (typeof body.imageUrl === 'string' && body.imageUrl.trim()) patch.imageUrl = body.imageUrl
 
   // Galeri foto (opsional): array string, dibatasi MAX_PRODUCT_IMAGES — batas yang sama dengan
@@ -174,10 +210,6 @@ export async function PATCH(request: Request) {
   if (perWarehouse.error) {
     return NextResponse.json({ error: perWarehouse.error }, { status: 422 })
   }
-
-  // Versi sebelum diubah — untuk log aktivitas (field mana berubah dari apa ke apa) dan untuk tahu
-  // apakah produk ini paket.
-  const before = await getProductById(body.id)
 
   // Isi paket (produk paket saja). Dikirim → divalidasi penuh; produk biasa yang dikirimi isi paket
   // berubah menjadi paket (asal tak bervarian & tak sedang menjadi isi paket lain).
@@ -287,6 +319,11 @@ export async function PATCH(request: Request) {
   revalidatePath('/products')
   revalidatePath(`/produk/${body.id}`)
   for (const paketId of paketTerdampak) revalidatePath(`/produk/${paketId}`)
+  // Status khusus isi paket berubah → halaman paket yang memuatnya (tautan isi) & sitemap ikut berubah.
+  if (patch.khususPaket !== undefined && patch.khususPaket !== Boolean(before?.khususPaket)) {
+    revalidatePath('/produk/[id]', 'page')
+    revalidatePath('/sitemap.xml')
+  }
   // Invalidasi cache baca storefront (cached-reads) agar perubahan harga/stok/arsip langsung tampil
   revalidateTag('products', 'max')
 

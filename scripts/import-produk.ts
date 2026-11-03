@@ -557,6 +557,10 @@ async function main() {
       paketItemLines(pk.items).forEach((l) => say(l))
       continue
     }
+    if (p.khususPaket) {
+      say(`  ✓ ${p.sku} — ${p.name} (KHUSUS ISI PAKET: tak tampil di toko, berat ${formatBerat(p.berat)}${p.price > 0 ? '' : ', tanpa harga'})`)
+      continue
+    }
     const v = p.variants.length > 0 ? `${p.variants.length} varian` : 'tanpa varian'
     say(`  ✓ ${p.sku} — ${p.name} (${v}, ${foto})`)
   }
@@ -637,9 +641,16 @@ async function main() {
     }
   }
   say()
-  say(`Selesai: ${saved} dari ${ready.length} produk tersimpan dengan stok 0${SHOW ? '' : ', disembunyikan dari toko'}.`)
-  if (paketResolved.size > 0) say('Produk paket tidak punya stok sendiri — stoknya mengikuti stok isinya.')
-  say('Berikutnya: tim gudang mengisi stok di OMS → Kelola Stok Gudang' + (SHOW ? '.' : ', lalu tampilkan produk lewat OMS → Produk → Pulihkan.'))
+  // Pesan dipecah per jenis: "stok 0" menyesatkan untuk paket (stoknya turunan isi) dan produk khusus
+  // isi paket tak pernah "ditampilkan" satuan.
+  const nPaket = order.filter((p) => paketResolved.has(p.sku)).length
+  const nKhusus = order.filter((p) => p.khususPaket).length
+  const nBiasa = ready.length - nPaket - nKhusus
+  say(`Selesai: ${saved} dari ${ready.length} produk tersimpan.`)
+  if (nBiasa > 0) say(`  · ${nBiasa} produk biasa: stok 0${SHOW ? '' : ', disembunyikan dari toko'}.`)
+  if (nPaket > 0) say(`  · ${nPaket} paket: tanpa stok sendiri — stoknya mengikuti stok isinya${SHOW ? '' : ', disembunyikan dari toko'}.`)
+  if (nKhusus > 0) say(`  · ${nKhusus} khusus isi paket: stok 0, tak pernah tampil satuan di toko (OMS → Kelola Stok tetap bisa diisi).`)
+  say('Berikutnya: tim gudang mengisi stok di OMS → Kelola Stok Gudang' + (SHOW || nBiasa + nPaket === 0 ? '.' : ', lalu tampilkan produk lewat OMS → Produk → Pulihkan.'))
   if (saved > 0) await refreshStorefront()
   return finish(saved === ready.length ? 0 : 1)
 }
@@ -1040,13 +1051,16 @@ async function saveProduct(
         image_url: urls[0] ?? PLACEHOLDER_IMAGE,
         images: urls,
         category: p.category,
-        badge: 'Baru',
+        badge: p.khususPaket ? null : 'Baru',
         sku: p.sku,
         stock: 0,
-        description: p.description,
-        archived: !SHOW,
+        description: p.description || null,
+        // Khusus isi paket TIDAK diarsipkan: isi yang diarsipkan dihitung stok 0 dan menghentikan
+        // paket yang memakainya. Toko menyembunyikannya lewat khusus_paket (lib/khusus-paket.ts).
+        archived: p.khususPaket ? false : !SHOW,
         min_order_qty: p.minOrderQty,
         berat: paket ? paket.berat : p.berat,
+        ...(p.khususPaket ? { khusus_paket: true } : {}),
       } as never)
       .select('id')
       .single()
