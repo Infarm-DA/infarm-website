@@ -45,7 +45,7 @@ satuan**. Aturan tunggalnya di `src/lib/khusus-paket.ts` (`tampilDiToko`, `bisaD
   (logo Infarm). Setelah tayang, produk masuk sitemap otomatis (revalidate `/sitemap.xml`).
 - Paket tak bisa dijadikan khusus isi paket. Produk khusus tidak diarsipkan oleh impor.
 - **Impor massal**: kolom opsional `khusus_paket` = `ya`. Cukup `sku_produk` + `berat_gram`; nama →
-  SKU, kategori → ditebak dari awalan SKU (`categoryFromSku`; tak dikenal → wajib isi kategori), harga
+  SKU, kategori → ditebak dari awalan SKU (`categoryFromSku`; tak dikenal → Garden Tools + catatan), harga
   0, deskripsi kosong. Template: `scripts/templates/template-impor-khusus-paket.csv`.
 
 ## Tampilan

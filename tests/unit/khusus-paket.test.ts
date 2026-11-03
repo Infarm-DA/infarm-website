@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { bisaDibeliSatuan, syaratTayangSatuan, tampilDiToko } from '@/lib/khusus-paket'
 import { toCatalogItems } from '@/lib/catalog-items'
 import { deriveBundleStock, hitungHematPaket, susunIsiPaket } from '@/lib/paket'
-import { IMPORT_COLUMNS, buildPlan, categoryFromSku } from '@/lib/product-import/plan'
+import { IMPORT_COLUMNS, KATEGORI_KHUSUS_BAWAAN, buildPlan, categoryFromSku } from '@/lib/product-import/plan'
 import type { StoredProduct } from '@/types/product'
 
 function produk(over: Partial<StoredProduct> = {}): StoredProduct {
@@ -127,10 +127,13 @@ describe('impor massal — kolom khusus_paket', () => {
     expect(issues[0].message).toMatch(/Berat/)
   })
 
-  it('awalan SKU tak dikenal & kategori kosong → diminta mengisi kategori', () => {
-    const { issues } = buildPlan([header, ['TAKAR-500', '80', 'ya', '', '', '', '']])
-    expect(issues[0].message).toMatch(/isi kolom kategori/)
-    expect(buildPlan([header, ['TAKAR-500', '80', 'ya', '', 'Garden Tools', '', '']]).issues).toEqual([])
+  it('awalan SKU tak dikenal & kategori kosong → kategori bawaan + catatan (bukan kesalahan)', () => {
+    const { products, issues, notes } = buildPlan([header, ['TAKAR-500', '80', 'ya', '', '', '', '']])
+    expect(issues).toEqual([])
+    expect(products[0].category).toBe(KATEGORI_KHUSUS_BAWAAN)
+    expect(notes[0].message).toMatch(/Kategori tak bisa ditebak/)
+    // Kategori yang DIISI selalu menang atas tebakan/bawaan.
+    expect(buildPlan([header, ['TAKAR-500', '80', 'ya', '', 'Hidroponik', '', '']]).products[0].category).toBe('hidroponik')
   })
 
   it('harga yang DIISI tetap divalidasi', () => {

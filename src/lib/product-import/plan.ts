@@ -175,7 +175,9 @@ export function mapHeader(header: string[]): { map: HeaderMap; issues: ImportIss
 }
 
 // Kategori produk khusus isi paket yang kolom kategorinya kosong, ditebak dari awalan SKU
-// (angka jumlah di depan — "20POT-…" — diabaikan). null = tak dikenali → tim sales wajib mengisi kategori.
+// (angka jumlah di depan — "20POT-…" — diabaikan). null = tak dikenali → KATEGORI_KHUSUS_BAWAAN.
+export const KATEGORI_KHUSUS_BAWAAN: ProductCategory = 'garden-tools'
+
 const SKU_PREFIX_CATEGORY: Record<string, ProductCategory> = {
   PKT: 'paket',
   MT: 'media-tanam',
@@ -265,15 +267,23 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
     const nameErr = validateName(name)
     if (nameErr) fail(nameErr + '.')
 
+    // Khusus isi paket tak tampil di toko, jadi kategorinya tak penting (keputusan pemilik 3 Nov) —
+    // tapi kolom DB wajib berisi kategori sah. Kosong → tebak dari awalan SKU, tak dikenal → bawaan.
+    // Tim sales mengisinya sendiri di OMS saat produknya siap dijual satuan.
     const kategoriRaw = first.get('kategori')
-    const category = kategoriRaw === '' && khususPaket ? categoryFromSku(sku) : resolveCategory(kategoriRaw)
+    let category: ProductCategory | null
+    if (kategoriRaw === '' && khususPaket) {
+      category = categoryFromSku(sku)
+      if (!category) {
+        category = KATEGORI_KHUSUS_BAWAAN
+        notes.push({ row: first.row, sku, message: `Kategori tak bisa ditebak dari awalan SKU — diisi ${KATEGORI_KHUSUS_BAWAAN}. Ubah di OMS bila produknya kelak dijual satuan.` })
+      }
+    } else {
+      category = resolveCategory(kategoriRaw)
+    }
     if (!category) {
       const options = PRODUCT_CATEGORIES.map((c) => c.label).join(', ')
-      fail(
-        kategoriRaw === '' && khususPaket
-          ? `Kategori tak bisa ditebak dari awalan SKU ${sku} — isi kolom kategori. Pilihan: ${options}.`
-          : `Kategori "${kategoriRaw}" tidak dikenal. Pilihan: ${options}.`,
-      )
+      fail(`Kategori "${kategoriRaw}" tidak dikenal. Pilihan: ${options}.`)
     }
 
     const description = first.get('deskripsi')
