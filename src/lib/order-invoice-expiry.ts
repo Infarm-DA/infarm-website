@@ -48,7 +48,7 @@ const LOG = '[invoice-expiry]'
 export type InvoiceExpiryReport =
   | { attempted: false; reason: 'NO_INVOICE' | 'ALREADY_PAID' | 'ALREADY_EXPIRED' }
   | { attempted: true; ok: true }
-  | { attempted: true; ok: false; reason: string; detail: string; needsManual: true }
+  | { attempted: true; ok: false; reason: string; detail: string; needsManual: true; provider: 'midtrans' | 'xendit' }
 
 // Membatalkan sesi pembayaran pesanan yang sudah dibatalkan.
 //
@@ -87,5 +87,5 @@ export async function expireInvoiceForCancelledOrder(order: Order): Promise<Invo
     `${LOG} ${order.orderId} DIBATALKAN tapi sesi pembayarannya MASIH HIDUP — ${detail}. ` +
       `Batalkan manual di dashboard ${provider === 'midtrans' ? 'Midtrans' : 'Xendit'}; pembayaran yang terlanjur masuk lewat VA tak bisa di-refund.`,
   )
-  return { attempted: true, ok: false, reason: hasil.reason, detail: hasil.detail, needsManual: true }
+  return { attempted: true, ok: false, reason: hasil.reason, detail: hasil.detail, needsManual: true, provider }
 }

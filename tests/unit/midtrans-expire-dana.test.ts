@@ -51,7 +51,30 @@ describe('expireTransaction — DANA lewat transaction_id', () => {
 
     expect(hasil).toEqual({ ok: true, status: 'EXPIRED' })
     expect(panggilan.some((p) => p.method === 'POST' && p.url.endsWith(`/v2/${TX}/expire`))).toBe(true)
-    expect(panggilan.some((p) => p.method === 'POST' && p.url.includes(`/v2/${INVOICE}/expire`))).toBe(false)
+  })
+
+  it('Get Status lewat transaction_id menjawab order_id = invoice, expire lewat invoice 404 → tetap ditutup lewat transaction_id', async () => {
+    // Perilaku sandbox nyata (INV-20261103-PBT6RJ9T): jawaban Get Status DANA berisi nomor invoice kita.
+    const fetchAsli = globalThis.fetch as unknown as (url: string, init?: RequestInit) => Promise<Response>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (url.endsWith(`/v2/${TX}/status`)) {
+          panggilan.push({ url, method: init?.method ?? 'GET' })
+          return jawab({ status_code: '201', transaction_status: 'pending', order_id: INVOICE, transaction_id: TX, gross_amount: '133380.00', payment_type: 'dana' })
+        }
+        return fetchAsli(url, init)
+      }),
+    )
+    const { expireTransaction } = await import('@/lib/midtrans/transaction')
+
+    const hasil = await expireTransaction(INVOICE, TX)
+
+    expect(hasil).toEqual({ ok: true, status: 'EXPIRED' })
+    expect(panggilan.filter((p) => p.method === 'POST').map((p) => p.url.split('/v2/')[1])).toEqual([
+      `${INVOICE}/expire`,
+      `${TX}/expire`,
+    ])
   })
 
   it('tanpa transaction_id tersimpan → tetap dianggap belum ada transaksi (perilaku lama)', async () => {

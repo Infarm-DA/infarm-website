@@ -34,6 +34,8 @@ type ThirdPartyReport = {
   // Hanya diisi laporan penghapusan penjemputan (MGT-66); laporan Xendit tak punya keduanya.
   httpStatus?: number
   attempts?: number
+  // Hanya laporan penutupan tagihan: gateway yang menerbitkannya (pesanan lama bisa masih Xendit).
+  provider?: 'midtrans' | 'xendit'
 }
 
 // Modal update status untuk satu pesanan.
@@ -154,10 +156,12 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
 
       const tagihan = data.invoiceExpiry
       if (tagihan?.attempted && tagihan.ok === false) {
+        const midtrans = tagihan.provider === 'midtrans'
         gagal.push({
-          judul: 'Tagihan Xendit MASIH BISA DIBAYAR',
-          penjelasan:
-            'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
+          judul: `Tagihan ${midtrans ? 'Midtrans' : 'Xendit'} MASIH BISA DIBAYAR`,
+          penjelasan: midtrans
+            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari nomor invoice (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
+            : 'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
           detail: `${tagihan.reason ?? 'unknown'}${tagihan.detail ? `: ${tagihan.detail}` : ''}`,
         })
       }

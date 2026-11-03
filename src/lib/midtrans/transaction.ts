@@ -111,17 +111,25 @@ export async function expireTransaction(orderId: string, transactionId?: string)
     return { ok: true, status: s.toUpperCase() }
   }
 
-  // Ditemukan lewat order_id → tutup lewat order_id seperti biasa. Ditemukan lewat transaction_id
-  // (DANA: Get Status mengembalikan order_id internal DANA) → tutup lewat transaction_id juga.
-  const target = status.transaction.orderId === orderId ? orderId : status.transaction.transactionId || orderId
-  const r = await call('POST', target, 'expire')
-  if (!r.ok) return r
-  const code = statusCodeOf(r.raw)
-  if (code === '407' || r.raw.body.transaction_status === 'expire') {
-    console.log(`${LOG} ${orderId} dikedaluwarsakan`)
-    return { ok: true, status: 'EXPIRED' }
+  // Expire dicoba lewat order_id dulu (semua metode selain DANA), lalu lewat transaction_id bila
+  // order_id dijawab 404. Jangan menebak dari order_id di jawaban Get Status: untuk DANA, Get Status
+  // lewat transaction_id mengembalikan order_id = nomor invoice kita, padahal expire lewat nomor
+  // invoice itu tetap 404 "Transaction doesn't exist" (uji preview INV-20261103-PBT6RJ9T, 3 Nov 2026).
+  const targets = [...new Set([orderId, status.transaction.transactionId, transactionId].map((id) => id?.trim()).filter((id): id is string => Boolean(id)))]
+  let code = ''
+  let text = ''
+  for (const target of targets) {
+    const r = await call('POST', target, 'expire')
+    if (!r.ok) return r
+    code = statusCodeOf(r.raw)
+    text = r.raw.text
+    if (code === '407' || r.raw.body.transaction_status === 'expire') {
+      console.log(`${LOG} ${orderId} dikedaluwarsakan${target === orderId ? '' : ` lewat transaction_id ${target}`}`)
+      return { ok: true, status: 'EXPIRED' }
+    }
+    if (code !== '404' && r.raw.httpStatus !== 404) break
   }
-  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(r.raw.text)}` }
+  return { ok: false, reason: 'http-error', detail: `${code} ${describeError(text)}` }
 }
 
 // Status dengan beberapa kandidat id, dicoba berurutan; yang pertama ditemukan dipakai.
