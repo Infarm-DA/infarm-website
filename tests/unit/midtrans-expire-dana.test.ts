@@ -77,6 +77,32 @@ describe('expireTransaction — DANA lewat transaction_id', () => {
     ])
   })
 
+  it('expire lewat transaction_id juga 404 (DANA tak mendukung expire) → ditutup lewat cancel', async () => {
+    // Perilaku sandbox nyata (INV-20261103-ZT00D90H): expire lewat invoice maupun transaction_id 404.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        panggilan.push({ url, method })
+        if (url.endsWith(`/v2/${TX}/status`)) {
+          return jawab({ status_code: '201', transaction_status: 'pending', order_id: INVOICE, transaction_id: TX, gross_amount: '133380.00', payment_type: 'dana' })
+        }
+        if (url.endsWith(`/v2/${TX}/cancel`)) return jawab({ status_code: '200', transaction_status: 'cancel' })
+        return jawab({ status_code: '404', status_message: "Transaction doesn't exist." }, 404)
+      }),
+    )
+    const { expireTransaction } = await import('@/lib/midtrans/transaction')
+
+    const hasil = await expireTransaction(INVOICE, TX)
+
+    expect(hasil).toEqual({ ok: true, status: 'CANCELLED' })
+    expect(panggilan.filter((p) => p.method === 'POST').map((p) => p.url.split('/v2/')[1])).toEqual([
+      `${INVOICE}/expire`,
+      `${TX}/expire`,
+      `${TX}/cancel`,
+    ])
+  })
+
   it('tanpa transaction_id tersimpan → tetap dianggap belum ada transaksi (perilaku lama)', async () => {
     const { expireTransaction } = await import('@/lib/midtrans/transaction')
 

@@ -115,6 +115,11 @@ export async function expireTransaction(orderId: string, transactionId?: string)
   // order_id dijawab 404. Jangan menebak dari order_id di jawaban Get Status: untuk DANA, Get Status
   // lewat transaction_id mengembalikan order_id = nomor invoice kita, padahal expire lewat nomor
   // invoice itu tetap 404 "Transaction doesn't exist" (uji preview INV-20261103-PBT6RJ9T, 3 Nov 2026).
+  //
+  // DANA sama sekali TIDAK mendukung Expire — lewat transaction_id pun 404 (INV-20261103-ZT00D90H).
+  // Docs DANA Midtrans hanya menyediakan Get Status, Refund, dan CANCEL, semuanya lewat
+  // transaction_id. Jadi bila semua expire 404, tagihan ditutup dengan Cancel; hasilnya sama-sama
+  // tak bisa dibayar lagi.
   const targets = [...new Set([orderId, status.transaction.transactionId, transactionId].map((id) => id?.trim()).filter((id): id is string => Boolean(id)))]
   let code = ''
   let text = ''
@@ -128,6 +133,17 @@ export async function expireTransaction(orderId: string, transactionId?: string)
       return { ok: true, status: 'EXPIRED' }
     }
     if (code !== '404' && r.raw.httpStatus !== 404) break
+  }
+  const txId = status.transaction.transactionId?.trim() || transactionId?.trim()
+  if ((code === '404' || code === '') && txId) {
+    const r = await call('POST', txId, 'cancel')
+    if (!r.ok) return r
+    code = statusCodeOf(r.raw)
+    text = r.raw.text
+    if (code === '200' || r.raw.body.transaction_status === 'cancel') {
+      console.log(`${LOG} ${orderId} dibatalkan lewat cancel transaction_id ${txId} (metode tanpa expire, mis. DANA)`)
+      return { ok: true, status: 'CANCELLED' }
+    }
   }
   return { ok: false, reason: 'http-error', detail: `${code} ${describeError(text)}` }
 }
