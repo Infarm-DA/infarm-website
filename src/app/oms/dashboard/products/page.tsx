@@ -1268,7 +1268,9 @@ function ProductsContent() {
                       </div>
                     </td>
                     <td className={`px-3 py-4 font-mono text-xs text-gray-500 ${product.archived ? 'opacity-60' : ''}`}>
-                      <span title={product.sku} className="block truncate">{product.sku}</span>
+                      {/* SKU dibungkus ke bawah, bukan dipotong "…": SKU panjang (mis. POT-SETBASKOM-TTP)
+                          harus terbaca utuh untuk dicocokkan dengan spreadsheet tim sales. */}
+                      <span className="block break-words">{product.sku}</span>
                     </td>
                     <td className={`px-3 py-4 ${product.archived ? 'opacity-60' : ''}`}>
                       <span
