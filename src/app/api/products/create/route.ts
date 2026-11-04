@@ -34,8 +34,8 @@ const VALID_CATEGORIES = PRODUCT_CATEGORIES.map((c) => c.slug) as string[]
 // Validasi payload di server (jangan percaya input client). Kembalikan pesan error atau null.
 // Aturan sama dengan client (src/lib/product-validation.ts) — pertahanan berlapis.
 //
-// `isPaket`: produk paket tak punya stok sendiri dan beratnya dihitung dari isinya, jadi stok & berat
-// tak diwajibkan (nilainya diabaikan saveProduct). Isi paketnya divalidasi terpisah.
+// `isPaket`: produk paket tak punya stok sendiri (turunan dari isinya), jadi stok tak diwajibkan.
+// Beratnya TETAP wajib: berat 1 paket utuh yang diisi admin. Isi paketnya divalidasi terpisah.
 function validatePayload(body: unknown, isPaket = false): { input: CreateProductInput } | { error: string } {
   if (typeof body !== 'object' || body === null) return { error: 'Body tidak valid.' }
   const b = body as Record<string, unknown>
@@ -70,7 +70,8 @@ function validatePayload(body: unknown, isPaket = false): { input: CreateProduct
 
   // Berat (gram): WAJIB untuk produk baru — tak ada alasan produk baru lahir tanpa berat, dan
   // membiarkannya kosong berarti buyer dikutip ongkir dari berat cadangan, bukan berat sebenarnya.
-  const beratErr = isPaket ? undefined : validateBerat(typeof b.berat === 'number' ? b.berat : '')
+  // Berlaku juga untuk paket (berat 1 paket, termasuk kemasan & barang tanpa SKU).
+  const beratErr = validateBerat(typeof b.berat === 'number' ? b.berat : '')
   if (beratErr) return { error: beratErr }
 
   if (typeof b.description !== 'string') return { error: 'Deskripsi wajib diisi.' }
@@ -94,7 +95,7 @@ function validatePayload(body: unknown, isPaket = false): { input: CreateProduct
       originalPrice,
       stock: isPaket ? 0 : (b.stock as number),
       minOrderQty,
-      berat: isPaket ? undefined : (b.berat as number),
+      berat: b.berat as number,
       description: (b.description as string).trim(),
       imageUrl: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
       images: b.images as string[],

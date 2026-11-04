@@ -11,9 +11,12 @@ sendiri) yang **tidak punya stok sendiri**. Isinya 1+ produk lain. Berbeda dari 
 - **Stok paket** = min atas isi dari `floor(stok isi / jumlah)`. Isi yang diarsipkan = 0. Per gudang
   dihitung sama. Kode: `deriveBundleStock` di `src/lib/paket.ts`, dipasang di `applyEffectiveStock`
   (`src/lib/mock-db/products.ts`) sehingga storefront & OMS otomatis memakainya.
-- **Berat paket** (`products.berat`) = Σ berat isi × jumlah, dihitung & disimpan saat isi paket
-  disimpan, dan dihitung ulang saat berat salah satu isinya diubah. Ada isi tanpa berat → berat paket
-  kosong ("belum diisi").
+- **Berat paket** (`products.berat`) = berat 1 paket utuh yang **diisi admin/tim sales**, termasuk
+  kemasan & barang tanpa SKU (keputusan pemilik 4 Nov 2026). TIDAK dihitung dari isinya: mengubah isi
+  paket atau berat produk isi tak mengubah berat paket. Wajib diisi seperti produk biasa (OMS & impor).
+  Jumlah berat isi × jumlah hanya ditampilkan sebagai **pembanding** (PaketComposer, laporan impor) untuk
+  menangkap salah ketik. Sebelumnya berat paket dihitung otomatis — itu menimpa isian tim sales dan
+  membengkak bila berat isi tercatat "per minimal order" (mis. polybag 200 g = berat 20 pcs).
 - **Pesanan**: tetap SATU baris `order_items` untuk paket. `create_order_with_items` memotong stok
   isi di transaksi yang sama dan menyimpan potret isi per satu paket di `order_items.komponen_paket`.
   Batal/kedaluwarsa mengembalikan stok isi menurut potret itu (`orderItemsToStockItems`), bukan isi
@@ -24,7 +27,7 @@ sendiri) yang **tidak punya stok sendiri**. Isinya 1+ produk lain. Berbeda dari 
 ## Khusus Isi Paket (`products.khusus_paket`, keputusan pemilik 3 Nov 2026)
 
 Sebagian isi paket tidak dijual satuan (mis. baskom, netpot, panduan sudah dihapus). SKU-nya tetap
-didaftarkan supaya stok & berat paket terhitung, tapi produknya **tidak tampil & tidak bisa dibeli
+didaftarkan supaya stok paket terhitung, tapi produknya **tidak tampil & tidak bisa dibeli
 satuan**. Aturan tunggalnya di `src/lib/khusus-paket.ts` (`tampilDiToko`, `bisaDibeliSatuan`,
 `syaratTayangSatuan`); migration `20261103130000_produk_khusus_paket.sql`.
 
@@ -77,7 +80,8 @@ Kode juga aman bila migration belum jalan: tabel tak ada dibaca sebagai "tak ada
 ## Checklist uji manual (preview)
 
 - [ ] OMS → Upload Produk → "Produk paket": cari isi, pilih varian untuk produk bervarian, isi jumlah.
-      Stok & berat paket tampil otomatis, "dibatasi oleh <SKU>" benar. Simpan berhasil.
+      Stok paket tampil otomatis, "dibatasi oleh <SKU>" benar; "Berat 1 Paket" wajib diisi, jumlah berat
+      isi tampil sebagai pembanding. Simpan berhasil.
 - [ ] Isi kosong / jumlah 0 / produk bervarian tanpa varian / produk paket sebagai isi → ditolak.
 - [ ] Katalog & halaman produk paket menampilkan stok turunan; isi diarsipkan → paket stok 0.
 - [ ] Halaman produk paket: seksi "Isi Paket" benar (varian, jumlah, tautan), "Hemat" sesuai harga.
@@ -87,7 +91,7 @@ Kode juga aman bila migration belum jalan: tabel tak ada dibaca sebagai "tak ada
 - [ ] Checkout melebihi stok isi → "Stok produk <nama paket> tidak mencukupi".
 - [ ] Batalkan pesanan (pembeli, OMS, kedaluwarsa) → stok isi kembali, riwayat mutasi tercatat.
 - [ ] Ubah isi paket setelah ada pesanan, lalu batalkan pesanan lama → yang kembali isi LAMA.
-- [ ] Ubah berat salah satu isi → berat paket ikut berubah.
+- [ ] Ubah berat salah satu isi, atau ubah isi paket → berat paket TIDAK berubah.
 - [ ] Edit Produk paket: ubah isi, log aktivitas mencatat selisih isi (label SKU).
 - [ ] Kelola Stok & template CSV tak memuat paket; impor SKU paket ditolak dengan petunjuk.
 - [ ] Tambah varian ke paket / ke produk isi tanpa varian → ditolak. Hapus produk/varian yang

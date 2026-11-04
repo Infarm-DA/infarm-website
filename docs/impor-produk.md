@@ -27,7 +27,7 @@ Template: [`scripts/templates/template-impor-produk.csv`](../scripts/templates/t
 | `nama_produk` | ✅ | 3–200 karakter |
 | `kategori` | ✅ | Paket · Media Tanam · Fertilizer · Garden Tools · Hidroponik · Bag · Benih BCA · Pot (huruf besar/kecil & spasi bebas: `GARDENTOOLS` diterima; label lama seperti "Benih Premium" dipetakan otomatis) |
 | `deskripsi` | ✅ | 20–3000 karakter |
-| `berat_gram` | ✅ (kecuali paket) | Angka bulat, gram — dipakai menghitung ongkir |
+| `berat_gram` | ✅ | Angka bulat, gram — dipakai menghitung ongkir. Paket: berat 1 paket utuh |
 | `min_beli` | | Minimal pembelian (pcs), kosong = 1 |
 | `harga_coret` | | Harga sebelum diskon, harus lebih besar dari harga jual |
 | `harga_jual` | ✅ | Angka bulat; `Rp 15.000` / `15.000` / `15000` diterima |
@@ -105,7 +105,8 @@ npm run impor-produk -- "C:\Users\...\Foto Susulan 30 Okt.zip" --foto-saja --sim
 ## Produk paket
 
 Produk paket (bundle) = produk biasa **tanpa stok sendiri** dan tanpa varian; stoknya mengikuti stok
-isinya, beratnya = Σ berat isi × jumlah (dihitung otomatis). Butuh tabel `product_paket_items` dari
+isinya; beratnya = `berat_gram` (berat 1 paket utuh, termasuk kemasan — tidak dihitung dari isinya,
+keputusan pemilik 4 Nov 2026). Butuh tabel `product_paket_items` dari
 migration `20261027120000_produk_paket` (PR #117) di database tujuan — bila belum ada, skrip berhenti
 dengan pesan "tabel product_paket_items belum ada".
 
@@ -117,27 +118,27 @@ produk biasa di spreadsheet yang sama.
 
 | Kolom | Isi |
 |---|---|
-| `sku_produk`, `nama_produk`, `kategori`, `deskripsi`, `min_beli`, `harga_coret`, `harga_jual` | Sama dengan produk biasa; cukup di baris pertama paket |
+| `sku_produk`, `nama_produk`, `kategori`, `deskripsi`, `berat_gram`, `min_beli`, `harga_coret`, `harga_jual` | Sama dengan produk biasa; cukup di baris pertama paket. `berat_gram` = berat 1 paket utuh |
 | `sku_isi` | SKU produk tanpa varian **atau** SKU varian |
 | `jumlah_isi` | Jumlah per satu paket, bilangan bulat ≥ 1 (kosong = 1) |
 
 ```
-sku_produk;nama_produk;kategori;deskripsi;min_beli;harga_coret;harga_jual;sku_isi;jumlah_isi
-PKT-SELADA-STARTER;Paket Starter Selada;Paket;Benih selada + pupuk NPK …;1;45000;38000;BNH-001;2
-PKT-SELADA-STARTER;;;;;;;PPK-010-250;1
+sku_produk;nama_produk;kategori;deskripsi;berat_gram;min_beli;harga_coret;harga_jual;sku_isi;jumlah_isi
+PKT-SELADA-STARTER;Paket Starter Selada;Paket;Benih selada + pupuk NPK …;300;1;45000;38000;BNH-001;2
+PKT-SELADA-STARTER;;;;;;;;PPK-010-250;1
 ```
 
 Aturan:
-- `berat_gram` tidak perlu (bila diisi, diabaikan dan dicatat). Kolom varian (`nama_varian`,
+- `berat_gram` **wajib** (berat 1 paket utuh); paket tanpa berat ditolak. Kolom varian (`nama_varian`,
   `sku_varian`, `varian_utama`) **tidak boleh** dipakai di baris paket.
 - `sku_isi` harus sudah ada di database **atau** produk non-paket di spreadsheet yang sama (disimpan
   lebih dulu pada jalankan yang sama). Isi tidak boleh paket lain, tidak boleh dobel di satu paket, dan
   produk bervarian harus ditulis dengan **SKU varian**-nya.
-- Berat produk isi wajib sudah terisi (untuk berat paket). Isi berupa varian memakai berat produknya.
+- Berat produk isi tidak wajib — hanya dipakai menghitung pembanding "jumlah berat isi" di laporan.
 - Paket disimpan seperti produk lain (stok 0, disembunyikan kecuali `--tampilkan`, foto, badge "Baru")
   tapi **tanpa** varian dan tanpa baris stok gudang; isinya ditulis ke `product_paket_items`. Gagal di
   tengah jalan → produk paket beserta isinya dibatalkan.
-- Laporan: `✓ PKT-SELADA-STARTER — Paket Starter Selada (paket: 2 isi, berat 880 g, …)` diikuti daftar
+- Laporan: `✓ PKT-SELADA-STARTER — Paket Starter Selada (paket: 2 isi, berat 300 g; jumlah berat isi 880 g, …)` diikuti daftar
   isinya dan jumlahnya.
 
 ### Produk yang sudah ada dijadikan paket (`--isi-paket-saja`)
@@ -147,9 +148,10 @@ Untuk produk yang terlanjur diimpor sebagai produk biasa (mis. SKU bundle batch 
 kolom `sku_produk`, `sku_isi`, `jumlah_isi` (kolom lain diabaikan), satu baris per isi.
 
 - Produk harus sudah ada, tidak bervarian, dan tidak sedang menjadi isi paket lain.
-- Isi paket lamanya **diganti seluruhnya** dan beratnya dihitung ulang. Harga, foto, status tampil, dan
+- Isi paket lamanya **diganti seluruhnya**; **beratnya tidak diubah** (tetap isian tim sales — wajib
+  sudah terisi, kalau kosong ditolak). Harga, foto, status tampil, dan
   baris stok gudang lama tidak disentuh (stok sendiri paket diabaikan aplikasi).
-- Laporan pemeriksaan menampilkan isi baru dan berat lama → baru.
+- Laporan pemeriksaan menampilkan isi baru, berat paket (tetap), dan jumlah berat isi sebagai pembanding.
 
 ## Database tujuan (`--target=preview`)
 

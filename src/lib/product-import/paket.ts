@@ -9,8 +9,9 @@
 // - Kelompok baris ber-sku_produk sama yang mengisi `sku_isi` = satu produk paket. Data produk cukup
 //   di baris pertama (aturan yang sama dengan varian).
 // - `sku_isi` = SKU produk tanpa varian ATAU SKU varian; `jumlah_isi` bilangan bulat ≥ 1 (kosong = 1).
-// - Berat paket TIDAK diisi: dihitung Σ berat isi × jumlah (berat isi = products.berat produknya,
-//   juga untuk isi berupa varian).
+// - Berat paket WAJIB diisi di `berat_gram` (berat 1 paket utuh, termasuk kemasan & barang tanpa
+//   SKU) — sejak 4 Nov 2026 tidak lagi dihitung dari isinya. Σ berat isi × jumlah hanya dilaporkan
+//   sebagai pembanding.
 // Pemilik sengaja TIDAK memakai satu sel "SKU*2 + SKU" (parsePaketSpec di src/lib/paket.ts): satu
 // baris per isi lebih mudah diisi & diperiksa tim sales.
 //
@@ -107,23 +108,25 @@ export type ResolvedPaketItem = {
   productSku: string
   variantSku?: string
   quantity: number
-  berat: number
+  berat: number | null // berat isi (pembanding saja); null = belum diisi
   source: 'database' | 'spreadsheet'
 }
 
-// Berat paket (gram) = Σ berat isi × jumlah.
+// Jumlah berat isi (gram) = Σ berat isi × jumlah — PEMBANDING untuk berat paket yang diisi tim
+// sales, bukan berat paketnya. null bila ada isi yang beratnya belum diisi.
 // DUPLIKAT aturan bundleWeight() di src/lib/paket.ts (PR #117) — satukan setelah merge.
-export function paketBerat(items: readonly { berat: number; quantity: number }[]): number {
-  return items.reduce((sum, i) => sum + Math.floor(i.berat) * Math.max(1, Math.floor(i.quantity)), 0)
+export function paketBerat(items: readonly { berat: number | null; quantity: number }[]): number | null {
+  if (items.some((i) => i.berat === null || !Number.isFinite(i.berat) || i.berat < 1)) return null
+  return items.reduce((sum, i) => sum + Math.floor(i.berat!) * Math.max(1, Math.floor(i.quantity)), 0)
 }
 
 // Mencocokkan isi satu paket. Seluruh isi harus lolos; satu isi bermasalah menggagalkan paketnya
-// (paket dengan isi kurang = stok & berat salah).
+// (paket dengan isi kurang = stok salah). `beratIsi` = pembanding (lihat paketBerat).
 export function resolvePaketItems(
   paketSku: string,
   items: readonly PlannedPaketItem[],
   lookup: (sku: string) => SkuInfo | undefined,
-): { items: ResolvedPaketItem[]; berat: number | null; issues: ImportIssue[] } {
+): { items: ResolvedPaketItem[]; beratIsi: number | null; issues: ImportIssue[] } {
   const out: ResolvedPaketItem[] = []
   const issues: ImportIssue[] = []
   const fail = (row: number, message: string) => issues.push({ row, sku: paketSku, message })
@@ -147,10 +150,6 @@ export function resolvePaketItems(
       fail(item.row, `Produk ${item.sku} punya varian — pilih SKU varian (${info.variantSkus.join(', ')}).`)
       continue
     }
-    if (info.berat === null || !Number.isFinite(info.berat) || info.berat < 1) {
-      fail(item.row, `Berat produk ${info.productSku} (isi ${item.sku}) belum diisi — lengkapi dulu supaya berat paket bisa dihitung.`)
-      continue
-    }
     const key = `${info.productSku}::${info.variantSku ?? ''}`
     const prev = seenProduct.get(key)
     if (prev) {
@@ -167,7 +166,7 @@ export function resolvePaketItems(
       source: info.source,
     })
   }
-  return issues.length > 0 ? { items: [], berat: null, issues } : { items: out, berat: paketBerat(out), issues }
+  return issues.length > 0 ? { items: [], beratIsi: null, issues } : { items: out, beratIsi: paketBerat(out), issues }
 }
 
 // "1660" → "1,66 kg", "500" → "500 g" — untuk laporan.
@@ -263,10 +262,11 @@ export type IsiPaketTarget = {
   currentItems: number // jumlah baris isi paket saat ini (0 = belum paket)
 }
 
+// Berat paket TIDAK diubah oleh --isi-paket-saja; `beratIsi` hanya pembanding di laporan.
 export type IsiPaketUpdate = {
   target: IsiPaketTarget
   items: ResolvedPaketItem[]
-  berat: number
+  beratIsi: number | null
 }
 
 // Rencana --isi-paket-saja. `lookup` = SKU isi di database. Produk yang dijadikan paket pada berkas
@@ -300,12 +300,17 @@ export function planIsiPaket(
       fail(`Produk ${g.sku} dipakai sebagai isi paket ${target.usedInPaket.join(', ')} — paket tidak boleh bersarang.`)
       continue
     }
+    // Berat paket = isian tim sales di produknya; tanpa itu ongkir paket memakai berat cadangan.
+    if (target.berat === null || target.berat < 1) {
+      fail(`Berat produk ${g.sku} belum diisi — isi berat 1 paket di OMS dulu.`)
+      continue
+    }
     const resolved = resolvePaketItems(g.sku, g.items, lookupInRun)
     if (resolved.issues.length > 0) {
       issues.push(...resolved.issues)
       continue
     }
-    updates.push({ target, items: resolved.items, berat: resolved.berat! })
+    updates.push({ target, items: resolved.items, beratIsi: resolved.beratIsi })
   }
   return { updates, issues }
 }

@@ -17,7 +17,7 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
-import { getProductById, recomputePaketBeratUsing, updateProduct } from '@/lib/mock-db/products'
+import { getProductById, updateProduct } from '@/lib/mock-db/products'
 import {
   paketItemLabels,
   parseAndValidatePaket,
@@ -237,13 +237,6 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Produk tidak ditemukan.' }, { status: 404 })
   }
 
-  // Berat produk biasa berubah → berat setiap paket yang memakainya dihitung ulang (berat paket
-  // = Σ berat isi × jumlah, disimpan di products.berat dan dipakai menghitung ongkir).
-  const paketTerdampak =
-    !isPaket && patch.berat !== undefined && updated.berat !== before?.berat
-      ? await recomputePaketBeratUsing(body.id)
-      : []
-
   // Menimpa stok tiap gudang. Dijalankan SETELAH update produk agar produk yang tak ditemukan
   // tidak menyisakan perubahan stok.
   //
@@ -275,11 +268,8 @@ export async function PATCH(request: Request) {
   delete ringkas.description
   delete ringkas.images
   delete ringkas.paketItems
-  // Paket: stok & berat kiriman diabaikan (turunan/terhitung) — yang dicatat berat hasil hitung.
-  if (isPaket) {
-    delete ringkas.stock
-    ringkas.berat = updated.berat
-  }
+  // Paket: stok kiriman diabaikan (turunan dari isinya). Beratnya diisi admin, jadi tercatat biasa.
+  if (isPaket) delete ringkas.stock
   const changes: Record<string, unknown> = diffFields((before ?? {}) as Record<string, unknown>, ringkas)
   if (patch.description !== undefined && patch.description !== before?.description) {
     changes.description = 'diubah'
@@ -303,7 +293,6 @@ export async function PATCH(request: Request) {
       changes.isiPaket = { before: isiSebelum, after: isiSesudah }
     }
   }
-  if (paketTerdampak.length > 0) changes.beratPaketDihitungUlang = paketTerdampak
 
   if (Object.keys(changes).length > 0) {
     await logAdminActivity({
@@ -318,7 +307,6 @@ export async function PATCH(request: Request) {
   revalidatePath('/')
   revalidatePath('/products')
   revalidatePath(`/produk/${body.id}`)
-  for (const paketId of paketTerdampak) revalidatePath(`/produk/${paketId}`)
   // Status khusus isi paket berubah → halaman paket yang memuatnya (tautan isi) & sitemap ikut berubah.
   if (patch.khususPaket !== undefined && patch.khususPaket !== Boolean(before?.khususPaket)) {
     revalidatePath('/produk/[id]', 'page')
