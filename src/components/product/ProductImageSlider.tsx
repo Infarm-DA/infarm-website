@@ -10,6 +10,7 @@
 
 import Image from 'next/image'
 import { useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import ThumbImage from '@/components/ui/ThumbImage'
 import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 
@@ -86,6 +87,30 @@ export default function ProductImageSlider({
             </div>
           ))}
         </div>
+
+        {/* === Tombol panah kiri/kanan: hanya di perangkat ber-mouse/touchpad (pointer-fine),
+               karena geser dua jari di touchpad tak terlihat dan mouse biasa tak bisa menggeser.
+               Di HP disembunyikan agar tak menutupi foto. Panah disembunyikan di foto pertama/terakhir. === */}
+        {activeIndex > 0 && (
+          <button
+            type="button"
+            onClick={() => goTo(activeIndex - 1)}
+            aria-label="Foto sebelumnya"
+            className="absolute left-3 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 text-zinc-800 shadow-lg ring-1 ring-black/15 transition hover:bg-white pointer-fine:flex"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+        )}
+        {activeIndex < photos.length - 1 && (
+          <button
+            type="button"
+            onClick={() => goTo(activeIndex + 1)}
+            aria-label="Foto berikutnya"
+            className="absolute right-3 top-1/2 hidden h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/85 text-zinc-800 shadow-lg ring-1 ring-black/15 transition hover:bg-white pointer-fine:flex"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        )}
 
         {/* === Penanda nomor foto (mis. 1/5) === */}
         <span className="absolute right-3 top-3 rounded-full bg-black/50 px-2.5 py-1 text-xs font-medium text-white">
