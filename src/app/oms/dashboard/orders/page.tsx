@@ -6,6 +6,7 @@
 // Filter tersimpan di URL query params untuk persistence saat reload/share link.
 
 import { Suspense, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { Download, ChevronLeft, ChevronRight, Inbox, Eye, AlertTriangle, CalendarClock } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
@@ -20,6 +21,7 @@ import type {
   Order,
   OrderFulfillmentStatus,
   OrderPaymentStatus,
+  RefundStatus,
 } from '@/types/order'
 
 // Jeda polling sinkronisasi status kurir selama tab OMS dibuka.
@@ -758,6 +760,7 @@ function OrdersContent() {
                           dibayar cuma mengulang apa yang sudah dikatakan badge di atasnya. */}
                       <td className="px-5 py-4">
                         <PaymentBadge status={order.paymentStatus} />
+                        {order.refundStatus && <RefundTag status={order.refundStatus} />}
                         {paymentMethodLabel(order.paymentMethod) && (
                           <p className="mt-1 text-xs text-gray-500">
                             {paymentMethodLabel(order.paymentMethod)}
@@ -897,6 +900,33 @@ function PaymentBadge({ status }: { status: OrderPaymentStatus }) {
       <span className="h-1.5 w-1.5 rounded-full bg-current" />
       {status}
     </span>
+  )
+}
+
+// Keadaan pengembalian dana di bawah badge pembayaran. Tanpa ini pesanan Dibatalkan yang uangnya
+// masih harus dikembalikan dan yang sudah dikembalikan sama-sama hanya berbunyi "Lunas" — badge
+// itu menjawab "pernah dibayar?", bukan "uangnya masih di kita?". refundStatus hanya terisi pada
+// pesanan lunas yang dibatalkan, jadi pesanan normal tak mendapat label apa pun.
+// Yang masih menuntut tindakan ditautkan ke halaman Pengembalian Dana.
+const REFUND_TAG: Record<RefundStatus, { label: string; className: string; actionable: boolean }> = {
+  PERLU_REFUND: { label: 'Perlu refund', className: 'text-amber-700', actionable: true },
+  SEDANG_DIPROSES: { label: 'Refund diproses', className: 'text-amber-700', actionable: true },
+  SUDAH_REFUND: { label: 'Sudah refund', className: 'text-gray-600', actionable: false },
+  TIDAK_PERLU: { label: 'Tanpa refund', className: 'text-gray-600', actionable: false },
+}
+
+function RefundTag({ status }: { status: RefundStatus }) {
+  const { label, className, actionable } = REFUND_TAG[status]
+  // Teks polos tanpa latar: bentuk oval milik badge status utama, label ini hanya keterangannya.
+  // whitespace-nowrap: kolom Pembayaran sempit, tanpa ini penanda tautan turun sendirian ke baris kedua.
+  const cls = `mt-1.5 flex w-fit items-center gap-0.5 whitespace-nowrap text-xs font-semibold ${className}`
+  return actionable ? (
+    <Link href="/oms/dashboard/refund" className={`${cls} hover:underline`}>
+      {label}
+      <ChevronRight className="h-3 w-3 shrink-0" aria-hidden />
+    </Link>
+  ) : (
+    <span className={cls}>{label}</span>
   )
 }
 
