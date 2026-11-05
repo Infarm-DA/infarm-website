@@ -30,6 +30,7 @@ const paketHead = row({
   nama_produk: 'Paket Starter',
   kategori: 'Paket',
   deskripsi: DESC,
+  berat_gram: '250',
   harga_coret: '50000',
   harga_jual: '40000',
   sku_isi: 'bnh-001',
@@ -46,12 +47,12 @@ const normal = row({
 })
 
 describe('buildPlan — produk paket', () => {
-  it('baris per isi dikelompokkan per sku_produk; jumlah_isi kosong = 1; berat tak wajib', () => {
+  it('baris per isi dikelompokkan per sku_produk; jumlah_isi kosong = 1; berat = berat_gram paket', () => {
     const { products, issues, notes } = buildPlan([HEADER, paketHead, row({ sku_produk: 'PKT-A', sku_isi: 'PPK-010-250' })])
     expect(issues).toEqual([])
     expect(notes).toEqual([])
     expect(products).toHaveLength(1)
-    expect(products[0]).toMatchObject({ sku: 'PKT-A', category: 'paket', price: 40000, originalPrice: 50000, variants: [], rows: [2, 3] })
+    expect(products[0]).toMatchObject({ sku: 'PKT-A', category: 'paket', berat: 250, price: 40000, originalPrice: 50000, variants: [], rows: [2, 3] })
     expect(products[0].paket).toEqual([
       { sku: 'BNH-001', quantity: 2, row: 2 },
       { sku: 'PPK-010-250', quantity: 1, row: 3 },
@@ -63,25 +64,20 @@ describe('buildPlan — produk paket', () => {
     expect(issues).toEqual([])
     expect(products.map((p) => [p.sku, p.paket?.length ?? 0, p.berat])).toEqual([
       ['BNH-001', 0, 50],
-      ['PKT-A', 1, 0],
+      ['PKT-A', 1, 250],
     ])
     expect(products[0].paket).toBeUndefined()
   })
 
-  it('berkas tanpa kolom berat_gram diterima untuk paket, tapi produk biasa tetap wajib berat', () => {
-    const header = HEADER.filter((c) => c !== 'berat_gram')
-    const pick = (r: string[]) => header.map((c) => r[HEADER.indexOf(c)])
-    const { products, issues } = buildPlan([header, pick(paketHead), pick(normal)])
-    expect(products.map((p) => p.sku)).toEqual(['PKT-A'])
-    expect(issues).toEqual([expect.objectContaining({ sku: 'BNH-001', message: expect.stringContaining('Berat (gram) wajib diisi') })])
-  })
-
-  it('berat_gram pada paket diabaikan dengan catatan', () => {
+  it('paket tanpa berat_gram ditolak — berat 1 paket wajib diisi, tidak dihitung dari isinya', () => {
     const r = [...paketHead]
-    r[HEADER.indexOf('berat_gram')] = '900'
-    const { products, notes } = buildPlan([HEADER, r])
-    expect(products).toHaveLength(1)
-    expect(notes[0]).toMatchObject({ sku: 'PKT-A', message: expect.stringContaining('berat_gram diabaikan') })
+    r[HEADER.indexOf('berat_gram')] = ''
+    const { products, issues, notes } = buildPlan([HEADER, r])
+    expect(products).toEqual([])
+    expect(notes).toEqual([])
+    expect(issues).toEqual([
+      expect.objectContaining({ sku: 'PKT-A', message: expect.stringContaining('berat 1 paket utuh') }),
+    ])
   })
 
   it('sku_isi ganda di satu paket → kesalahan, paket tidak masuk rencana', () => {
@@ -162,44 +158,51 @@ const lookup = (sku: string) => db[sku]
 const it1 = (sku: string, quantity = 1, r = 2) => ({ sku, quantity, row: r })
 
 describe('resolvePaketItems', () => {
-  it('produk tanpa varian + SKU varian → isi lengkap, berat = Σ berat × jumlah', () => {
+  it('produk tanpa varian + SKU varian → isi lengkap, jumlah berat isi = Σ berat × jumlah (pembanding)', () => {
     const r = resolvePaketItems('PKT-A', [it1('BNH-001', 2), it1('PPK-010-250', 2, 3)], lookup)
     expect(r.issues).toEqual([])
     expect(r.items).toEqual([
       { sku: 'BNH-001', productSku: 'BNH-001', quantity: 2, berat: 50, source: 'database' },
       { sku: 'PPK-010-250', productSku: 'PPK-010', variantSku: 'PPK-010-250', quantity: 2, berat: 780, source: 'database' },
     ])
-    expect(r.berat).toBe(1660)
-    expect(formatBerat(r.berat!)).toBe('1,66 kg')
+    expect(r.beratIsi).toBe(1660)
+    expect(formatBerat(r.beratIsi!)).toBe('1,66 kg')
   })
 
-  it('isi tak dikenal / paket / produk bervarian lewat SKU produk / tanpa berat / bermasalah → kesalahan', () => {
+  it('isi tak dikenal / paket / produk bervarian lewat SKU produk / bermasalah → kesalahan', () => {
     const cases: [string, string][] = [
       ['TIDAK-ADA', 'tidak ditemukan'],
       ['PKT-LAMA', 'paket tidak boleh berisi paket lain'],
       ['PPK-010', 'pilih SKU varian (PPK-010-250, PPK-010-500)'],
-      ['TANPA-BERAT', 'belum diisi'],
       ['BARU-RUSAK', 'bermasalah di spreadsheet ini'],
     ]
     for (const [sku, msg] of cases) {
       const r = resolvePaketItems('PKT-A', [it1('BNH-001'), it1(sku, 1, 3)], lookup)
       expect(r.items).toEqual([])
-      expect(r.berat).toBeNull()
+      expect(r.beratIsi).toBeNull()
       expect(r.issues).toEqual([expect.objectContaining({ row: 3, sku: 'PKT-A', message: expect.stringContaining(msg) })])
     }
+  })
+
+  it('isi tanpa berat TIDAK menggagalkan paket (berat paket diisi sendiri) — pembandingnya kosong', () => {
+    const r = resolvePaketItems('PKT-A', [it1('BNH-001'), it1('TANPA-BERAT', 1, 3)], lookup)
+    expect(r.issues).toEqual([])
+    expect(r.items).toHaveLength(2)
+    expect(r.beratIsi).toBeNull()
   })
 
   it('produk baru dari spreadsheet yang sama boleh menjadi isi', () => {
     const file: SkuInfo = { productSku: 'BNH-099', berat: 25, variantSkus: [], isPaket: false, source: 'spreadsheet' }
     const r = resolvePaketItems('PKT-A', [it1('BNH-099', 4)], (s) => (s === 'BNH-099' ? file : undefined))
-    expect(r.berat).toBe(100)
+    expect(r.beratIsi).toBe(100)
     expect(r.items[0].source).toBe('spreadsheet')
   })
 })
 
 describe('paketBerat & formatBerat', () => {
-  it('menjumlahkan berat × jumlah', () => {
+  it('menjumlahkan berat × jumlah; ada isi tanpa berat → null', () => {
     expect(paketBerat([{ berat: 250, quantity: 3 }, { berat: 50, quantity: 1 }])).toBe(800)
+    expect(paketBerat([{ berat: 250, quantity: 3 }, { berat: null, quantity: 1 }])).toBeNull()
     expect(formatBerat(800)).toBe('800 g')
     expect(formatBerat(1500)).toBe('1,5 kg')
   })
@@ -242,25 +245,29 @@ describe('planIsiPaket', () => {
     ['PKT-V', target('PKT-V', { variantCount: 2 })],
     ['PKT-ISI', target('PKT-ISI', { usedInPaket: ['PKT-BESAR'] })],
     ['BNH-001', target('BNH-001')],
+    ['PKT-NOBERAT', target('PKT-NOBERAT', { berat: null })],
   ])
 
-  it('produk ada & bersih → isi diganti, berat dihitung ulang; target bermasalah ditolak', () => {
+  it('produk ada & bersih → isi diganti, berat paket tetap (pembanding saja); target bermasalah ditolak', () => {
     const { updates, issues } = planIsiPaket(
       [
         { sku: 'PKT-X', items: [it1('BNH-001', 2), it1('PPK-010-250', 1, 3)], rows: [2, 3] },
         { sku: 'PKT-V', items: [it1('BNH-001')], rows: [4] },
         { sku: 'PKT-ISI', items: [it1('BNH-001')], rows: [5] },
         { sku: 'PKT-NONE', items: [it1('BNH-001')], rows: [6] },
+        { sku: 'PKT-NOBERAT', items: [it1('BNH-001')], rows: [7] },
       ],
       targets,
       lookup,
     )
     expect(updates).toHaveLength(1)
-    expect(updates[0]).toMatchObject({ target: { sku: 'PKT-X' }, berat: 880 })
+    expect(updates[0]).toMatchObject({ target: { sku: 'PKT-X', berat: 1000 }, beratIsi: 880 })
+    expect(updates[0]).not.toHaveProperty('berat')
     const text = issues.map((i) => `${i.sku}: ${i.message}`).join(' | ')
     expect(text).toContain('PKT-V: Produk PKT-V punya 2 varian')
     expect(text).toContain('PKT-ISI: Produk PKT-ISI dipakai sebagai isi paket PKT-BESAR')
     expect(text).toContain('PKT-NONE: Produk PKT-NONE tidak ada di database')
+    expect(text).toContain('PKT-NOBERAT: Berat produk PKT-NOBERAT belum diisi')
   })
 
   it('produk yang dijadikan paket di berkas yang sama tak boleh menjadi isi paket lain', () => {

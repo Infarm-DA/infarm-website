@@ -71,7 +71,7 @@ type Product = {
   images?: string[] // galeri foto (maks MAX_PRODUCT_IMAGES)
   archived: boolean // true = disembunyikan dari ecommerce, tetap ada di OMS
   createdAt?: string // ISO date dari DB; bila kosong, baris tersaring keluar saat filter tanggal aktif
-  isPaket?: boolean // produk paket: stok turunan dari isinya, berat dihitung dari isinya
+  isPaket?: boolean // produk paket: stok turunan dari isinya, berat 1 paket diisi admin
   paketItems?: PaketItem[]
   khususPaket?: boolean // khusus isi paket: tak tampil & tak dijual satuan (lib/khusus-paket.ts)
 }
@@ -222,7 +222,7 @@ function ProductsContent() {
   // Gudang → Kelola Stok (satu tempat, tercatat di riwayat mutasi), jadi tak ada state stok di sini.
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
-  // Isi paket di modal edit. null = produk satuan; array = produk paket (stok & berat dari isinya).
+  // Isi paket di modal edit. null = produk satuan; array = produk paket (stok dari isinya).
   const [editPaket, setEditPaket] = useState<PaketDraftItem[] | null>(null)
   const [editPaketStatus, setEditPaketStatus] = useState<PaketComposerStatus>({ error: null, stock: 0 })
 
@@ -626,8 +626,8 @@ function ProductsContent() {
       price: tanpaHarga ? undefined : validatePrice(form.price),
       originalPrice: tanpaHarga ? undefined : validateOriginalPrice(form.originalPrice, form.price),
       minOrderQty: validateMinOrderQty(form.minOrderQty),
-      // Produk paket: berat dihitung dari isinya, tak diketik.
-      berat: editPaket ? undefined : validateBerat(form.berat),
+      // Wajib juga untuk paket: berat 1 paket utuh diisi admin, tidak dihitung dari isinya.
+      berat: validateBerat(form.berat),
       description: form.khususPaket && form.description.trim() === '' ? undefined : validateDescription(form.description),
       images: form.khususPaket ? undefined : validateImages(form.images.length),
     }
@@ -751,8 +751,8 @@ function ProductsContent() {
           // (satu-satunya jalur = POST /api/warehouses/stock/set dari halaman Kelola Stok).
           // Tanpa field itu, /api/products/update membiarkan stok apa adanya.
           minOrderQty: Number(form.minOrderQty) || 1,
-          // Produk paket: isi dikirim, berat TIDAK (server menghitungnya dari isi).
-          ...(editPaket ? { paketItems: paketDraftToPayload(editPaket) } : { berat: Number(form.berat) }),
+          berat: Number(form.berat),
+          ...(editPaket ? { paketItems: paketDraftToPayload(editPaket) } : {}),
           description: form.description.trim(),
           imageUrl: form.images[0],
           images: form.images,
@@ -1253,7 +1253,7 @@ function ProductsContent() {
                           )}
                           {product.khususPaket && (
                             <span
-                              title="Khusus isi paket — tidak tampil & tidak dijual satuan di toko; stok & berat tetap dihitung untuk paket"
+                              title="Khusus isi paket — tidak tampil & tidak dijual satuan di toko; stoknya tetap dihitung untuk paket"
                               className="mr-1 mt-1 inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700"
                             >
                               Khusus Isi Paket
@@ -1268,7 +1268,9 @@ function ProductsContent() {
                       </div>
                     </td>
                     <td className={`px-3 py-4 font-mono text-xs text-gray-500 ${product.archived ? 'opacity-60' : ''}`}>
-                      <span title={product.sku} className="block truncate">{product.sku}</span>
+                      {/* SKU dibungkus ke bawah, bukan dipotong "…": SKU panjang (mis. POT-SETBASKOM-TTP)
+                          harus terbaca utuh untuk dicocokkan dengan spreadsheet tim sales. */}
+                      <span className="block break-words">{product.sku}</span>
                     </td>
                     <td className={`px-3 py-4 ${product.archived ? 'opacity-60' : ''}`}>
                       <span
@@ -1569,19 +1571,19 @@ function ProductsContent() {
                   : <p className="mt-1 text-xs text-gray-400">1 = pembeli boleh beli satuan.</p>}
               </EditField>
               {/* Berat — dasar perhitungan ongkir. Produk lama masih kosong sampai admin mengisinya.
-                  Produk paket: berat dihitung dari isinya (lihat bagian Isi Paket). */}
-              {!editPaket && (
-              <EditField label="Berat (gram)">
+                  Produk paket: berat 1 paket utuh (termasuk kemasan & barang tanpa SKU), diisi
+                  admin; jumlah berat isinya tampil sebagai pembanding di bagian Isi Paket. */}
+              <EditField label={editPaket ? 'Berat 1 Paket (gram)' : 'Berat (gram)'}>
                 <input type="text" inputMode="numeric" value={form.berat} onChange={(e) => { const d = e.target.value.replace(/\D/g, ''); setForm({ ...form, berat: d === '' ? '' : Number(d) }) }} placeholder="Contoh: 500" className={modalInput(!!editErrors.berat)} aria-invalid={!!editErrors.berat} />
                 {editErrors.berat
                   ? <p className="mt-1 text-xs font-medium text-red-600">{editErrors.berat}</p>
                   : <p className="mt-1 text-xs text-gray-400">
-                      {typeof form.berat === 'number' && form.berat >= WEIGHT_GRAM_MIN
-                        ? `Ongkir dihitung dari ${formatWeight(form.berat)} per pcs.`
-                        : 'Berat 1 pcs. Dipakai menghitung ongkir.'}
-                    </p>}
-              </EditField>
-              )}
+                      {editPaket
+                        ? 'Berat 1 paket utuh, termasuk kemasan. Dipakai menghitung ongkir. Pembanding: jumlah berat isi di bawah.'
+                        : typeof form.berat === 'number' && form.berat >= WEIGHT_GRAM_MIN
+                          ? `Ongkir dihitung dari ${formatWeight(form.berat)} per pcs.`
+                          : 'Berat 1 pcs. Dipakai menghitung ongkir.'}
+                    </p>}              </EditField>
             </div>
 
             {/* Jenis produk & isi paket. Produk satuan bisa dijadikan paket (bila tak bervarian);
@@ -1618,7 +1620,7 @@ function ProductsContent() {
                   </label>
                   <p className="mt-1 text-xs text-gray-400">
                     {form.khususPaket
-                      ? 'Stok & berat tetap dihitung untuk paket. Harga, deskripsi, dan foto boleh kosong.'
+                      ? 'Stoknya tetap dihitung untuk paket. Harga, deskripsi, dan foto boleh kosong.'
                       : editTarget.khususPaket
                         ? 'Centang dilepas: produk akan TAYANG satuan setelah disimpan — harga jual, deskripsi, dan berat wajib lengkap.'
                         : 'Centang bila produk ini hanya dipakai sebagai isi paket.'}

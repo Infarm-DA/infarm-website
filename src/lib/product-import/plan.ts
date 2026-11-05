@@ -16,7 +16,8 @@
 // - Harga produk bervarian = harga_jual varian utama (kolom varian_utama "ya"; kosong → varian
 //   pertama), sama dengan yang dilakukan OMS.
 // - Produk PAKET: satu baris per isi paket (kolom sku_isi + jumlah_isi) dengan sku_produk yang sama;
-//   tanpa kolom varian dan tanpa berat (dihitung dari isinya). Aturannya di lib/product-import/paket.ts.
+//   tanpa kolom varian. berat_gram WAJIB = berat 1 paket utuh (tidak dihitung dari isinya).
+//   Aturannya di lib/product-import/paket.ts.
 // - Stok TIDAK ada di spreadsheet: semua produk masuk dengan stok 0 dan diisi tim gudang lewat
 //   OMS → Kelola Stok Gudang (keputusan pemilik 2026-10-14).
 //
@@ -66,8 +67,8 @@ export const IMPORT_COLUMNS = [
 ] as const
 type Column = (typeof IMPORT_COLUMNS)[number]
 
-// berat_gram TIDAK wajib di baris judul: berkas yang isinya hanya produk paket (beratnya dihitung)
-// tak perlu kolom itu. Produk biasa tanpa berat tetap ditolak per baris ("Berat (gram) wajib diisi").
+// berat_gram tidak wajib di baris judul, tapi setiap produk (termasuk paket) tanpa berat ditolak
+// per baris ("Berat (gram) wajib diisi") — pesannya lebih jelas daripada penolakan seluruh berkas.
 const REQUIRED_COLUMNS: Column[] = ['sku_produk', 'nama_produk', 'kategori', 'deskripsi', 'harga_jual']
 // Berkas yang memakai kolom khusus_paket boleh hanya berisi sku_produk + berat_gram untuk produk
 // khusus isi paket; produk biasa di berkas yang sama tetap ditolak PER BARIS bila nama/harga/dst kosong.
@@ -100,11 +101,10 @@ export type PlannedProduct = {
   price: number // harga jual (= promo_price)
   originalPrice?: number // harga coret, bila diisi
   variants: PlannedVariant[]
-  // Produk PAKET: isinya (belum dicocokkan ke database). `berat` paket = 0 di rencana ini dan
-  // dihitung skrip dari berat isinya (lib/product-import/paket.ts → resolvePaketItems).
+  // Produk PAKET: isinya (belum dicocokkan ke database). `berat` = berat 1 paket dari berat_gram.
   paket?: PlannedPaketItem[]
   // Produk KHUSUS ISI PAKET (kolom khusus_paket = ya): tak dijual satuan & tak tampil di toko, tapi
-  // stok & beratnya dihitung untuk paket. Harga/deskripsi boleh kosong (harga 0), nama → SKU,
+  // stoknya dihitung untuk paket. Harga/deskripsi boleh kosong (harga 0), nama → SKU,
   // kategori → ditebak dari awalan SKU. Lihat lib/khusus-paket.ts.
   khususPaket?: boolean
   rows: number[]
@@ -290,22 +290,21 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
     const descErr = khususPaket && description === '' ? undefined : validateDescription(description)
     if (descErr) fail(descErr + '.')
 
-    // Produk paket = ada baris yang mengisi sku_isi. Beratnya dihitung dari isi, bukan dari kolom.
+    // Produk paket = ada baris yang mengisi sku_isi. Beratnya tetap dari kolom berat_gram (berat
+    // 1 paket utuh), sama seperti produk biasa — tidak dihitung dari isinya.
     const isPaket = group.some((r) => r.get('sku_isi') !== '')
     if (khususPaket && isPaket) fail('Produk khusus isi paket tidak boleh berupa paket (kosongkan sku_isi).')
     if (khususPaket && group.some((r) => r.get('nama_varian') !== '' || r.get('sku_varian') !== '')) {
       fail('Produk khusus isi paket tidak boleh bervarian.')
     }
-    let berat: number | null = 0
-    if (isPaket) {
-      if (group.some((r) => r.get('berat_gram') !== '')) {
-        notes.push({ row: first.row, sku, message: 'berat_gram diabaikan untuk produk paket — beratnya dihitung dari berat isi × jumlah.' })
-      }
-    } else {
-      berat = parseWholeNumber(first.get('berat_gram'))
-      const beratErr = berat === null ? 'Berat (gram) wajib diisi angka bulat' : validateBerat(berat)
-      if (beratErr) fail(beratErr + '.')
-    }
+    const berat = parseWholeNumber(first.get('berat_gram'))
+    const beratErr =
+      berat === null
+        ? isPaket
+          ? 'Berat (gram) wajib diisi angka bulat — berat 1 paket utuh, termasuk kemasan'
+          : 'Berat (gram) wajib diisi angka bulat'
+        : validateBerat(berat)
+    if (beratErr) fail(beratErr + '.')
 
     const minRaw = first.get('min_beli')
     const minOrderQty = minRaw === '' ? 1 : parseWholeNumber(minRaw)

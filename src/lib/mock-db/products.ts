@@ -20,9 +20,8 @@ import {
 } from '@/lib/warehouse'
 import { isMissingFunction } from '@/lib/mock-db/warehouses'
 import { getVariantsByIds } from '@/lib/mock-db/variants'
-import { readPaketIdsUsingComponent, readPaketItems, replacePaketItems } from '@/lib/mock-db/paket'
+import { readPaketItems, replacePaketItems } from '@/lib/mock-db/paket'
 import {
-  bundleWeight,
   deriveBundleStock,
   orderItemsToStockItems,
   type PaketItem,
@@ -333,10 +332,10 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
   const original =
     input.originalPrice !== undefined && input.originalPrice > promo ? input.originalPrice : promo
 
-  // Produk paket: tanpa stok sendiri (0, tak pernah dibaca) dan berat DIHITUNG dari isinya —
-  // berat & stok kiriman form diabaikan.
+  // Produk paket: tanpa stok sendiri (0, tak pernah dibaca). Beratnya DIISI admin (berat 1 paket
+  // utuh, termasuk kemasan & barang tanpa SKU) — sejak 4 Nov 2026 tidak lagi dihitung dari isinya.
   const paketItems = input.paketItems && input.paketItems.length > 0 ? input.paketItems : undefined
-  const berat = paketItems ? await computePaketBerat(paketItems) : clampBeratGram(input.berat)
+  const berat = clampBeratGram(input.berat)
 
   const row: Record<string, unknown> = {
     name: input.name,
@@ -396,40 +395,6 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
   return saved
 }
 
-// === Produk paket ===
-
-// Berat paket (gram, siap-tulis) dari berat isinya saat ini. null bila ada isi yang beratnya belum
-// diisi — paket tampil "berat belum diisi" di OMS sampai komponennya dilengkapi.
-export async function computePaketBerat(items: PaketItem[]): Promise<number | null> {
-  const ids = [...new Set(items.map((i) => i.productId))]
-  if (ids.length === 0) return null
-  const supabase = createAdminClient()
-  const { data, error } = await supabase.from('products').select('id, berat').in('id', ids)
-  if (error) {
-    console.error('Gagal membaca berat isi paket:', error.message)
-    return null
-  }
-  const beratById = new Map(
-    ((data as { id: string; berat: number | null }[] | null) ?? []).map((r) => [r.id, r.berat ?? undefined]),
-  )
-  return clampBeratGram(bundleWeight(items, (id) => beratById.get(id)))
-}
-
-// Menghitung ulang & menyimpan berat setiap paket yang memakai produk ini — dipanggil setelah
-// berat sebuah produk diubah. Mengembalikan id paket yang beratnya ditulis ulang.
-export async function recomputePaketBeratUsing(productId: string): Promise<string[]> {
-  const paketIds = await readPaketIdsUsingComponent(productId)
-  if (paketIds.length === 0) return []
-  const paketMap = await readPaketItems(paketIds)
-  const supabase = createAdminClient()
-  for (const [paketId, items] of paketMap) {
-    const berat = await computePaketBerat(items)
-    const { error } = await supabase.from('products').update({ berat }).eq('id', paketId)
-    if (error) console.error(`Gagal memperbarui berat paket ${paketId}:`, error.message)
-  }
-  return [...paketMap.keys()]
-}
-
 // === Ubah ===
 
 // Memperbarui sebagian field produk berdasarkan id. null bila produk tidak ditemukan.
@@ -454,21 +419,16 @@ export async function updateProduct(
   if (patch.minOrderQty !== undefined) {
     dbPatch.min_order_qty = Math.max(1, Math.floor(patch.minOrderQty))
   }
-  // Produk paket: isi baru (bila dikirim) ditulis lebih dulu; stok tak pernah ditulis dan berat
-  // selalu dihitung dari isinya — nilai stok/berat kiriman form diabaikan. Isi kosong tak berarti
-  // apa-apa di sini (route menolaknya): paket tak bisa diubah kembali menjadi produk biasa lewat PATCH.
+  // Produk paket: isi baru (bila dikirim) ditulis lebih dulu; stok tak pernah ditulis. Isi kosong tak
+  // berarti apa-apa di sini (route menolaknya): paket tak bisa diubah kembali menjadi produk biasa lewat PATCH.
   const currentPaket = (await readPaketItems([id])).get(id)
   const newPaketItems = patch.paketItems && patch.paketItems.length > 0 ? patch.paketItems : undefined
   const paketItems = newPaketItems ?? currentPaket
   if (newPaketItems) await replacePaketItems(id, newPaketItems)
 
-  // Berat (gram). Nilai tak valid → null = kembali ke status "belum diisi", bukan menyimpan
-  // angka yang melanggar CHECK dan menggagalkan seluruh update.
-  if (paketItems) {
-    if (newPaketItems || patch.berat !== undefined) dbPatch.berat = await computePaketBerat(paketItems)
-  } else if (patch.berat !== undefined) {
-    dbPatch.berat = clampBeratGram(patch.berat)
-  }
+  // Berat (gram) — produk satuan maupun paket: nilai yang diisi admin. Mengubah isi paket TIDAK
+  // mengubah beratnya. Nilai tak valid → null = "belum diisi", bukan angka yang melanggar CHECK.
+  if (patch.berat !== undefined) dbPatch.berat = clampBeratGram(patch.berat)
   // Galeri: upload data-URL → URL Storage, simpan array + sinkronkan foto utama ke foto pertama
   if (patch.images !== undefined) {
     const gallery = await uploadGallery(sanitizeGallery(patch.images))

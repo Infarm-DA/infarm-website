@@ -69,8 +69,8 @@ export default function UploadProductPage() {
   const [berat, setBerat] = useState<number | ''>('')
   const [description, setDescription] = useState('')
 
-  // Jenis produk. 'paket' = produk paket (bundle): tanpa stok & berat sendiri — keduanya dihitung
-  // dari isinya (lib/paket.ts). Isi paket disusun lewat PaketComposer.
+  // Jenis produk. 'paket' = produk paket (bundle): tanpa stok sendiri — dihitung dari isinya
+  // (lib/paket.ts); berat 1 paket diisi admin. Isi paket disusun lewat PaketComposer.
   const [jenis, setJenis] = useState<'satuan' | 'paket'>('satuan')
   const [paketItems, setPaketItems] = useState<PaketDraftItem[]>([])
   const [paketStatus, setPaketStatus] = useState<PaketComposerStatus>({ error: null, stock: 0 })
@@ -304,7 +304,8 @@ export default function UploadProductPage() {
           category,
           price: Number(price) || 0,
           originalPrice: originalPrice === '' ? undefined : Number(originalPrice),
-          // Produk paket: stok & berat TIDAK dikirim (turunan/dihitung server dari isinya).
+          // Produk paket: stok TIDAK dikirim (turunan dari isinya); berat 1 paket tetap dikirim.
+          berat: Number(berat),
           ...(isPaket
             ? { paketItems: paketDraftToPayload(paketItems) }
             : {
@@ -317,7 +318,6 @@ export default function UploadProductPage() {
                         stok: stok === '' ? 0 : stok,
                       }))
                     : undefined,
-                berat: Number(berat),
               }),
           minOrderQty: Number(minOrderQty) || 1,
           description: description.trim(),
@@ -403,7 +403,7 @@ export default function UploadProductPage() {
               </div>
               {isPaket && (
                 <p className="mt-2 text-xs text-gray-500">
-                  Produk paket berisi produk lain yang sudah ada. Stok & beratnya dihitung otomatis dari isinya.
+                  Produk paket berisi produk lain yang sudah ada. Stoknya dihitung otomatis dari isinya; berat 1 paket diisi sendiri.
                 </p>
               )}
 
@@ -582,8 +582,8 @@ export default function UploadProductPage() {
 
                 {/* Berat satuan — DASAR PERHITUNGAN ONGKIR, bukan sekadar info katalog.
                     Disimpan gram, dikonversi ke kilogram saat cek ongkir (lib/shipping-weight.ts). */}
-                <div id="pf-berat" className={isPaket ? 'hidden' : undefined}>
-                  <Field label="Berat (gram)">
+                <div id="pf-berat">
+                  <Field label={isPaket ? 'Berat 1 Paket (gram)' : 'Berat (gram)'}>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -596,11 +596,12 @@ export default function UploadProductPage() {
                     />
                   </Field>
                   <p className="mt-1 text-xs text-gray-400">
-                    {typeof berat === 'number' && berat >= WEIGHT_GRAM_MIN
-                      ? `Dipakai menghitung ongkir: ${formatWeight(berat)} per pcs.`
-                      : 'Berat 1 pcs dalam gram. Dipakai menghitung ongkir — isi seakurat mungkin.'}
-                  </p>
-                  <FieldError message={shownError('berat')} />
+                    {isPaket
+                      ? 'Berat 1 paket utuh dalam gram, termasuk kemasan. Dipakai menghitung ongkir. Pembanding: jumlah berat isi di bagian Isi Paket.'
+                      : typeof berat === 'number' && berat >= WEIGHT_GRAM_MIN
+                        ? `Dipakai menghitung ongkir: ${formatWeight(berat)} per pcs.`
+                        : 'Berat 1 pcs dalam gram. Dipakai menghitung ongkir — isi seakurat mungkin.'}
+                  </p>                  <FieldError message={shownError('berat')} />
                 </div>
               </div>
 
@@ -764,12 +765,11 @@ export default function UploadProductPage() {
 
 // === Sub-komponen & Helper ===
 
-// Produk paket tak punya stok & berat sendiri — error kedua field itu tak berlaku.
+// Produk paket tak punya stok sendiri — error field itu tak berlaku. Berat tetap wajib (berat 1 paket).
 function withoutPaketFields(errors: ProductFieldErrors, isPaket: boolean): ProductFieldErrors {
   if (!isPaket) return errors
   const rest = { ...errors }
   delete rest.stock
-  delete rest.berat
   return rest
 }
 

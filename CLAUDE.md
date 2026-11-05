@@ -416,7 +416,10 @@ src/
 #   foto dikenali dari folder per SKU ("SKU/… - Slide N.png", "… SN.png") atau nama berkas; >12 → 12 pertama (MAX_PRODUCT_IMAGES = 12).
 #   Kolom opsional khusus_paket=ya → produk KHUSUS ISI PAKET (cukup SKU + berat; tak diarsipkan).
 #
-# KHUSUS ISI PAKET (products.khusus_paket, 3 Nov 2026): tak tampil & tak dijual satuan, stok/berat tetap
+# BERAT PAKET (4 Nov 2026): diisi admin/tim sales (berat 1 paket utuh, termasuk kemasan), TIDAK dihitung
+#   dari isinya — jangan menghidupkan lagi perhitungan Σ berat isi; itu hanya pembanding di OMS/laporan.
+#
+# KHUSUS ISI PAKET (products.khusus_paket, 3 Nov 2026): tak tampil & tak dijual satuan, stoknya tetap
 #   dihitung paket — BEDA dengan archived (isi arsip = stok 0). Visibilitas toko WAJIB lewat
 #   tampilDiToko()/bisaDibeliSatuan() di src/lib/khusus-paket.ts; jangan menulis `!p.archived` baru di
 #   storefront. Rincian di docs/produk-paket.md.

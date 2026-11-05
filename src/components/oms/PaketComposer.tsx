@@ -4,9 +4,11 @@
 // Penyusun isi PRODUK PAKET (bundle) — dipakai form Upload Produk dan modal Edit Produk OMS.
 //
 // Admin mencari produk yang sudah ada, memilih varian bila produknya bervarian, lalu mengisi jumlah
-// per paket. Stok & berat paket TIDAK diketik: keduanya dihitung di sini dengan fungsi yang sama
-// dengan server (lib/paket.ts) supaya admin langsung melihat "stok paket N, dibatasi oleh SKU X".
-// Server tetap menghitung ulang & memvalidasi — layar ini bukan sumber kebenaran.
+// per paket. Stok paket TIDAK diketik: dihitung di sini dengan fungsi yang sama dengan server
+// (lib/paket.ts) supaya admin langsung melihat "stok paket N, dibatasi oleh SKU X". Server tetap
+// menghitung ulang & memvalidasi — layar ini bukan sumber kebenaran.
+// Jumlah berat isi hanya PEMBANDING untuk kolom "Berat 1 Paket" yang diisi admin (sejak 4 Nov 2026
+// berat paket tidak lagi dihitung dari isinya: kemasan & barang tanpa SKU ikut menambah berat).
 
 import { useEffect, useMemo, useState } from 'react'
 import { Search, Trash2 } from 'lucide-react'
@@ -300,7 +302,7 @@ export default function PaketComposer({
           )}
         </div>
         <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
-          <p className="text-xs text-gray-500">Berat paket (otomatis)</p>
+          <p className="text-xs text-gray-500">Jumlah berat isi (pembanding)</p>
           <p className="mt-0.5 text-lg font-bold tabular-nums text-gray-800">
             {status.berat !== undefined ? formatWeight(status.berat) : '—'}
           </p>

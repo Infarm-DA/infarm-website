@@ -23,7 +23,7 @@
 // melewati Next.js (kasus 27 Okt 2026: foto Labu Air tampil di katalog, detail masih logo).
 //
 // Produk PAKET (bundle) ikut diimpor dari spreadsheet yang sama: satu baris per isi paket (kolom
-// sku_isi + jumlah_isi), tanpa varian, tanpa baris stok gudang, berat = Σ berat isi × jumlah —
+// sku_isi + jumlah_isi), tanpa varian, tanpa baris stok gudang, berat = berat_gram (1 paket utuh) —
 // lib/product-import/paket.ts. Butuh tabel product_paket_items (migration 20261027120000, PR #117).
 //
 // Foto boleh menyusul: produk tanpa foto disimpan dengan logo Infarm sebagai foto, lalu fotonya
@@ -285,8 +285,14 @@ function paketItemLines(items: ResolvedPaketItem[]): string[] {
   return items.map((i) => {
     const what = i.variantSku ? `varian dari ${i.productSku}` : 'produk'
     const from = i.source === 'spreadsheet' ? ', baru dari spreadsheet ini' : ''
-    return `      · ${i.sku} ×${i.quantity} (${what}, ${formatBerat(i.berat)}/pcs${from})`
+    const berat = i.berat ? `${formatBerat(i.berat)}/pcs` : 'berat belum diisi'
+    return `      · ${i.sku} ×${i.quantity} (${what}, ${berat}${from})`
   })
+}
+
+// "; jumlah berat isi 1,2 kg" — pembanding untuk berat paket isian tim sales (bukan beratnya).
+function pembandingBerat(beratIsi: number | null): string {
+  return beratIsi ? `; jumlah berat isi ${formatBerat(beratIsi)}` : ''
 }
 
 function mb(n: number): string {
@@ -488,8 +494,9 @@ async function main() {
   }
 
   // 3b. Isi produk paket: dicocokkan dengan database, lalu dengan produk non-paket di spreadsheet
-  // yang sama (disimpan lebih dulu pada jalankan ini). Berat paket dihitung di sini.
-  const paketResolved = new Map<string, { items: ResolvedPaketItem[]; berat: number }>()
+  // yang sama (disimpan lebih dulu pada jalankan ini). Berat paket = berat_gram di spreadsheet;
+  // jumlah berat isi hanya pembanding di laporan.
+  const paketResolved = new Map<string, { items: ResolvedPaketItem[]; beratIsi: number | null }>()
   let componentIds = new Map<string, ComponentIds>()
   const pakets = products.filter((p) => p.paket)
   if (pakets.length > 0) {
@@ -531,7 +538,7 @@ async function main() {
       if (blocked.has(p.sku)) continue
       const r = resolvePaketItems(p.sku, p.paket!, (sku) => dbInfo.get(sku) ?? fileInfo.get(sku))
       if (r.issues.length > 0) r.issues.forEach(block)
-      else paketResolved.set(p.sku, { items: r.items, berat: r.berat! })
+      else paketResolved.set(p.sku, { items: r.items, beratIsi: r.beratIsi })
     }
   }
 
@@ -553,7 +560,7 @@ async function main() {
     const foto = n > 0 ? `${n} foto` : 'belum ada foto → logo Infarm'
     const pk = paketResolved.get(p.sku)
     if (pk) {
-      say(`  ✓ ${p.sku} — ${p.name} (paket: ${pk.items.length} isi, berat ${formatBerat(pk.berat)}, ${foto})`)
+      say(`  ✓ ${p.sku} — ${p.name} (paket: ${pk.items.length} isi, berat ${formatBerat(p.berat)}${pembandingBerat(pk.beratIsi)}, ${foto})`)
       paketItemLines(pk.items).forEach((l) => say(l))
       continue
     }
@@ -620,7 +627,6 @@ async function main() {
       const pk = paketResolved.get(p.sku)
       if (pk) {
         paket = {
-          berat: pk.berat,
           rows: pk.items.map((i) => {
             const ids = componentIds.get(i.sku)
             if (!ids) throw new Error(`isi ${i.sku} belum tersimpan (gagal di atas), paket tidak disimpan`)
@@ -815,7 +821,7 @@ function pickSheet(entries: Entry[]): Entry | null {
 // === Mode --isi-paket-saja ===
 // Menjadikan produk yang SUDAH ada sebagai paket (mis. ±14 SKU bundle batch 2 yang terimpor sebagai
 // produk biasa). Spreadsheet: sku_produk | sku_isi | jumlah_isi, satu baris per isi. Per produk:
-// isi paket lamanya DIGANTI seluruhnya dan beratnya dihitung ulang. Harga, foto, status tampil, dan
+// isi paket lamanya DIGANTI seluruhnya; beratnya TIDAK diubah. Harga, foto, status tampil, dan
 // baris stok gudang lamanya tidak disentuh (aplikasi mengabaikan stok sendiri milik paket).
 async function isiPaketOnly(supabase: Supabase) {
   say(`Isi paket — ${new Date().toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })} WIB`)
@@ -859,8 +865,8 @@ async function isiPaketOnly(supabase: Supabase) {
   for (const u of updates) {
     const t = u.target
     const lama = t.currentItems > 0 ? `mengganti ${t.currentItems} isi lama` : 'belum paket'
-    const beratLama = t.berat ? formatBerat(t.berat) : 'kosong'
-    say(`  ✓ ${t.sku} — ${t.name} (paket: ${u.items.length} isi, ${lama}, berat ${beratLama} → ${formatBerat(u.berat)})`)
+    // Berat paket TIDAK diubah: tetap isian tim sales (berat 1 paket utuh).
+    say(`  ✓ ${t.sku} — ${t.name} (paket: ${u.items.length} isi, ${lama}, berat ${formatBerat(t.berat!)} tetap${pembandingBerat(u.beratIsi)})`)
     paketItemLines(u.items).forEach((l) => say(l))
   }
   if (problems.length > 0) {
@@ -889,9 +895,9 @@ async function isiPaketOnly(supabase: Supabase) {
   let saved = 0
   for (const u of updates) {
     try {
-      await replacePaketItems(supabase, u.target.id, u.items, u.berat, componentIds)
+      await replacePaketItems(supabase, u.target.id, u.items, componentIds)
       saved++
-      say(`  ✓ tersimpan ${u.target.sku} (${u.items.length} isi, berat ${formatBerat(u.berat)})`)
+      say(`  ✓ tersimpan ${u.target.sku} (${u.items.length} isi)`)
     } catch (err) {
       say(`  ✗ gagal ${u.target.sku}: ${(err as Error).message}`)
     }
@@ -934,13 +940,12 @@ async function loadIsiPaketTargets(supabase: Supabase, skus: string[]): Promise<
   return out
 }
 
-// Mengganti isi paket satu produk + berat-nya. Tanpa transaksi (PostgREST): bila langkah mana pun
-// gagal, isi lama dipulihkan dan berat lama tidak diubah.
+// Mengganti isi paket satu produk. Berat paketnya TIDAK disentuh (isian tim sales). Tanpa transaksi
+// (PostgREST): bila penyimpanan isi baru gagal, isi lama dipulihkan.
 async function replacePaketItems(
   supabase: Supabase,
   paketId: string,
   items: ResolvedPaketItem[],
-  berat: number,
   ids: Map<string, ComponentIds>,
 ) {
   const rows = items.map((i) => {
@@ -966,11 +971,6 @@ async function replacePaketItems(
   if (iErr) {
     await restore()
     throw new Error(`simpan isi paket: ${iErr.message} (isi lama dipulihkan)`)
-  }
-  const { error: bErr } = await supabase.from('products').update({ berat } as never).eq('id', paketId)
-  if (bErr) {
-    await restore()
-    throw new Error(`simpan berat: ${bErr.message} (isi lama dipulihkan)`)
   }
 }
 
@@ -1024,9 +1024,9 @@ async function uploadThumbnail(supabase: Supabase, path: string, photo: Buffer, 
 }
 
 type PaketItemRow = { component_product_id: string; component_variant_id: string | null; quantity: number }
-// Produk paket: berat hasil hitung + baris product_paket_items. Paket tak punya varian maupun baris
-// stok gudang (stoknya turunan dari isinya).
-type SavePaket = { berat: number; rows: PaketItemRow[] }
+// Produk paket: baris product_paket_items. Paket tak punya varian maupun baris stok gudang (stoknya
+// turunan dari isinya); beratnya berat_gram di spreadsheet seperti produk biasa.
+type SavePaket = { rows: PaketItemRow[] }
 
 async function saveProduct(
   supabase: Supabase,
@@ -1059,7 +1059,7 @@ async function saveProduct(
         // paket yang memakainya. Toko menyembunyikannya lewat khusus_paket (lib/khusus-paket.ts).
         archived: p.khususPaket ? false : !SHOW,
         min_order_qty: p.minOrderQty,
-        berat: paket ? paket.berat : p.berat,
+        berat: p.berat,
         ...(p.khususPaket ? { khusus_paket: true } : {}),
       } as never)
       .select('id')
