@@ -29,6 +29,7 @@ import {
   getOrderByOrderId,
   readCancelledWithPendingPayment,
   readExpiredPendingInvoices,
+  recordPaymentAfterCancel,
   updatePaymentStatus,
 } from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
@@ -198,14 +199,23 @@ export async function GET(request: Request) {
     const order = await getOrderByOrderId(invoice)
     if (!order || order.paymentStatus !== 'Menunggu') continue
 
-    // Pesanan Midtrans yang dibatalkan bisa saja SUDAH dibayar (mis. dari tab Snap yang masih terbuka,
-    // atau notifikasinya hilang). Menandainya Gagal akan menghapus jejak uang yang nyata — jadi
-    // dilewati dan diteriakkan supaya admin me-refund-nya.
+    // Pesanan Midtrans yang dibatalkan bisa saja SUDAH dibayar (mis. DANA yang tak bisa ditutup, tab
+    // Snap yang masih terbuka, atau notifikasinya hilang). Menandainya Gagal akan menghapus jejak uang
+    // yang nyata — jadi pembayarannya dicatat dan pesanan masuk daftar Pengembalian Dana.
     if (providerOfOrder(order) === 'midtrans') {
       const check = await reconcileBeforeExpire(invoice, order.totalAmount, order.transactionId)
       if (check.action === 'paid') {
-        console.error(`${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — status bayar dibiarkan, perlu refund manual`)
-        skipped.push({ invoice, reason: 'PAID_BUT_CANCELLED' })
+        const tx = check.transaction
+        const recorded = await recordPaymentAfterCancel(invoice, {
+          ...(tx.transactionId ? { transactionId: tx.transactionId } : {}),
+          ...(paymentMethodOf(tx) ? { paymentMethod: paymentMethodOf(tx) } : {}),
+        })
+        console.error(
+          `${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — ` +
+            (recorded === 'error' ? 'gagal dicatat, dicoba lagi besok' : 'masuk daftar Pengembalian Dana'),
+        )
+        if (recorded === 'error') failed++
+        else skipped.push({ invoice, reason: 'PAID_BUT_CANCELLED' })
         continue
       }
       if (check.action === 'skip') {
