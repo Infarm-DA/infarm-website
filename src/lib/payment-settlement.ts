@@ -12,7 +12,12 @@
 
 import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
-import { claimPaidTransition, getOrderByOrderId, fillPaymentMethodIfEmpty } from '@/lib/mock-db/orders'
+import {
+  claimPaidTransition,
+  getOrderByOrderId,
+  fillPaymentMethodIfEmpty,
+  recordPaymentAfterCancel,
+} from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { getComboById } from '@/lib/mock-db/combos'
@@ -38,7 +43,7 @@ export async function handlePaid(
   // setelahnya tanpa menulis apa pun. BUKAN penjaga balapan: dua callback serentak sama-sama lolos
   // dari sini. Yang memutuskan adalah claimPaidTransition di bawah.
   if (order.paymentStatus === 'Lunas') return respondAlreadyPaid(order, invoice, log, paymentMethod)
-  if (order.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log)
+  if (order.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod)
 
   // Hanya SATU callback yang bisa memindahkan pesanan ke Lunas — syaratnya dinilai database.
   // Sejak Payment Sessions Xendit, `payment_session.completed` dan `payment.capture` terukur tiba
@@ -64,7 +69,7 @@ export async function handlePaid(
       console.log(`${log} invoice=${invoice} kalah balapan dengan callback kembar — tak membooking ulang`)
       return respondAlreadyPaid(fresh, invoice, log, paymentMethod)
     }
-    if (fresh?.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log)
+    if (fresh?.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod)
     console.error(`${log} invoice=${invoice} status Lunas tak tertulis dan pesanan tak terbaca ulang`)
     return NextResponse.json({ error: 'Gagal memperbarui pesanan.' }, { status: 500 })
   }
@@ -128,13 +133,32 @@ export async function respondAlreadyPaid(order: Order, invoice: string, log: str
   return NextResponse.json({ received: true, handled: false, reason: 'ALREADY_PAID' })
 }
 
-// Pesanan yang sudah dibatalkan tak boleh berubah jadi Lunas oleh callback yang datang terlambat.
-// Uangnya perlu di-refund manual, bukan pesanannya dihidupkan kembali.
-export function respondPaidButCancelled(invoice: string, log: string) {
+// Pesanan yang sudah dibatalkan tak boleh hidup kembali oleh callback yang datang terlambat — tapi
+// uangnya nyata dan harus dikembalikan. Pembayarannya dicatat & pesanan dimasukkan ke daftar
+// Pengembalian Dana (recordPaymentAfterCancel). Dulu hanya dicatat log, jadi uangnya tak terlihat
+// di OMS (terbukti INV-20261105-5TTTC6D8, DANA yang dibayar setelah pesanan dibatalkan).
+//
+// Gagal tulis → 500 supaya gateway mengirim ulang; 'no-row' = sudah dicatat callback sebelumnya.
+export async function respondPaidButCancelled(
+  invoice: string,
+  log: string,
+  transactionId?: string,
+  paymentMethod?: string,
+) {
+  const result = await recordPaymentAfterCancel(invoice, {
+    ...(transactionId ? { transactionId } : {}),
+    ...(paymentMethod ? { paymentMethod } : {}),
+  })
+  if (result === 'error') {
+    console.error(`${log} invoice=${invoice} dibayar setelah DIBATALKAN — gagal dicatat, minta dikirim ulang`)
+    return NextResponse.json({ error: 'Gagal memperbarui pesanan.' }, { status: 500 })
+  }
   console.error(
-    `${log} invoice=${invoice} PEMBAYARAN MASUK untuk pesanan yang sudah DIBATALKAN — perlu refund manual`,
+    `${log} invoice=${invoice} PEMBAYARAN MASUK untuk pesanan yang sudah DIBATALKAN — ` +
+      (result === 'written' ? 'dicatat & masuk daftar Pengembalian Dana' : 'sudah tercatat sebelumnya'),
   )
-  return NextResponse.json({ received: true, handled: false, reason: 'ORDER_CANCELLED' })
+  revalidatePath('/oms/dashboard')
+  return NextResponse.json({ received: true, handled: result === 'written', reason: 'ORDER_CANCELLED' })
 }
 
 // SKU & kategori tiap produk dalam pesanan — keduanya TIDAK tersimpan di order_items.

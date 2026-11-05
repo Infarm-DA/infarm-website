@@ -389,14 +389,17 @@ export default async function CheckoutSuccessPage({
               Kembali Belanja
             </Link>
 
-            {/* Pembatalan pesanan (Guest) — tautan dibawa dengan token keamanan */}
-            <Link
-              href={`/order-cancellation?id=${encodeURIComponent(data.orderId)}&token=${cancelToken}`}
-              className="flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-rose-600 transition hover:text-rose-700 hover:underline"
-            >
-              <Ban className="h-3.5 w-3.5" />
-              Batalkan Pesanan
-            </Link>
+            {/* Pembatalan pesanan (Guest) — tautan dibawa dengan token keamanan. Disembunyikan bila
+                pesanan sudah dibatalkan: tak ada lagi yang bisa dibatalkan. */}
+            {!isCancelled && (
+              <Link
+                href={`/order-cancellation?id=${encodeURIComponent(data.orderId)}&token=${cancelToken}`}
+                className="flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-rose-600 transition hover:text-rose-700 hover:underline"
+              >
+                <Ban className="h-3.5 w-3.5" />
+                Batalkan Pesanan
+              </Link>
+            )}
           </div>
         </div>
       </main>

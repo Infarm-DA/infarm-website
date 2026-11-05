@@ -1494,6 +1494,59 @@ export async function claimPaidTransition(
   return order ? { status: 'CLAIMED', order } : { status: 'ERROR' }
 }
 
+// Mencatat pembayaran yang masuk SETELAH pesanan dibatalkan — lalu memasukkannya ke daftar refund.
+//
+// Terjadi bila pembeli membayar tagihan yang tak bisa ditutup, mis. DANA (Midtrans menjawab 404 untuk
+// expire & cancel; tagihannya baru kedaluwarsa sendiri ±15 menit). Terbukti di preview 2026-11-05:
+// INV-20261105-5TTTC6D8 Settlement di Midtrans, tapi dulu hanya dicatat log — pesanan tetap
+// Dibatalkan/Menunggu tanpa refund_status, jadi uangnya tak pernah muncul di daftar Pengembalian Dana.
+//
+// Pesanan TETAP Dibatalkan (stoknya sudah kembali saat pembatalan, kurir tak dibooking). Yang ditulis:
+//   status_pembayaran = Lunas  → sama dengan pesanan Lunas yang dibatalkan admin
+//   id_transaksi, metode       → tombol Refund OMS butuh keduanya (transaksi & deteksi VA)
+//   ga_refund_sent_at = now    → event purchase-nya TAK PERNAH terkirim, jadi refund-nya tak boleh
+//                                 dilaporkan ke GA4 (akan mengurangi revenue transaksi yang tak ada)
+// Syarat di WHERE (Dibatalkan & belum Lunas) membuat notifikasi kembar hanya menulis sekali.
+export async function recordPaymentAfterCancel(
+  orderId: string,
+  opts?: { transactionId?: string; paymentMethod?: string },
+): Promise<'written' | 'no-row' | 'error'> {
+  const patch: Record<string, string> = {
+    status_pembayaran: PAYMENT_TO_DB.Lunas,
+    ga_refund_sent_at: new Date().toISOString(),
+  }
+  if (opts?.transactionId) patch.id_transaksi = opts.transactionId
+  if (opts?.paymentMethod) patch.metode_pembayaran = opts.paymentMethod
+
+  const supabase = createAdminClient()
+  const attempt = (body: Record<string, string>) =>
+    supabase
+      .from('orders')
+      .update(body)
+      .eq('nomor_invoice', orderId)
+      .eq('order_status', STATUS_TO_DB.Dibatalkan)
+      .neq('status_pembayaran', PAYMENT_TO_DB.Lunas)
+      .select('id')
+      .maybeSingle()
+
+  let { data, error } = await attempt(patch)
+  // Sama dengan writePaymentPatch: kolom yang belum di-migrate tak boleh menggagalkan seluruh catatan.
+  if (error && isUnknownColumnError(error)) {
+    console.warn(`[orders] kolom opsional belum ada (${error.message}) — dicatat tanpa metode/penanda GA4`)
+    delete patch.metode_pembayaran
+    delete patch.ga_refund_sent_at
+    ;({ data, error } = await attempt(patch))
+  }
+  if (error) {
+    console.error(`[orders] gagal mencatat pembayaran setelah batal ${orderId}:`, error.message)
+    return 'error'
+  }
+  if (!data) return 'no-row'
+
+  await markRefundNeeded(orderId)
+  return 'written'
+}
+
 // Menulis patch status pembayaran. `onlyIfUnpaid` = syarat compare-and-swap untuk claimPaidTransition.
 // 'no-row' = tak ada baris yang cocok (invoice tak ada, atau syaratnya tak terpenuhi).
 async function writePaymentPatch(

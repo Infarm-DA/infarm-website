@@ -47,10 +47,11 @@ const orders: Record<string, Record<string, unknown>> = {
   [XENDIT]: { orderId: XENDIT, totalAmount: 50000, paymentStatus: 'Menunggu', status: 'Menunggu Pembayaran', items: [], transactionId: 'ps-1' },
 }
 // vi.mock dinaikkan Vitest ke atas berkas, jadi tiruan yang dipakai di dalamnya harus ikut dinaikkan.
-const { expireOrder, handlePaid, updatePaymentStatus, getTransactionStatus, lists } = vi.hoisted(() => ({
+const { expireOrder, handlePaid, updatePaymentStatus, recordPaymentAfterCancel, getTransactionStatus, lists } = vi.hoisted(() => ({
   expireOrder: vi.fn(async () => ({ ok: true, released: true })),
   handlePaid: vi.fn(async () => new Response('{}', { status: 200 })),
   updatePaymentStatus: vi.fn(async () => true),
+  recordPaymentAfterCancel: vi.fn(async (): Promise<'written' | 'no-row' | 'error'> => 'written'),
   getTransactionStatus: vi.fn(),
   lists: { pending: [] as string[], cancelled: [] as string[] },
 }))
@@ -60,6 +61,7 @@ vi.mock('@/lib/mock-db/orders', () => ({
   readExpiredPendingInvoices: async () => lists.pending,
   readCancelledWithPendingPayment: async () => lists.cancelled,
   updatePaymentStatus,
+  recordPaymentAfterCancel,
 }))
 vi.mock('@/lib/order-expiry', () => ({ expireOrder, revalidateAfterExpiry: vi.fn() }))
 vi.mock('@/lib/payment-settlement', () => ({ handlePaid }))
@@ -114,11 +116,22 @@ describe('GET /api/cron/expire-orders', () => {
     expect(expireOrder).toHaveBeenCalledTimes(1)
   })
 
-  it('fase 2: pesanan Midtrans dibatalkan tapi SUDAH dibayar → status bayar TIDAK ditandai Gagal', async () => {
+  it('fase 2: pesanan Midtrans dibatalkan tapi SUDAH dibayar → dicatat & masuk daftar refund, TIDAK ditandai Gagal', async () => {
     lists.cancelled = [MIDTRANS]
-    getTransactionStatus.mockResolvedValue(tx('settlement'))
+    getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-dana', paymentType: 'dana' }))
     const body = await call()
     expect(updatePaymentStatus).not.toHaveBeenCalled()
+    expect(recordPaymentAfterCancel).toHaveBeenCalledWith(MIDTRANS, { transactionId: 'mt-dana', paymentMethod: 'DANA' })
     expect(body.skipped).toEqual([{ invoice: MIDTRANS, reason: 'PAID_BUT_CANCELLED' }])
+  })
+
+  it('fase 2: pencatatan gagal → dihitung gagal (dicoba lagi besok), tetap tidak ditandai Gagal', async () => {
+    lists.cancelled = [MIDTRANS]
+    getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-dana', paymentType: 'dana' }))
+    recordPaymentAfterCancel.mockResolvedValueOnce('error')
+    const body = await call()
+    expect(updatePaymentStatus).not.toHaveBeenCalled()
+    expect(body.skipped).toEqual([])
+    expect(body.failed).toBe(1)
   })
 })
