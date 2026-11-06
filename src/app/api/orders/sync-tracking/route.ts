@@ -152,7 +152,9 @@ async function syncOne(candidate: {
   for (const next of path) {
     // Resi & kurir sudah tersimpan sejak booking, jadi `logistics` tak perlu dikirim ulang —
     // updateOrderStatus hanya menulis field yang disertakan.
-    const saved = await updateOrderStatus(candidate.orderId, next)
+    // `current` ikut menjadi syarat UPDATE (SEC-020): kalau admin membatalkan pesanan selagi resi
+    // diperiksa ke kurir, hasil sinkron yang terlambat tak boleh menghidupkannya kembali.
+    const saved = await updateOrderStatus(candidate.orderId, next, undefined, [current])
     if (!saved) {
       console.error(`${LOG} gagal menulis ${candidate.orderId} → ${next}`)
       // Sebagian jalur mungkin sudah tersimpan; laporkan sejauh yang berhasil, bukan anggap gagal

@@ -179,7 +179,27 @@ export async function PATCH(request: Request) {
     logistics = { courier, service, trackingNumber }
   }
 
-  const updatedFull = await updateOrderStatus(orderId, newStatus, logistics)
+  // COMPARE-AND-SWAP (SEC-020): status yang dibaca di atas ikut menjadi syarat UPDATE. Tanpa ini klik
+  // ganda atau dua admin serentak sama-sama lolos canTransition, dan efek pembatalan di bawah
+  // (kembalikan stok + kuota promo) berjalan dua kali. Pesanan berstatus kosong/tak dikenal tak punya
+  // nilai pembanding, jadi tetap ditulis tanpa syarat seperti sebelumnya.
+  const updatedFull = await updateOrderStatus(
+    orderId,
+    newStatus,
+    logistics,
+    order.status ? [order.status] : undefined,
+  )
+  if (!updatedFull) {
+    // Hasil kosong bisa berarti kalah balapan ATAU galat database. Dibaca ulang supaya admin mendapat
+    // pesan yang benar: status berubah → muat ulang; status sama → memang gagal menyimpan.
+    const fresh = await getOrderByOrderId(orderId)
+    if (fresh && fresh.status !== order.status) {
+      return NextResponse.json(
+        { error: 'Status pesanan sudah berubah. Muat ulang halaman, lalu periksa lagi.' },
+        { status: 409 },
+      )
+    }
+  }
   // Pesanan yang dikembalikan ke modal ikut tersensor untuk peran 'staff' (lib/oms-pii.ts) — ia
   // menggantikan baris di tabel Pesanan, jadi harus sama bentuknya dengan /api/orders/list.
   const actor = await getAdminIdentity()
