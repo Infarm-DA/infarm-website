@@ -46,6 +46,8 @@ file di awal sesi sehingga tak menghemat context sama sekali.
 
 | File | Isi | Baca saat |
 |---|---|---|
+| [docs/PRD.md](docs/PRD.md) | Tujuan bisnis, pengguna, cakupan, prioritas, syarat launching, keputusan produk | Menilai apakah sebuah fitur perlu dibuat atau menentukan prioritas |
+| [docs/SRS.md](docs/SRS.md) | Perilaku sistem per modul dengan ID kebutuhan dan status. **Perubahan perilaku wajib memperbaruinya dalam commit yang sama** | Mengubah perilaku fitur, menyusun uji, atau memahami cakupan sistem |
 | [docs/warehouse.md](docs/warehouse.md) | Gudang cabang, stok per gudang, Kelola Stok, Riwayat Mutasi, filter gudang di Pesanan | Menyentuh stok, ongkir, gudang, atau halaman Pesanan OMS |
 | [docs/oms-dashboard.md](docs/oms-dashboard.md) | Header OMS (notifikasi & pengaturan), Revenue Dashboard, tabel/filter Produk, validasi form produk, foto multi, harga coret, produk terlaris | Mengerjakan halaman `/oms/dashboard/*` |
 | [docs/impor-harga.md](docs/impor-harga.md) | Skrip `npm run impor-harga`: template CSV harga massal, aturan isian, simpan, penyegaran cache via `/api/revalidate/products` | Mengubah harga massal, skrip impor, atau route revalidate |
