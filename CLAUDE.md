@@ -853,7 +853,28 @@ ada di tempat aslinya; ROADMAP.md adalah indeks + penunjuknya.
 - Commit format (Conventional Commits):
   - `feat: tambah halaman keranjang dengan cookie`
   - `fix: perbaiki kalkulasi ongkir Mengantar`
-- Jangan push langsung ke branch utama — gunakan PR, squash merge
+- Jangan push langsung ke branch utama — gunakan PR, merge commit (bukan squash), supaya satu
+  perbaikan di PR gabungan masih bisa dibatalkan sendiri
+
+### Jalur Uji & PR — Hemat Build Vercel (keputusan pemilik 2026-11-06)
+
+**Sebelum mengerjakan perubahan apa pun, tentukan jalurnya dan sebutkan ke pemilik**: termasuk uji
+yang mana, dan perlu PR sendiri atau tidak.
+
+| Jalur | Berlaku untuk | Cara |
+|---|---|---|
+| **A. Localhost** | Tampilan, teks, data yang hanya dibaca dari DB, logika yang tercakup unit test | Commit lokal, uji di localhost + database preview. Belum perlu PR. |
+| **B. Preview PR gabungan** | Pembelian sandbox, webhook, cron, cache/ISR/CDN, booking & riwayat kurir Mengantar | Kumpulkan commit lokal sampai 3–5 commit yang tak saling bergantung, baru satu PR. |
+| **C. PR sendiri** | Perbaikan mendesak terkait uang atau keamanan | Tak menunggu digabung. |
+
+- Satu perbaikan satu commit. Perubahan jalur A yang sudah lolos localhost ikut PR gabungan berikutnya.
+- **Yang memicu build adalah push**: tiap push ke branch ber-PR = satu build preview, tiap merge ke
+  master = satu build production. Selesaikan semua koreksi di lokal dulu. Push dan PR hanya bila
+  pemilik meminta.
+- Localhost WAJIB memakai `.env.development.local` (database preview), jangan `.env.local`
+  (production). Di worktree: salin file itu dari folder utama dan jalankan `next dev --webpack`.
+  `next dev` menulis ulang `AGENTS.md` — kembalikan dengan `git checkout -- AGENTS.md`, jangan ikut di-commit.
+- Hasil uji localhost dicatat di Notion Daily Report; statusnya tetap In Progress dan baru Done setelah merge.
 
 ---
 
