@@ -17,7 +17,7 @@
 // stoknya, kalau tidak barang tercatat habis padahal tak pernah terjual.
 
 import { revalidatePath, revalidateTag } from 'next/cache'
-import { getOrderUuidByInvoice, updatePaymentStatus } from '@/lib/mock-db/orders'
+import { claimExpiredTransition, getOrderUuidByInvoice } from '@/lib/mock-db/orders'
 import { restoreStock } from '@/lib/mock-db/products'
 import { recordOrderStockChanges } from '@/lib/stock-audit'
 import type { Order } from '@/types/order'
@@ -30,7 +30,8 @@ export type ExpireOutcome =
   | { ok: true; released: false; reason: 'ALREADY_CANCELLED' | 'ALREADY_PAID' }
   | { ok: false; reason: 'SAVE_FAILED' }
 
-// Menutup satu pesanan & mengembalikan stoknya. Idempoten lewat dua penjaga di depan.
+// Menutup satu pesanan & mengembalikan stoknya. Idempoten lewat claimExpiredTransition; dua
+// pemeriksaan di depan hanya menghemat penulisan untuk keadaan yang sudah jelas.
 //
 // `actor` hanya untuk log — pelakunya selalu SISTEM, jadi `changed_by` pada riwayat mutasi
 // sengaja dibiarkan kosong di kedua jalur.
@@ -54,13 +55,16 @@ export async function expireOrder(
     return { ok: true, released: false, reason: 'ALREADY_PAID' }
   }
 
-  const updated = await updatePaymentStatus(invoice, 'Gagal', {
-    orderStatus: 'Dibatalkan',
-    ...(transactionId ? { transactionId } : {}),
-  })
-  if (!updated) {
+  // Dua pemeriksaan di atas memakai `order` yang mungkin sudah basi, jadi keputusan akhirnya ada di
+  // sini: database menilai syaratnya saat menulis. Yang kalah balapan tak boleh menyentuh stok.
+  const claim = await claimExpiredTransition(invoice, transactionId ? { transactionId } : undefined)
+  if (claim === 'ERROR') {
     console.error(`${LOG}:${actor} invoice=${invoice} gagal menyimpan status Gagal`)
     return { ok: false, reason: 'SAVE_FAILED' }
+  }
+  if (claim !== 'CLAIMED') {
+    console.warn(`${LOG}:${actor} invoice=${invoice} kalah balapan (${claim}) — stok tak disentuh`)
+    return { ok: true, released: false, reason: claim }
   }
 
   // Status ditulis LEBIH DULU, stok dikembalikan sesudahnya. Urutan ini disengaja: bila proses

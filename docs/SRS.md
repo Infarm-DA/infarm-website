@@ -1,0 +1,405 @@
+# SRS — Toko Online & OMS Infarm
+
+| | |
+|---|---|
+| **Versi** | 0.1 (draf, menunggu tinjauan pemilik) |
+| **Tanggal** | 6 November 2026 |
+| **Dasar penyusunan** | Kode di master `4982512` + branch `feat/estimasi-tiba-lacak`, serta `docs/`, `CLAUDE.md`, `ROADMAP.md` |
+| **Pasangan dokumen** | [PRD.md](PRD.md) (tujuan bisnis & cakupan produk) |
+
+## 1. Pendahuluan
+
+### 1.1 Tujuan
+Dokumen ini menyatakan **apa yang harus dilakukan sistem**, supaya developer, QA, atau agent baru bisa
+memahami, menguji, dan mengubahnya tanpa membaca seluruh kode. Alasan teknis dan riwayat keputusan
+tetap ada di dokumen rincian yang dirujuk tiap bagian.
+
+SRS ini **menggambarkan perilaku yang ada sekarang**, bukan kondisi ideal. Bug yang belum diketahui
+bisa saja ikut tercatat sebagai perilaku. Bagian yang diragukan ditandai `[KONFIRMASI]` dan
+dikumpulkan di [bagian 10](#10-butir-yang-perlu-dikonfirmasi).
+
+### 1.2 Cakupan
+Satu aplikasi Next.js dengan dua sisi:
+- **Toko (storefront):** halaman publik untuk pembeli tanpa akun.
+- **OMS (back office):** area `/oms/*` untuk admin dan staff.
+
+Di luar cakupan: aplikasi seluler, akun pelanggan, sinkronisasi otomatis dengan marketplace.
+
+### 1.3 Cara membaca status
+
+| Tanda | Arti |
+|---|---|
+| ✅ | Ada di kode |
+| 🟡 | Ada sebagian, atau belum terbukti di kondisi nyata |
+| ⬜ | Belum ada |
+
+Kata **wajib** berarti pelanggarannya dianggap bug. ID seperti `CHK-03` stabil: jangan dipakai ulang
+walau kebutuhannya dihapus.
+
+### 1.4 Istilah
+
+| Istilah | Arti |
+|---|---|
+| Guest | Pembeli tanpa akun; dikenali dari email, telepon, atau nomor invoice |
+| Produk paket | Baris produk tanpa stok sendiri, isinya produk lain (PKT-*) |
+| Paket combo | Potongan harga untuk beberapa produk yang dibeli bersama (CMB-*) |
+| Khusus isi paket | Produk yang tak dijual satuan, stoknya tetap dihitung untuk paket |
+| Resi | Nomor pengiriman kurir (`orders.no_tracking`) |
+| Stok efektif | Stok yang dihitung dari gudang aktif, bukan kolom stok lama |
+| WIB | Zona waktu acuan seluruh tanggal bisnis (UTC+7) |
+
+## 2. Gambaran Sistem
+
+### 2.1 Aktor
+
+| Aktor | Wewenang |
+|---|---|
+| Pembeli (guest) | Belanja, bayar, lacak, batalkan, dan mengulas pesanan sendiri |
+| Admin | Akses penuh OMS, termasuk menulis stok, setelan, dan refund |
+| Staff | Melihat OMS dengan data pembeli tersensor; sebagian aksi tulis belum dikunci (AUT-07) |
+| Cron | Tugas terjadwal: slot jemput, penutupan pesanan, sinkron tanggal terima |
+| Payment gateway | Mengirim notifikasi status pembayaran dan refund |
+| Mengantar | Layanan ongkir, booking kurir, pelacakan |
+
+### 2.2 Komponen
+
+| Komponen | Teknologi |
+|---|---|
+| Aplikasi | Next.js 16 App Router, React 19, TypeScript strict, Tailwind 4 |
+| Data | Supabase PostgreSQL (RLS aktif), Supabase Storage untuk foto |
+| Hosting & cron | Vercel, region fungsi `syd1` (mengikuti lokasi database) |
+| Pembayaran | Midtrans Snap (aktif lewat `PAYMENT_PROVIDER`), Xendit Payment Sessions (pesanan lama) |
+| Logistik | Mengantar: J&T dan Shopee Express |
+| Analitik | GA4, Meta Pixel + Conversions API |
+
+Tiap lingkungan punya database sendiri (production dan preview).
+
+### 2.3 Status pesanan
+
+Dua kolom terpisah, dan keduanya wajib dibaca bersama:
+
+| Kolom | Nilai DB ↔ label |
+|---|---|
+| `status_pembayaran` | `PENDING` Menunggu · `PAID` Lunas · `FAILED` Gagal |
+| `order_status` | `PENDING` Menunggu Pembayaran · `PROCESSING` Diproses · `SHIPPED` Dikirim · `COMPLETED` Selesai · `CANCELLED` Dibatalkan |
+| `refund_status` | `PERLU_REFUND` · `SEDANG_DIPROSES` · `SUDAH_REFUND` · `TIDAK_PERLU` · kosong |
+| `shipment_status` | kosong · `BOOKING` · `BOOKED` · `DEFERRED` · `FAILED` · `CANCELLED` · `CANCEL_FAILED` |
+
+```
+Dibuat (stok dipotong) ──bayar──▶ Lunas + Diproses ──booking──▶ ber-resi ──▶ Dikirim ──▶ Selesai
+      │                                  │
+      │ lewat tenggat / dibatalkan       │ dibatalkan
+      ▼                                  ▼
+ Dibatalkan, stok kembali       Dibatalkan, stok kembali, PERLU_REFUND ──▶ SUDAH_REFUND
+```
+
+Kombinasi **Lunas + Dibatalkan** sah dan berarti uang sudah diterima untuk pesanan batal, sehingga
+wajib dikembalikan.
+
+## 3. Kebutuhan Fungsional: Toko
+
+### 3.1 Katalog dan produk — rincian: [storefront-pages.md](storefront-pages.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| KAT-01 | Beranda menampilkan hero, keunggulan, kategori, banner mitra, dan katalog terlaris | ✅ |
+| KAT-02 | Katalog `/products` hanya memuat produk OMS yang boleh tampil; filter kategori (banyak pilihan) dan rentang harga; urutan terbaru, harga terendah, harga tertinggi | ✅ |
+| KAT-03 | Katalog menampilkan 20 kartu per "Muat lebih banyak" | ✅ |
+| KAT-04 | Pencarian dengan saran di header, maksimal 8 hasil | ✅ |
+| KAT-05 | Kategori: Paket, Media Tanam, Fertilizer, Garden Tools, Hidroponik, Bag, Benih BCA, Pot | ✅ |
+| KAT-06 | Detail produk: galeri foto dengan panah di desktop dan geser di layar sentuh, harga coret bila harga asli lebih tinggi, deskripsi terlipat 5 baris, rating, jumlah terjual | ✅ |
+| KAT-07 | Produk diarsipkan atau khusus isi paket wajib tidak tampil di toko, sitemap, dan data terstruktur; halamannya membalas 404 | ✅ |
+| KAT-08 | Produk tanpa foto tampil dengan logo Infarm | ✅ |
+| KAT-09 | Riwayat "Dilihat Sebelumnya" maksimal 10 produk di browser pembeli, tampil di keranjang maksimal 6 | ✅ |
+| KAT-10 | Sitemap, robots, dan metadata SEO tersedia | ✅ |
+
+### 3.2 Keranjang
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| KRJ-01 | Keranjang tersimpan di cookie browser tanpa akun, hanya berisi ID produk, jumlah, harga, dan ID combo | ✅ |
+| KRJ-02 | Menambah produk minimal sejumlah `min_order_qty`; tombol kurangi berhenti di batas itu | ✅ |
+| KRJ-03 | Mini cart di desktop dan halaman `/keranjang` selalu menampilkan isi yang sama | ✅ |
+| KRJ-04 | Keranjang menampilkan progres promo aktif dan rekomendasi combo yang relevan | ✅ |
+| KRJ-05 | Tombol checkout terkunci bila subtotal barang di bawah minimum belanja, dengan pesan kekurangannya | ✅ |
+| KRJ-06 | Setiap aksi menuju checkout wajib menyimpan item terpilih ke cookie `infarm_checkout` | ✅ |
+
+### 3.3 Checkout — rincian: [checkout-flow.md](checkout-flow.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| CHK-01 | Wajib diisi: nama (≥3 karakter), telepon (awalan 08, 10–12 digit), email, alamat (≥10 karakter), wilayah dari pencarian Mengantar, kurir | ✅ |
+| CHK-02 | Email dinormalisasi ke huruf kecil; domain yang pasti tak bisa menerima surat ditolak, dan bila pengecekan DNS ragu maka diloloskan | ✅ |
+| CHK-03 | Harga, ongkir, diskon, dan berat wajib dihitung ulang di server; nilai kiriman browser tak dipercaya | ✅ |
+| CHK-04 | Diskon kiriman browser ditolak 422 `DISCOUNT_NOT_ACCEPTED` | ✅ |
+| CHK-05 | Harga berubah sejak halaman dibuka → 409 `PRICE_CHANGED`, pesanan tak dibuat, pembeli melihat harga lama → baru dan menekan bayar lagi | ✅ |
+| CHK-06 | Ongkir berubah → 409 `SHIPPING_CHANGED` / `SHIPPING_MISMATCH`; kuota promo habis → 409 `PROMO_QUOTA_EXHAUSTED` | ✅ |
+| CHK-07 | Minimum per produk dan minimum belanja dicek di server sebelum pesanan dibuat (`MIN_ORDER_QTY`, `MIN_ORDER_AMOUNT`); dasar perbandingannya subtotal barang tanpa ongkir | ✅ |
+| CHK-08 | Pembuatan pesanan atomik: `orders`, `order_items`, dan pemotongan stok dalam satu transaksi; stok kurang → seluruhnya batal | ✅ |
+| CHK-09 | Nomor invoice `INV-YYYYMMDD-XXXXXXXX` (8 karakter acak base32, 40 bit) | ✅ |
+| CHK-10 | Harga tiap item disimpan sebagai potret saat beli | ✅ |
+| CHK-11 | Kurir ditawarkan hanya J&T dan Shopee Express, disaring di server, satu baris termurah per kurir, dan yang termurah terpilih otomatis | ✅ |
+| CHK-12 | Berat kirim = Σ berat × jumlah termasuk hadiah promo, minimum 1 kg; berat kosong memakai cadangan 1 kg per pcs | ✅ |
+| CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak | ✅ |
+
+### 3.4 Pembayaran
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout (🟡 koneksi putus belum merge) | ✅ |
+| BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
+| BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
+| BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
+| BYR-05 | Status Lunas hanya berasal dari notifikasi gateway yang terverifikasi (Midtrans: `signature_key` lalu Get Status; Xendit: token), dengan nominal ≥ total pesanan | ✅ |
+| BYR-06 | Perpindahan ke Lunas hanya dimenangkan satu notifikasi; booking kurir dan event pembelian berjalan sekali | ✅ |
+| BYR-07 | Halaman sukses membaca status dari database, bukan parameter URL; menampilkan Lunas, Menunggu (+ tombol bayar), atau Dibatalkan | ✅ |
+| BYR-08 | Pembayaran yang masuk setelah pesanan dibatalkan wajib dicatat Lunas + `PERLU_REFUND`, tanpa menghidupkan pesanan, tanpa booking, tanpa event pembelian | ✅ |
+| BYR-09 | Cron membaca status gateway sebelum menutup pesanan: yang sudah Settlement ditandai Lunas, status tak terbaca dilewati | ✅ |
+| BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
+| BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | 🟡 belum merge |
+
+**Batasan gateway yang harus diterima sistem:**
+- Halaman Snap tak bisa dimatikan lewat API, dan penutupan hanya berlaku untuk transaksi yang metodenya sudah dipilih.
+- Tagihan DANA tak bisa ditutup lewat API, dan mati sendiri sekitar 15 menit.
+- Karena itu pembayaran setelah batal tetap mungkin terjadi, dan BYR-08 yang menjadi jaring pengamannya.
+
+### 3.5 Layanan pesanan guest
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| PSN-01 | `/pesanan-saya`: cari dengan email, tab Aktif dan Selesai, cookie email mengisi pencarian otomatis | ✅ |
+| PSN-02 | Pesanan tanpa email hanya bisa dicari dengan nomor invoice di `/track` | ✅ |
+| PSN-03 | `/track?order=`: status, produk, tahapan pengiriman, riwayat kurir, alamat; nama, telepon, dan jalan wajib disamarkan karena halaman ini tanpa verifikasi kepemilikan | ✅ |
+| PSN-04 | Estimasi tiba tampil di halaman sukses dan `/track` dengan satu rumus: tanggal jemput 17.00 WIB + estimasi Mengantar. Di `/track` hanya untuk pesanan Lunas yang belum sampai; tanggal yang sudah lewat tetap ditampilkan (keputusan pemilik 6 Nov 2026) | 🟡 belum merge |
+| PSN-05 | Tombol bayar tampil di `/track` selama pesanan belum lunas dan belum batal | ✅ |
+| PSN-06 | Pembatalan mandiri mengikuti tabel di bawah, satu aturan untuk semua jalur | ✅ |
+| PSN-07 | Pembatalan di `/track` wajib memasukkan email dan telepon pesanan; telepon tak pernah terisi otomatis, dan server memverifikasi ulang | ✅ |
+| PSN-08 | Tautan pembatalan bertoken HMAC berlaku 7 hari | ✅ |
+| PSN-09 | Tautan pembatalan disembunyikan di halaman sukses untuk pesanan yang sudah batal | ✅ |
+
+| Keadaan pesanan | Hasil |
+|---|---|
+| Belum bayar, atau Diproses tanpa resi | Boleh batal sendiri; stok kembali; bila sudah Lunas ditandai `PERLU_REFUND` |
+| Diproses dengan resi | Tidak bisa sendiri; diarahkan ke WhatsApp CS |
+| Dikirim atau Selesai | Ditolak |
+| Sudah Dibatalkan | Ditolak |
+
+Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit jauh sebelum status berpindah ke Dikirim.
+
+### 3.6 Ulasan
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| ULS-01 | Hanya produk dari pesanan yang sudah diterima yang bisa diulas: `delivered_at` terisi, atau status Selesai bila `delivered_at` kosong | ✅ |
+| ULS-02 | Jendela ulasan 14 hari sejak diterima; menandai Selesai tak membuka lagi jendela yang sudah tutup | ✅ |
+| ULS-03 | Satu ulasan per produk per pesanan | ✅ |
+| ULS-04 | Nama penulis diisi server dari pesanan, bukan dari input | ✅ |
+| ULS-05 | Ulasan dari pesanan mendapat badge "Pembeli Terverifikasi" | ✅ |
+
+## 4. Kebutuhan Fungsional: Pengiriman — rincian: [checkout-flow.md](checkout-flow.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| KRM-01 | Booking kurir otomatis setelah Lunas | ✅ |
+| KRM-02 | Kegagalan booking wajib ditandai `FAILED` beserta alasannya dan tampil di OMS; pesanan tetap ada | ✅ |
+| KRM-03 | Booking idempoten: resi terbit tak pernah diganti, booking ganda dicegah | ✅ |
+| KRM-04 | Tanggal jemput: Minggu dan hari libur admin dilewati; lewat cutoff → hari kerja berikutnya. Bawaan jemput 17.00, cutoff 15.00 | ✅ |
+| KRM-05 | Jam jemput dan cutoff bisa diatur per ekspedisi dan per tanggal; jemput 09–18, cutoff ≥ 06.00 dan ≤ jemput − 2 jam | ✅ |
+| KRM-06 | Mengantar hanya menerima jemput H+0 sampai H+2; bila lebih jauh, booking ditunda (`DEFERRED`) dan dijalankan cron saat masuk jendela | ✅ |
+| KRM-07 | Admin membatalkan pesanan ber-resi → status ditulis dulu, lalu penjemputan dihapus di Mengantar; gagal menghapus → `CANCEL_FAILED`, pembatalan tetap berlaku | ✅ |
+| KRM-08 | Kartu Penjemputan kurir di OMS menampilkan jadwal hari ini per gudang × kurir; jadwal terlewat memicu notifikasi | ✅ |
+| KRM-09 | Tanggal terima (`delivered_at`) dikunci dari kurir lewat cron harian dan saat `/track` dibuka | ✅ |
+| KRM-10 | Booking dan pembatalan Shopee Express berjalan di kondisi nyata | 🟡 `[KONFIRMASI]` |
+| KRM-11 | Ongkir yang dikutip sama dengan yang ditagih: alamat pickup per gudang | 🟡 |
+| KRM-12 | Konfirmasi kurir benar-benar mengambil paket (`picked_up_at`) | ⬜ |
+| KRM-13 | Peringatan saldo Mengantar menipis | ⬜ |
+
+## 5. Kebutuhan Fungsional: OMS
+
+### 5.1 Autentikasi dan peran — rincian: `CLAUDE.md` → "Auth Guard OMS"
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| AUT-01 | Login ke tabel `admin_users` (scrypt), sesi di cookie httpOnly bertanda tangan HMAC, 12 jam atau 30 hari dengan "Ingat Saya" | ✅ |
+| AUT-02 | Halaman `/oms/dashboard/*` dijaga `proxy.ts`; tiap endpoint OMS wajib menjaga dirinya sendiri (`requireAdmin`) | ✅ |
+| AUT-03 | Peran dibaca ulang dari database tiap permintaan, tidak disimpan di cookie | ✅ |
+| AUT-04 | Permintaan lintas situs ditolak 403 `CROSS_SITE_DENIED` | ✅ |
+| AUT-05 | Data pembeli wajib disamarkan di server untuk peran selain admin; identitas tak terbaca diperlakukan sebagai staff | ✅ |
+| AUT-06 | Stok, setelan, dan refund hanya untuk peran admin | ✅ |
+| AUT-07 | Aksi tulis lain (produk, varian, combo, promo, gudang, status pesanan, ulasan) dikunci untuk staff | ⬜ menunggu keputusan |
+| AUT-08 | Halaman kelola akun; saat ini akun dibuat lewat SQL | ⬜ |
+| AUT-09 | Aksi admin tercatat di `admin_activity_log` dan dibaca lewat SQL | 🟡 belum ada halaman |
+
+### 5.2 Produk — rincian: [oms-dashboard.md](oms-dashboard.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| PRD-01 | Validasi di form dan server: SKU `A-Z0-9-` unik, nama 3–200, deskripsi 20–2000, harga 100–99.999.999, berat 1–1.000.000 g | ✅ |
+| PRD-02 | Foto 1–12, ≤ 2 MB per berkas, jpg/png/webp; isi berkas dicek magic bytes; disimpan di Storage, bukan base64 | ✅ |
+| PRD-03 | Filter nama/SKU, kategori, status stok, status produk, tanggal; tersimpan di URL; paginasi 10 | ✅ |
+| PRD-04 | Aksi massal maksimal 200 produk: arsipkan, pulihkan, ubah kategori, hapus dengan konfirmasi | ✅ |
+| PRD-05 | Urutan foto bisa diubah | ✅ |
+| PRD-06 | Varian dengan harga dan stok sendiri; berat mengikuti induk | ✅ |
+| PRD-07 | Impor massal `npm run impor-produk` ([impor-produk.md](impor-produk.md)) dan harga `npm run impor-harga` ([impor-harga.md](impor-harga.md)), dengan mode periksa sebelum simpan | ✅ |
+
+### 5.3 Produk paket — rincian: [produk-paket.md](produk-paket.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| PKT-01 | Isi paket = produk tanpa varian atau satu varian, jumlah ≥ 1, tak boleh bersarang | ✅ |
+| PKT-02 | Stok paket = min(`floor(stok isi / jumlah)`); isi diarsipkan = 0; tak bisa diedit | ✅ |
+| PKT-03 | Berat paket diisi manual dan tak berubah walau isi atau berat isi berubah | ✅ |
+| PKT-04 | Pesanan menyimpan potret isi; batal mengembalikan stok menurut potret, bukan isi terkini | ✅ |
+| PKT-05 | Produk khusus isi paket bisa ditayangkan satuan bila syaratnya lengkap (422 `SYARAT_TAYANG` bila kurang) | ✅ |
+| PKT-06 | Detail Pesanan OMS menampilkan isi paket dan SKU untuk pengemasan | ✅ |
+
+### 5.4 Combo dan promosi — rincian: [checkout-flow.md](checkout-flow.md), [oms-dashboard.md](oms-dashboard.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| CMB-01 | Combo punya tepat satu produk utama dan hanya tayang di halaman produk utama | ✅ |
+| CMB-02 | Harga combo = Σ harga di paket × jumlah, dihitung ulang server | ✅ |
+| CMB-03 | Isi atau jumlah tak cocok dengan combo → item jatuh ke harga satuan | ✅ |
+| CMB-04 | Performa Paket: terjual, pesanan, omzet; hanya pesanan Lunas yang tidak batal | ✅ |
+| PRM-01 | Jenis promo: gratis ongkir, hadiah produk, diskon nominal, diskon persen; dengan minimum belanja dan periode | ✅ |
+| PRM-02 | Kuota pemakaian opsional, dan kuota habis ditolak saat checkout | ✅ |
+| PRM-03 | Status kedaluwarsa dihitung dari tanggal akhir, tidak disimpan | ✅ |
+| PRM-04 | Performa Promo: pesanan, omzet, biaya, pembeli baru; hanya pesanan Lunas yang tidak batal | ✅ |
+
+### 5.5 Gudang dan stok — rincian: [warehouse.md](warehouse.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| GDG-01 | Sistem wajib tidak berasumsi satu gudang. Operasional saat ini satu gudang aktif (Gudang Utama), Gudang Jakarta nonaktif | ✅ |
+| GDG-02 | Stok gudang nonaktif tak dihitung sebagai stok pembeli | ✅ |
+| GDG-03 | Gudang default tak bisa dihapus atau dinonaktifkan; gudang berstok atau berpesanan tak bisa dihapus | ✅ |
+| GDG-04 | Stok hanya diedit di Kelola Stok, satu baris per penyuntingan, dengan rekap konfirmasi dan undo; form Tambah Produk boleh mengisi stok awal | ✅ |
+| GDG-05 | Impor CSV stok: pratinjau dulu, satu galat menolak seluruh impor | ✅ |
+| GDG-06 | Setiap perubahan stok wajib tercatat di `stock_mutations`, dengan alasan `manual_update`, `product_form`, `order`, atau `order_cancelled` | ✅ |
+| GDG-07 | Stok menipis = persen per gudang (1–99, bawaan 20) terhadap stok sesudah pengisian terakhir | ✅ |
+| GDG-08 | Pesanan belum bayar menahan stok sampai dibayar atau ditutup | ✅ |
+| GDG-09 | Transfer stok antar gudang | ⬜ |
+
+### 5.6 Pesanan dan refund
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| OPS-01 | Daftar pesanan: filter tanggal, kurir, pembayaran, status, gudang; urut total dan tanggal; tersimpan di URL | ✅ |
+| OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali (🟡 pagar ini belum merge) | ✅ |
+| OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli | ✅ |
+| OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
+| OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | 🟡 belum merge |
+| OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
+| OPS-07 | Input resi manual untuk pesanan yang dibooking di luar sistem | ⬜ |
+| RFD-01 | Pembatalan pesanan Lunas wajib memasukkannya ke halaman Pengembalian Dana | ✅ |
+| RFD-02 | Refund dari OMS hanya peran admin; baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
+| RFD-03 | QRIS, e-wallet, kartu: otomatis dari OMS. VA: manual ke rekening pembeli, lalu dicatat di OMS | ✅ |
+| RFD-04 | Bisa ditutup sebagai Tidak Perlu dengan catatan | ✅ |
+| RFD-05 | Refund selesai dilaporkan ke GA4 sekali per pesanan | ✅ |
+| RFD-06 | Refund wajib dijalankan dari OMS; refund langsung dari dashboard gateway tak tercatat | ✅ aturan operasional |
+
+### 5.7 Dashboard, notifikasi, setelan — rincian: [oms-dashboard.md](oms-dashboard.md)
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| DSH-01 | Pendapatan dipecah Lunas, Pending, Dibatalkan; pesanan dibayar lalu batal tak dihitung pendapatan | ✅ |
+| DSH-02 | Periode hari ini, 7 hari, 30 hari, bulan ini, tahun ini, custom, dihitung dalam WIB, dengan pembanding periode sebelumnya | ✅ |
+| DSH-03 | Widget produk terlaris, pesanan terbaru, stok rendah memakai data nyata | ✅ |
+| NTF-01 | Notifikasi dihitung dari keadaan terkini, tanpa tabel; status baca per admin | ✅ |
+| NTF-02 | Tab Semua, Pesanan, Stok, Ulasan | ✅ |
+| SET-01 | Setelan toko: profil, ambang stok, minimum belanja, hari libur, jam jemput; tulis hanya admin | ✅ |
+| SET-02 | Alamat gudang di Profil Toko hanya baca; sumbernya tabel `warehouses` | ✅ |
+
+### 5.8 Analitik
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| ANL-01 | GA4 dan Pixel hanya di toko, tidak di `/oms` dan `/maintenance` | ✅ |
+| ANL-02 | Event browser: lihat produk, tambah keranjang, mulai checkout, pilih kurir, pencarian | ✅ |
+| ANL-03 | `purchase` / `Purchase` dikirim dari server saat Lunas, bukan dari browser; `event_id` = nomor invoice; email dan telepon di-hash | ✅ |
+
+## 6. Kebutuhan Data
+
+| Tabel | Isi | Catatan |
+|---|---|---|
+| `products`, `product_variants` | Katalog | `berat` gram, boleh kosong; `archived`, `khusus_paket` |
+| `product_stock_per_warehouse` | Stok per gudang | Sumber kebenaran stok; kolom stok lama hanya cerminan |
+| `warehouses` | Gudang | Hanya boleh satu default |
+| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email` |
+| `product_combos`, `product_combo_items` | Combo | Potret nama dan harga |
+| `promotions` | Promo | Kuota di `usage_limit` / `usage_count` |
+| `reviews` | Ulasan | Unik per pesanan × produk |
+| `stock_mutations` | Riwayat stok | FK `SET NULL` + potret nama |
+| `mengantar_daily_pickup` | Slot jemput | Unik per tanggal, alamat, jam |
+| `store_settings` | Setelan | Key-value, tanpa policy publik |
+| `admin_users`, `admin_activity_log` | Akun dan log admin | Tanpa akses publik |
+
+Skema resmi ada di `supabase/migrations/`. Setiap migration yang dijalankan wajib dicatat di
+`public.schema_migrations`.
+
+**Tugas terjadwal (`vercel.json`):**
+
+| Cron | WIB | Tugas |
+|---|---|---|
+| `/api/cron/mengantar-pickup` | 06.00 Senin–Sabtu | Membuat slot jemput, memproses booking tertunda |
+| `/api/cron/expire-orders` | 08.00 harian | Menutup pesanan lewat tenggat, merapikan status bayar, menangkap pembayaran terlambat |
+| `/api/cron/sync-delivered` | 09.00 harian | Mengunci tanggal terima dari kurir |
+
+## 7. Kebutuhan Antarmuka Eksternal
+
+| Sistem | Dipakai untuk | Aturan penting |
+|---|---|---|
+| Midtrans | Snap, notifikasi, Get Status, batal, refund | Notifikasi: `POST /api/webhooks/midtrans`. Preview mengirim `X-Override-Notification` ke dirinya sendiri |
+| Xendit | Pesanan lama | Ditutup dan di-refund lewat gateway penerbitnya |
+| Mengantar | Cari alamat, ongkir, jemput, booking, batal, lacak | API key di dalam URL sehingga wajib server-side. Kode kurir `JT` dan `spx`. Panggilan berbayar wajib konfirmasi pemilik |
+| Supabase | Database, Storage | Service role hanya di server; baca publik memakai anon + RLS |
+| GA4, Meta | Analitik dan iklan | Lihat ANL-* |
+
+## 8. Kebutuhan Non-Fungsional
+
+| ID | Kebutuhan | Status |
+|---|---|---|
+| NFR-01 **Keamanan** | Semua angka berdampak uang berasal dari server | ✅ |
+| NFR-02 | Input divalidasi ulang di server; gagal pembatalan menjawab identik agar tak membocorkan invoice | ✅ |
+| NFR-03 | Rate limit terpusat di `lib/rate-limit.ts`, 429 dengan pesan generik, kunci = hal yang diserang | 🟡 per instance |
+| NFR-04 | Header keamanan di `next.config.ts`; CSP masih report-only | 🟡 |
+| NFR-05 | CI wajib hijau: lint, typecheck, `npm audit` level high | ✅ |
+| NFR-06 **Keandalan** | Efek uang dan stok idempoten: notifikasi ganda, klik ganda, cron ulang tak mengubah hasil | ✅ |
+| NFR-07 | Kegagalan pihak ketiga tak boleh senyap: ditandai di pesanan dan tampil di OMS | ✅ |
+| NFR-08 | Pencatatan riwayat dan analitik bersifat best effort, tak boleh menggagalkan transaksi | ✅ |
+| NFR-09 **Performa** | Tolok ukur tetap: WebPageTest iPhone 15, 4G, Singapura. Terukur 29 Okt 2026: LCP katalog 2,13 detik. Target resmi `[KONFIRMASI]` | 🟡 |
+| NFR-10 | Baca toko memakai cache dengan invalidasi tag; OMS dan pembuatan pesanan wajib membaca data segar | ✅ |
+| NFR-11 | Daftar foto dibatasi jumlahnya karena tiap foto menambah egress Supabase | ✅ |
+| NFR-12 **Privasi** | Cookie tak menyimpan data sensitif; endpoint publik tak mengembalikan identitas yang tak dipakai UI | ✅ |
+| NFR-13 | Kebijakan Privasi dan Syarat & Ketentuan tersedia; kode ada, dinonaktifkan `LEGAL_PAGES_ENABLED` | 🟡 |
+| NFR-14 | Masa simpan data pembeli | ⬜ `[KONFIRMASI]` |
+| NFR-15 **Kompatibilitas** | Tampilan berfungsi di mobile dan desktop; waktu bisnis selalu WIB | ✅ |
+| NFR-16 **Keterujian** | Unit test (725 tes per 5 Nov 2026) wajib lolos sebelum commit; spec Playwright di `tests/e2e` tidak ikut gerbang CI | ✅ |
+
+## 9. Batasan dan Asumsi
+
+- Paket Vercel saat ini membatasi fungsi di satu region, dan region itu wajib mengikuti database.
+- Migration dijalankan manual lewat SQL Editor Supabase, ke preview dulu lalu production.
+- Sebagian besar kode punya jalur aman bila migration belum jalan, tetapi jalur itu bukan pengganti migration.
+- Pesanan lama bisa punya status atau email kosong; itu data warisan, bukan bug filter.
+
+## 10. Butir yang Perlu Dikonfirmasi
+
+| # | Pertanyaan | Terkait |
+|---|---|---|
+| 1 | Apakah kunci Midtrans dan Mengantar di production sudah kunci asli? Catatan terakhir (Okt 2026) masih sandbox | BYR-10, KRM-* |
+| 2 | Apakah booking dan pembatalan Shopee Express sudah teruji cukup untuk dianggap ✅? | KRM-10 |
+| 3 | Toko tidak mengirim email sendiri (tak ada kode pengirim, template hanya pratinjau). Apakah pembeli cukup menerima email dari gateway? | BYR, PSN |
+| 4 | Angka di beranda tertulis tetap di kode: "3,4 Juta+ Pembeli Puas", "4,9 Rating", "100% Produk Original". Apakah ada sumbernya? | KAT-01 |
+| 5 | Target performa resmi: berapa batas LCP yang dianggap lulus? | NFR-09 |
+| 6 | Berapa lama data pembeli disimpan? | NFR-14 |
+| 7 | Staff boleh mengubah apa saja? | AUT-07 |
+| 8 | Kapan halaman legal dinyalakan? Kontaknya masih placeholder | NFR-13 |
+| 9 | Berapa lama refund dijanjikan selesai ke pembeli? Belum ada aturannya | RFD-* |
+
+## 11. Pemeliharaan Dokumen
+
+- Perubahan perilaku wajib memperbarui baris terkait di SRS ini **dalam commit yang sama**.
+- Fitur baru mendapat ID baru; fitur dihapus ditandai "dihapus", ID-nya tidak dipakai ulang.
+- Saat bertentangan, **kode dan unit test adalah acuan perilaku**, lalu perbaiki dokumennya.
+  Sebagian `docs/` yang dirujuk berisi catatan lama, misalnya menyebut Xendit sebagai satu-satunya gateway.

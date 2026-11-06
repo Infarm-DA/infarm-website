@@ -16,7 +16,7 @@ import { X, Leaf, Clock, MapPin, Star, Ban, ShoppingBag } from 'lucide-react'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
 import { generateCancelToken } from '@/lib/order-token'
 import { formatRupiah } from '@/lib/format'
-import { formatArrivalRange, parseEstimateDays } from '@/lib/delivery-estimate'
+import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import type { Order } from '@/types/order'
 import PayNowButton from '@/components/payment/PayNowButton'
 import PaymentStatusWatcher from '@/components/payment/PaymentStatusWatcher'
@@ -46,26 +46,6 @@ function formatShortDate(iso: string): string {
   }).format(d)
 }
 
-// Rentang estimasi tiba, mis. "26 Sep – 28 Sep".
-//
-// Sampai 24 Sep 2026 ini dikarang: tanggal pesanan +2 s/d +4 hari untuk SEMUA tujuan. Sekarang
-// lamanya diambil dari estimasi Mengantar yang tersimpan di pesanan (orders.estimasi_kirim) —
-// janji yang sama dengan yang pembeli lihat di baris kurir saat checkout.
-//
-// Dihitung sejak kurir DIJADWALKAN mengambil paket (orders.pickup_date, pukul 17.00 WIB — jam slot
-// penjemputan), bukan sejak resi terbit: pesanan Sabtu sore, Minggu, atau saat libur Lebaran
-// baru bergerak pada hari kerja berikutnya, dan menghitung dari waktu booking menjanjikan tanggal
-// tiba yang mustahil. Pesanan tanpa jadwal tercatat (dibooking sebelum kolomnya ada) jatuh ke
-// waktu resi terbit, lalu ke tanggal pesanan. Pesanan lama tanpa estimasi → perkiraan 2–4 hari.
-function estimasiTiba(
-  order: Pick<Order, 'date' | 'shipmentBookedAt' | 'deliveryEstimate' | 'pickupDate'>,
-): string {
-  // 17.00 WIB = 10.00 UTC pada tanggal yang sama.
-  const start = order.pickupDate
-    ? `${order.pickupDate}T10:00:00.000Z`
-    : (order.shipmentBookedAt ?? order.date)
-  return formatArrivalRange(start, parseEstimateDays(order.deliveryEstimate))
-}
 
 export default async function CheckoutSuccessPage({
   searchParams,
@@ -208,7 +188,7 @@ export default async function CheckoutSuccessPage({
               <div className="mt-6 rounded-2xl bg-brand-primary p-5 text-white">
                 <div className="flex items-center gap-2">
                   <Clock className="h-4 w-4" />
-                  <p className="text-sm font-semibold">Estimasi Tiba: {estimasiTiba(data)}</p>
+                  <p className="text-sm font-semibold">Estimasi Tiba: {estimateArrivalForOrder(data)}</p>
                 </div>
                 <p className="mt-1 text-sm text-white/80">
                   Pesananmu akan segera dikirimkan oleh kurir kami.
