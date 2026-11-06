@@ -1494,6 +1494,43 @@ export async function claimPaidTransition(
   return order ? { status: 'CLAIMED', order } : { status: 'ERROR' }
 }
 
+// Hasil `claimExpiredTransition`. Hanya CLAIMED yang boleh mengembalikan stok.
+export type ExpiredTransition = 'CLAIMED' | 'ALREADY_CANCELLED' | 'ALREADY_PAID' | 'ERROR'
+
+// Menutup pesanan kedaluwarsa (Gagal/Dibatalkan) SEKALI SAJA, walau dipanggil serentak.
+//
+// Pasangan claimPaidTransition, dengan syarat WHERE yang sama: database yang memilih satu pemenang
+// antara kedaluwarsa, pembayaran, dan pembatalan. Pemeriksaan dari baris yang dibaca lebih dulu tak
+// cukup: pesanan yang baru Lunas bisa tertimpa Dibatalkan, dan dua penutupan serentak mengembalikan
+// stok dua kali.
+export async function claimExpiredTransition(
+  orderId: string,
+  opts?: { transactionId?: string },
+): Promise<ExpiredTransition> {
+  const patch: Record<string, string> = {
+    status_pembayaran: PAYMENT_TO_DB.Gagal,
+    order_status: STATUS_TO_DB.Dibatalkan,
+  }
+  if (opts?.transactionId) patch.id_transaksi = opts.transactionId
+
+  const result = await writePaymentPatch(orderId, patch, true)
+  if (result === 'written') return 'CLAIMED'
+  if (result === 'error') return 'ERROR'
+
+  // Tak ada baris yang lolos syarat: baca ulang untuk tahu siapa yang menang.
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('status_pembayaran, order_status')
+    .eq('nomor_invoice', orderId)
+    .maybeSingle()
+  if (error || !data) return 'ERROR'
+  const row = data as { status_pembayaran: string; order_status: string }
+  if (row.order_status === STATUS_TO_DB.Dibatalkan) return 'ALREADY_CANCELLED'
+  if (row.status_pembayaran === PAYMENT_TO_DB.Lunas) return 'ALREADY_PAID'
+  return 'ERROR'
+}
+
 // Mencatat pembayaran yang masuk SETELAH pesanan dibatalkan — lalu memasukkannya ke daftar refund.
 //
 // Terjadi bila pembeli membayar tagihan yang tak bisa ditutup, mis. DANA (Midtrans menjawab 404 untuk

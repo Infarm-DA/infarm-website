@@ -156,6 +156,7 @@ wajib dikembalikan.
 | BYR-08 | Pembayaran yang masuk setelah pesanan dibatalkan wajib dicatat Lunas + `PERLU_REFUND`, tanpa menghidupkan pesanan, tanpa booking, tanpa event pembelian | ✅ |
 | BYR-09 | Cron membaca status gateway sebelum menutup pesanan: yang sudah Settlement ditandai Lunas, status tak terbaca dilewati | ✅ |
 | BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
+| BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | 🟡 belum merge |
 
 **Batasan gateway yang harus diterima sistem:**
 - Halaman Snap tak bisa dimatikan lewat API, dan penutupan hanya berlaku untuk transaksi yang metodenya sudah dipilih.
