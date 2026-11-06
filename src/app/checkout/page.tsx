@@ -910,14 +910,21 @@ export default function CheckoutPage() {
       // `nomor_invoice` yang baru dibuat server. Urutan ini juga berarti pesanannya TIDAK HILANG
       // bila penerbitan tagihan gagal: ia tetap ada berstatus Menunggu Pembayaran, dan pembeli
       // diarahkan ke halaman sukses yang menyediakan tombol bayar ulang.
-      const payRes = await fetch('/api/payments/invoice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invoice: data.invoice }),
-      })
-      const payData = (await payRes.json().catch(() => ({}))) as {
-        invoiceUrl?: string
-        error?: string
+      //
+      // try/catch sendiri, terpisah dari catch di bagian bawah fungsi. Koneksi yang putus di titik ini
+      // dulu jatuh ke catch itu: pesan "coba lagi" tampil dan tombol bayar aktif lagi padahal pesanan
+      // sudah tersimpan, sehingga pembeli membuat pesanan kedua dan stoknya tertahan dua kali.
+      let payRes: Response | null = null
+      let payData: { invoiceUrl?: string; error?: string } = {}
+      try {
+        payRes = await fetch('/api/payments/invoice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ invoice: data.invoice }),
+        })
+        payData = (await payRes.json().catch(() => ({}))) as typeof payData
+      } catch (e) {
+        console.error('[checkout] koneksi putus saat menerbitkan tagihan:', e)
       }
 
       // Keranjang dikosongkan SETELAH penerbitan tagihan selesai, bukan sebelumnya.
@@ -928,7 +935,7 @@ export default function CheckoutPage() {
       // hasilnya.
       clearCart()
 
-      if (payRes.ok && payData.invoiceUrl) {
+      if (payRes?.ok && payData.invoiceUrl) {
         // ── Tombol "kembali" browser harus mendarat di HALAMAN STATUS PESANAN ──
         //
         // Sebelumnya di sini dipakai `location.replace`, yang menukar entri checkout dengan halaman
@@ -961,7 +968,7 @@ export default function CheckoutPage() {
       // tepat di atas: keranjang sudah dikosongkan, jadi /checkout tak boleh tertinggal di riwayat
       // browser. Dengan `push`, satu kali tombol Back memulangkan pembeli ke halaman checkout tanpa
       // isi dan ia melihat keadaan kosong yang membingungkan padahal pesanannya sudah tersimpan.
-      console.error('[checkout] gagal menerbitkan tagihan:', payData.error ?? payRes.status)
+      console.error('[checkout] gagal menerbitkan tagihan:', payData.error ?? payRes?.status ?? 'jaringan')
       router.replace(
         `/checkout/success?invoice=${encodeURIComponent(data.invoice)}&pay_error=1`,
       )
