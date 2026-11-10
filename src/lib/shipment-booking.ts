@@ -5,6 +5,7 @@
 // Dipisah dari route webhook Xendit supaya SATU implementasi dipakai dua pemicu:
 //   1. POST /api/webhooks/xendit  → pembayaran nyata
 //   2. POST /api/dev/simulate-payment → simulasi saat Xendit belum aktif (dev-only)
+//   3. POST /api/oms/shipments/rebook → tombol "Booking ulang" admin di OMS (sejak 10 Nov 2026)
 // Kalau logikanya diduplikasi di dua tempat, jalur simulasi akan perlahan menyimpang dari jalur
 // nyata dan pengujian berhenti bermakna.
 

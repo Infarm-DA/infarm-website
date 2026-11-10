@@ -17,6 +17,7 @@ import DateRangePicker from '@/components/oms/DateRangePicker'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
+import { canRebook } from '@/lib/shipment-actions'
 import type {
   Order,
   OrderFulfillmentStatus,
@@ -198,6 +199,81 @@ function OrdersContent() {
       setToast('Gagal menghubungi server. Coba lagi.')
     } finally {
       setMengulangHapus('')
+    }
+  }
+
+  // Invoice yang sedang dibooking ulang (tombol di kolom No. Resi).
+  const [membookingUlang, setMembookingUlang] = useState('')
+
+  // Membooking ulang kurir untuk pesanan Lunas yang booking-nya gagal atau tak pernah berjalan.
+  //
+  // Sampai 10 Nov 2026 notifikasi "Booking kurir gagal" menyuruh admin booking ulang tanpa ada
+  // tombolnya. Konfirmasi wajib: booking yang berhasil memotong saldo Mengantar.
+  async function bookingUlang(target: Order) {
+    if (membookingUlang) return
+    const yakin = window.confirm(
+      `Booking ulang kurir untuk ${target.orderId}?\n\n` +
+        'Bila berhasil, saldo Mengantar terpotong dan resi terbit. ' +
+        'Kalau kurir sebelumnya menolak rute, booking ulang akan gagal lagi — booking kurir lain di dashboard Mengantar.',
+    )
+    if (!yakin) return
+
+    setMembookingUlang(target.orderId)
+    try {
+      const res = await fetch('/api/oms/shipments/rebook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        outcome?:
+          | { status: 'BOOKED'; trackingNumber: string; service: string }
+          | { status: 'DEFERRED'; pickupDate: string }
+          | { status: 'FAILED'; reason: string; detail: string }
+          | { status: 'ALREADY_BOOKED' | 'IN_PROGRESS' | 'BOOKED_BUT_NOT_SAVED'; trackingNumber?: string }
+      }
+
+      if (!res.ok || !data.outcome) {
+        setToast(data.error ?? 'Booking ulang gagal diproses.')
+        return
+      }
+
+      const o = data.outcome
+      if (o.status === 'BOOKED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId
+              ? { ...x, trackingNumber: o.trackingNumber, shipmentStatus: 'BOOKED', shipmentError: undefined }
+              : x,
+          ),
+        )
+        setToast(`Resi ${o.trackingNumber} terbit untuk ${target.orderId}.`)
+      } else if (o.status === 'DEFERRED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId ? { ...x, shipmentStatus: 'DEFERRED', pickupDate: o.pickupDate } : x,
+          ),
+        )
+        setToast(`Jemput ${formatPickupDay(o.pickupDate)} di luar jendela Mengantar — dibooking otomatis nanti.`)
+      } else if (o.status === 'FAILED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId
+              ? { ...x, shipmentStatus: 'FAILED', shipmentError: `${o.reason}: ${o.detail}` }
+              : x,
+          ),
+        )
+        setToast(`Booking ${target.orderId} masih gagal (${o.reason}). Booking di dashboard Mengantar, lalu catat resinya manual.`)
+      } else if (o.status === 'BOOKED_BUT_NOT_SAVED') {
+        setToast(`Resi ${o.trackingNumber} terbit tapi GAGAL disimpan. Catat resinya manual.`)
+      } else {
+        setToast(`${target.orderId} sedang/sudah dibooking. Muat ulang halaman.`)
+      }
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMembookingUlang('')
     }
   }
 
@@ -714,6 +790,21 @@ function OrdersContent() {
                           </span>
                         ) : (
                           '—'
+                        )}
+
+                        {/* Booking ulang: pesanan Lunas yang booking-nya gagal (FAILED) atau tak
+                            pernah berjalan. Aturannya sama dengan server (lib/shipment-actions.ts). */}
+                        {canRebook(order) && (
+                          <div className="mt-1.5">
+                            <button
+                              type="button"
+                              onClick={() => bookingUlang(order)}
+                              disabled={Boolean(membookingUlang)}
+                              className="whitespace-nowrap rounded-full border border-red-300 px-2 py-1 font-sans text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {membookingUlang === order.orderId ? 'Membooking…' : 'Booking ulang'}
+                            </button>
+                          </div>
                         )}
 
                         {/* Penjemputan yang GAGAL DIHAPUS saat pesanan dibatalkan (MGT-66).
