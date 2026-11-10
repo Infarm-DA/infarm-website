@@ -71,6 +71,11 @@ function OrdersContent() {
   // Gudang aktif untuk dropdown filter (dari endpoint list, bukan /api/warehouses/list — supaya
   // halaman ini tetap satu request).
   const [warehouses, setWarehouses] = useState<{ id: string; nama: string }[]>([])
+  // Kolom Gudang hanya berguna bila ada lebih dari satu gudang aktif. Dengan satu gudang isinya
+  // selalu sama dan hanya mendorong kolom Aksi keluar layar (keputusan pemilik 10 Nov 2026). Muncul
+  // lagi otomatis begitu gudang kedua diaktifkan — jangan diganti penghapusan permanen.
+  const showWarehouseColumn = warehouses.length > 1
+  const columnCount = showWarehouseColumn ? 10 : 9
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
@@ -603,7 +608,7 @@ function OrdersContent() {
                   <th className="px-5 py-3.5">Pembayaran</th>
                   <th className="px-5 py-3.5">Status</th>
                   {/* Ditaruh setelah Status agar status pesanan & gudang pemenuhnya terbaca sekali scan */}
-                  <th className="px-5 py-3.5">Gudang</th>
+                  {showWarehouseColumn && <th className="px-5 py-3.5">Gudang</th>}
                   <th className="px-5 py-3.5">Tanggal</th>
                   <th className="px-5 py-3.5 text-right">Aksi</th>
                 </tr>
@@ -612,13 +617,13 @@ function OrdersContent() {
                 {/* Loading / kosong */}
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="px-5 py-12 text-center text-sm text-gray-400">
+                    <td colSpan={columnCount} className="px-5 py-12 text-center text-sm text-gray-400">
                       Memuat pesanan…
                     </td>
                   </tr>
                 ) : pageOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-5 py-16 text-center">
+                    <td colSpan={columnCount} className="px-5 py-16 text-center">
                       <Inbox className="mx-auto h-8 w-8 text-gray-300" />
                       <p className="mt-2 text-sm font-medium text-gray-500">
                         Belum ada pesanan
@@ -776,13 +781,15 @@ function OrdersContent() {
                         )}
                       </td>
                       {/* Gudang pemenuh — pesanan lama (warehouse_id NULL) tampil netral, tak kosong */}
-                      <td className="px-5 py-4">
-                        {order.warehouseName ? (
-                          <span className="text-gray-700">{order.warehouseName}</span>
-                        ) : (
-                          <span className="text-xs italic text-gray-400">{WAREHOUSE_UNSET_LABEL}</span>
-                        )}
-                      </td>
+                      {showWarehouseColumn && (
+                        <td className="px-5 py-4">
+                          {order.warehouseName ? (
+                            <span className="text-gray-700">{order.warehouseName}</span>
+                          ) : (
+                            <span className="text-xs italic text-gray-400">{WAREHOUSE_UNSET_LABEL}</span>
+                          )}
+                        </td>
+                      )}
                       {/* Tanggal */}
                       <td className="px-5 py-4 whitespace-nowrap text-gray-500">
                         {formatDate(order.date)}

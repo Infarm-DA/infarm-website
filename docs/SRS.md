@@ -286,6 +286,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | ID | Kebutuhan | Status |
 |---|---|---|
 | OPS-01 | Daftar pesanan: filter tanggal, kurir, pembayaran, status, gudang; urut total dan tanggal; tersimpan di URL | ✅ |
+| OPS-08 | Kolom Gudang di daftar pesanan hanya tampil bila ada lebih dari satu gudang aktif | 🟡 belum merge |
 | OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali (🟡 pagar ini belum merge) | ✅ |
 | OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli | ✅ |
 | OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
