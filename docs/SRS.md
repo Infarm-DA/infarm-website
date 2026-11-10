@@ -155,6 +155,7 @@ wajib dikembalikan.
 | BYR-07 | Halaman sukses membaca status dari database, bukan parameter URL; menampilkan Lunas, Menunggu (+ tombol bayar), atau Dibatalkan | ✅ |
 | BYR-08 | Pembayaran yang masuk setelah pesanan dibatalkan wajib dicatat Lunas + `PERLU_REFUND`, tanpa menghidupkan pesanan, tanpa booking, tanpa event pembelian | ✅ |
 | BYR-09 | Cron membaca status gateway sebelum menutup pesanan: yang sudah Settlement ditandai Lunas, status tak terbaca dilewati | ✅ |
+| BYR-11 | Cron merapikan status bayar pesanan batal yang masih Menunggu menjadi Gagal hanya bila saat ditulis masih Dibatalkan dan masih Menunggu; pembayaran yang tercatat di sela pemeriksaan tak boleh tertimpa | 🟡 belum merge |
 | BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
 | BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | 🟡 belum merge |
 

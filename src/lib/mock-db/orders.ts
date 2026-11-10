@@ -1584,6 +1584,30 @@ export async function recordPaymentAfterCancel(
   return 'written'
 }
 
+// Menandai Gagal status bayar pesanan yang SUDAH dibatalkan tapi masih "Menunggu" (fase 2 cron
+// expire-orders). Murni pembukuan, tanpa menyentuh stok.
+//
+// Syaratnya ikut di WHERE (Dibatalkan & masih Menunggu), bukan diperiksa dari baris yang dibaca lebih
+// dulu: di antara baca dan tulis, notifikasi pembayaran bisa masuk dan recordPaymentAfterCancel mencatat
+// Lunas + PERLU_REFUND. Tulisan tanpa syarat akan menimpanya jadi Gagal, dan uang yang nyata masuk
+// hilang dari daftar Pengembalian Dana. 'no-row' = syaratnya sudah tak terpenuhi, bukan galat.
+export async function markCancelledPaymentFailed(orderId: string): Promise<'written' | 'no-row' | 'error'> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ status_pembayaran: PAYMENT_TO_DB.Gagal })
+    .eq('nomor_invoice', orderId)
+    .eq('order_status', STATUS_TO_DB.Dibatalkan)
+    .eq('status_pembayaran', PAYMENT_TO_DB.Menunggu)
+    .select('id')
+    .maybeSingle()
+  if (error) {
+    console.error(`[orders] gagal merapikan status bayar ${orderId}:`, error.message)
+    return 'error'
+  }
+  return data ? 'written' : 'no-row'
+}
+
 // Menulis patch status pembayaran. `onlyIfUnpaid` = syarat compare-and-swap untuk claimPaidTransition.
 // 'no-row' = tak ada baris yang cocok (invoice tak ada, atau syaratnya tak terpenuhi).
 async function writePaymentPatch(
