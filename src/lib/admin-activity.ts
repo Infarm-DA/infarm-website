@@ -34,6 +34,7 @@ export type AdminActivityAction =
   | 'order.backfill_mengantar_ids'
   | 'shipment.cancel'
   | 'shipment.rebook'
+  | 'shipment.manual'
   | 'refund.create'
   | 'refund.xendit'
   | 'refund.midtrans'

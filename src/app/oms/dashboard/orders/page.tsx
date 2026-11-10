@@ -17,7 +17,8 @@ import DateRangePicker from '@/components/oms/DateRangePicker'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
-import { canRebook } from '@/lib/shipment-actions'
+import { canRebook, canRecordManualShipment, type ManualShipmentInput } from '@/lib/shipment-actions'
+import ManualShipmentModal from '@/components/oms/ManualShipmentModal'
 import type {
   Order,
   OrderFulfillmentStatus,
@@ -275,6 +276,31 @@ function OrdersContent() {
     } finally {
       setMembookingUlang('')
     }
+  }
+
+  // Pesanan yang sedang dibuka di form "Catat resi manual".
+  const [manualOrder, setManualOrder] = useState<Order | null>(null)
+
+  // Resi manual tersimpan → perbarui baris di tempat (status tetap Diproses), tutup form + toast.
+  function handleManualSaved(input: ManualShipmentInput) {
+    const target = manualOrder
+    if (!target) return
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.orderId === target.orderId
+          ? {
+              ...o,
+              trackingNumber: input.trackingNumber,
+              shipmentStatus: 'BOOKED',
+              shipmentError: undefined,
+              pickupDate: input.pickupDate,
+              logistics: { courier: input.courier, service: input.service },
+            }
+          : o,
+      ),
+    )
+    setManualOrder(null)
+    setToast(`Resi ${input.trackingNumber} dicatat untuk ${target.orderId}.`)
   }
 
   // Ganti data order di tabel (in-place) setelah update sukses, lalu tutup modal + toast
@@ -794,16 +820,33 @@ function OrdersContent() {
 
                         {/* Booking ulang: pesanan Lunas yang booking-nya gagal (FAILED) atau tak
                             pernah berjalan. Aturannya sama dengan server (lib/shipment-actions.ts). */}
-                        {canRebook(order) && (
-                          <div className="mt-1.5">
-                            <button
-                              type="button"
-                              onClick={() => bookingUlang(order)}
-                              disabled={Boolean(membookingUlang)}
-                              className="whitespace-nowrap rounded-full border border-red-300 px-2 py-1 font-sans text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                              {membookingUlang === order.orderId ? 'Membooking…' : 'Booking ulang'}
-                            </button>
+                        {(canRebook(order) || (order.shipmentStatus && canRecordManualShipment(order))) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {canRebook(order) && (
+                              <button
+                                type="button"
+                                onClick={() => bookingUlang(order)}
+                                disabled={Boolean(membookingUlang)}
+                                className="whitespace-nowrap rounded-full border border-red-300 px-2 py-1 font-sans text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {membookingUlang === order.orderId ? 'Membooking…' : 'Booking ulang'}
+                              </button>
+                            )}
+                            {/* Jalan keluar bila sistem tak bisa membooking (kurir menolak rute,
+                                saldo kurang, Mengantar bermasalah). Lebih pucat: booking lewat
+                                sistem selalu dicoba lebih dulu. Untuk pesanan yang belum pernah
+                                dibooking sama sekali (shipmentStatus kosong) sengaja tak
+                                ditampilkan — pada detik-detik pertama setelah bayar, webhook
+                                mungkin sedang membookingnya. */}
+                            {order.shipmentStatus && canRecordManualShipment(order) && (
+                              <button
+                                type="button"
+                                onClick={() => setManualOrder(order)}
+                                className="whitespace-nowrap rounded-full px-2 py-1 font-sans text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition hover:text-gray-700"
+                              >
+                                Catat resi manual
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -948,6 +991,15 @@ function OrdersContent() {
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
           onUpdated={handleUpdated}
+        />
+      )}
+
+      {/* === Modal catat resi manual === */}
+      {manualOrder && (
+        <ManualShipmentModal
+          order={manualOrder}
+          onClose={() => setManualOrder(null)}
+          onSaved={handleManualSaved}
         />
       )}
 

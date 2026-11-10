@@ -164,7 +164,8 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
     kind: 'booking_gagal',
     label: 'Booking kurir gagal',
     labelJamak: (n) => `${n} pesanan lunas gagal dibooking ke kurir`,
-    tindakan: 'Periksa pesan galat di kolom No. Resi, lalu tekan "Booking ulang".',
+    tindakan:
+      'Periksa pesan galat di kolom No. Resi, lalu tekan "Booking ulang". Bila kurir menolak rute, booking di dashboard Mengantar lalu "Catat resi manual".',
     href: '/oms/dashboard/orders?masalah=booking_gagal',
   },
   lunas_tanpa_resi: {

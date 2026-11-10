@@ -1832,6 +1832,62 @@ export async function updateShipment(
   return getOrderByOrderId(orderId)
 }
 
+// === Resi dicatat manual oleh admin ===
+
+// Hasil `recordManualShipment`: SAVED = tersimpan; TAKEN = pesanan sudah ber-resi/berubah keadaan
+// sejak dibaca (mis. booking otomatis selesai lebih dulu); ERROR = galat database.
+export type ManualShipmentSave = 'SAVED' | 'TAKEN' | 'ERROR'
+
+// Mencatat resi paket yang dibooking di luar sistem (dashboard Mengantar). Status pesanan TIDAK
+// diubah — tetap Diproses sampai kurir memindai paket (sync-tracking yang menaikkannya).
+//
+// Compare-and-swap: hanya menulis bila pesanan masih tanpa resi dan shipment_status masih salah
+// satu keadaan "belum ber-resi". Kalau booking otomatis (webhook/cron/booking ulang) selesai di
+// antara admin membuka form dan menyimpan, resi sistem yang menang dan admin mendapat TAKEN.
+//
+// pickup_date selalu ditulis (null bila tak diisi): pesanan DEFERRED membawa tanggal tunda yang
+// tak berlaku lagi setelah dibooking manual, dan tanggal basi memicu alarm jemput terlewat palsu.
+export async function recordManualShipment(
+  orderId: string,
+  input: {
+    courier: string
+    service: string
+    trackingNumber: string
+    pickupDate?: string
+    mengantarObjectId?: string
+  },
+): Promise<ManualShipmentSave> {
+  const supabase = createAdminClient()
+  const patch: Record<string, string | null> = {
+    shipment_status: 'BOOKED',
+    shipment_error: null,
+    shipment_booked_at: new Date().toISOString(),
+    no_tracking: input.trackingNumber,
+    nama_ekspedisi: input.courier,
+    jenis_layanan: input.service,
+    pickup_date: input.pickupDate ?? null,
+    pickup_time_id: null,
+  }
+  if (input.mengantarObjectId) patch.mengantar_order_object_id = input.mengantarObjectId
+
+  const { data, error } = await supabase
+    .from('orders')
+    .update(patch)
+    .eq('nomor_invoice', orderId)
+    .is('no_tracking', null)
+    .or(
+      'shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED,shipment_status.eq.BOOKING',
+    )
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    console.error(`[orders] gagal mencatat resi manual ${orderId}:`, error.message)
+    return 'ERROR'
+  }
+  return data ? 'SAVED' : 'TAKEN'
+}
+
 // Hasil `claimShipmentBooking`:
 //   CLAIMED     → pemanggil ini satu-satunya yang boleh memanggil POST /order sekarang.
 //   TAKEN       → pemanggil lain sedang/sudah membooking (BOOKING/BOOKED, atau resi sudah ada).
