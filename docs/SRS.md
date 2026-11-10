@@ -155,6 +155,7 @@ wajib dikembalikan.
 | BYR-07 | Halaman sukses membaca status dari database, bukan parameter URL; menampilkan Lunas, Menunggu (+ tombol bayar), atau Dibatalkan | ✅ |
 | BYR-08 | Pembayaran yang masuk setelah pesanan dibatalkan wajib dicatat Lunas + `PERLU_REFUND`, tanpa menghidupkan pesanan, tanpa booking, tanpa event pembelian | ✅ |
 | BYR-09 | Cron membaca status gateway sebelum menutup pesanan: yang sudah Settlement ditandai Lunas, status tak terbaca dilewati | ✅ |
+| BYR-11 | Cron merapikan status bayar pesanan batal yang masih Menunggu menjadi Gagal hanya bila saat ditulis masih Dibatalkan dan masih Menunggu; pembayaran yang tercatat di sela pemeriksaan tak boleh tertimpa | 🟡 belum merge |
 | BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
 | BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | 🟡 belum merge |
 
@@ -203,6 +204,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | KRM-01 | Booking kurir otomatis setelah Lunas | ✅ |
 | KRM-02 | Kegagalan booking wajib ditandai `FAILED` beserta alasannya dan tampil di OMS; pesanan tetap ada | ✅ |
 | KRM-03 | Booking idempoten: resi terbit tak pernah diganti, booking ganda dicegah | ✅ |
+| KRM-14 | POST /order mengirim header `idempotencyKey` = invoice (+ `-u<n>`): booking ulang setelah timeout/5xx memakai kunci yang sama sehingga Mengantar mengembalikan order lama, bukan menerbitkan resi kedua. Nomor percobaan (`orders.shipment_attempt`) hanya naik setelah penolakan pasti (4xx, kurir menolak) | 🟡 belum merge, uji sandbox |
 | KRM-04 | Tanggal jemput: Minggu dan hari libur admin dilewati; lewat cutoff → hari kerja berikutnya. Bawaan jemput 17.00, cutoff 15.00 | ✅ |
 | KRM-05 | Jam jemput dan cutoff bisa diatur per ekspedisi dan per tanggal; jemput 09–18, cutoff ≥ 06.00 dan ≤ jemput − 2 jam | ✅ |
 | KRM-06 | Mengantar hanya menerima jemput H+0 sampai H+2; bila lebih jauh, booking ditunda (`DEFERRED`) dan dijalankan cron saat masuk jendela | ✅ |
@@ -285,12 +287,14 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | ID | Kebutuhan | Status |
 |---|---|---|
 | OPS-01 | Daftar pesanan: filter tanggal, kurir, pembayaran, status, gudang; urut total dan tanggal; tersimpan di URL | ✅ |
+| OPS-08 | Kolom Gudang di daftar pesanan hanya tampil bila ada lebih dari satu gudang aktif | 🟡 belum merge |
 | OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali (🟡 pagar ini belum merge) | ✅ |
 | OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli | ✅ |
 | OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
 | OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | 🟡 belum merge |
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
-| OPS-07 | Input resi manual untuk pesanan yang dibooking di luar sistem | ⬜ |
+| OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | 🟡 belum merge |
+| OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING tertinggal tidak bisa dibooking ulang | 🟡 belum merge |
 | RFD-01 | Pembatalan pesanan Lunas wajib memasukkannya ke halaman Pengembalian Dana | ✅ |
 | RFD-02 | Refund dari OMS hanya peran admin; baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
 | RFD-03 | QRIS, e-wallet, kartu: otomatis dari OMS. VA: manual ke rekening pembeli, lalu dicatat di OMS | ✅ |

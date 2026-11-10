@@ -33,6 +33,8 @@ export type AdminActivityAction =
   | 'order.status_update'
   | 'order.backfill_mengantar_ids'
   | 'shipment.cancel'
+  | 'shipment.rebook'
+  | 'shipment.manual'
   | 'refund.create'
   | 'refund.xendit'
   | 'refund.midtrans'

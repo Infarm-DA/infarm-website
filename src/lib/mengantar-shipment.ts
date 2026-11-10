@@ -48,6 +48,7 @@ import 'server-only'
 
 import { describeCourierRejection } from '@/lib/mengantar-booking-response'
 import { courierIdFromLabel } from '@/lib/mengantar-estimate'
+import { isIdempotencyRejection } from '@/lib/mengantar-idempotency'
 import { mengantarWriteHost } from '@/lib/mengantar-host'
 import { getTodayPickupTimeId } from '@/lib/mengantar-pickup'
 import { readProducts } from '@/lib/mock-db/products'
@@ -95,7 +96,9 @@ export type ShipmentFailureReason =
   | 'blocked-environment' // host produksi ditulis dari luar deployment produksi (penjaga saldo)
   | 'no-pickup-time' // time_id tak bisa didapat (cron & fallback gagal)
   | 'incomplete-order' // data pesanan kurang (alamat/telepon/destination_id)
-  | 'http-error' // Mengantar menolak
+  | 'http-error' // Mengantar menolak (4xx / success:false) — PASTI tak ada order terbentuk
+  | 'server-error' // 5xx — order MUNGKIN sudah terbentuk sebagian; Mengantar memutar ulang galatnya
+  | 'idempotency-conflict' // 409/422/503 IDEMPOTENCY_* — order MUNGKIN sudah ada, cek dashboard
   | 'partial-error' // success:true tapi ada entri di `errors`/`ordersClosedDestination`
   | 'courier-rejected' // success:true tapi item berstatus error — kurir menolak rute/kiriman
   | 'no-awb' // respons tanpa cnote_no
@@ -199,7 +202,13 @@ function collectPartialErrors(body: unknown): string | null {
 // Membuat shipment order J&T untuk sebuah pesanan yang SUDAH dibayar.
 // Tidak menyentuh DB — pemanggil yang menyimpan hasil/kegagalannya, supaya modul ini bisa diuji
 // dan supaya keputusan "apa yang dilakukan saat gagal" ada di satu tempat (route handler).
-export async function createShipmentOrder(order: Order): Promise<ShipmentResult> {
+//
+// `idempotencyKey` (lib/mengantar-idempotency.ts) dikirim sebagai header — permintaan ulang dengan
+// kunci & isi yang sama dalam 24 jam mengembalikan order lama, bukan membuat order kedua.
+export async function createShipmentOrder(
+  order: Order,
+  options: { idempotencyKey?: string } = {},
+): Promise<ShipmentResult> {
   // Host lewat penjaga tulis (lib/mengantar-host.ts): host PRODUKSI hanya boleh dibooking dari
   // deployment produksi. Ini dicek PALING AWAL — sebelum menyentuh DB atau membuat slot pickup —
   // supaya lingkungan yang diblokir tak meninggalkan efek samping apa pun.
@@ -302,14 +311,31 @@ export async function createShipmentOrder(order: Order): Promise<ShipmentResult>
     const url = `${base.replace(/\/+$/, '')}/api/public/${encodeURIComponent(key)}/order`
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+      },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(ORDER_REQUEST_TIMEOUT_MS),
     })
     const text = await res.text()
 
+    // Mengantar mengembalikan order dari permintaan sebelumnya (kunci sama) — bukan order baru.
+    // Isinya diproses persis seperti jawaban biasa; log ini satu-satunya penanda bahwa booking
+    // ulang tadi menyelamatkan resi yang jawabannya dulu tak sampai.
+    if (res.headers.get('idempotent-replayed') === 'true') {
+      console.log(
+        `${LOG} booking ${order.orderId}: jawaban DIPUTAR ULANG Mengantar (kunci ${options.idempotencyKey ?? '-'}) — tak ada order baru`,
+      )
+    }
+
     if (!res.ok) {
-      return { ok: false, reason: 'http-error', detail: `${res.status} ${text.slice(0, 300)}` }
+      const detail = `${res.status} ${text.slice(0, 300)}`
+      // Dibedakan dari 'http-error' karena ketiganya berarti order MUNGKIN sudah ada: kunci
+      // percobaan tak boleh diganti (lihat shouldRotateIdempotencyKey).
+      if (isIdempotencyRejection(res.status, text)) return { ok: false, reason: 'idempotency-conflict', detail }
+      if (res.status >= 500) return { ok: false, reason: 'server-error', detail }
+      return { ok: false, reason: 'http-error', detail }
     }
 
     let parsed: unknown

@@ -164,14 +164,15 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
     kind: 'booking_gagal',
     label: 'Booking kurir gagal',
     labelJamak: (n) => `${n} pesanan lunas gagal dibooking ke kurir`,
-    tindakan: 'Periksa pesan galat di kolom No. Resi, lalu booking ulang.',
+    tindakan:
+      'Periksa pesan galat di kolom No. Resi, lalu tekan "Booking ulang". Bila kurir menolak rute, booking di dashboard Mengantar lalu "Catat resi manual".',
     href: '/oms/dashboard/orders?masalah=booking_gagal',
   },
   lunas_tanpa_resi: {
     kind: 'lunas_tanpa_resi',
     label: 'Lunas tapi belum ada resi',
     labelJamak: (n) => `${n} pesanan lunas belum punya resi setelah ${LUNAS_TANPA_RESI_MENIT} menit`,
-    tindakan: 'Booking kurir tidak pernah berjalan. Periksa log webhook Xendit, lalu booking manual.',
+    tindakan: 'Booking kurir tidak pernah berjalan. Tekan "Booking ulang" di kolom No. Resi.',
     href: '/oms/dashboard/orders?masalah=lunas_tanpa_resi',
   },
   tagihan_masih_hidup: {

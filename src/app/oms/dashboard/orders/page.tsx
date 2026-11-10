@@ -17,6 +17,8 @@ import DateRangePicker from '@/components/oms/DateRangePicker'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
+import { canRebook, canRecordManualShipment, type ManualShipmentInput } from '@/lib/shipment-actions'
+import ManualShipmentModal from '@/components/oms/ManualShipmentModal'
 import type {
   Order,
   OrderFulfillmentStatus,
@@ -71,6 +73,11 @@ function OrdersContent() {
   // Gudang aktif untuk dropdown filter (dari endpoint list, bukan /api/warehouses/list — supaya
   // halaman ini tetap satu request).
   const [warehouses, setWarehouses] = useState<{ id: string; nama: string }[]>([])
+  // Kolom Gudang hanya berguna bila ada lebih dari satu gudang aktif. Dengan satu gudang isinya
+  // selalu sama dan hanya mendorong kolom Aksi keluar layar (keputusan pemilik 10 Nov 2026). Muncul
+  // lagi otomatis begitu gudang kedua diaktifkan — jangan diganti penghapusan permanen.
+  const showWarehouseColumn = warehouses.length > 1
+  const columnCount = showWarehouseColumn ? 10 : 9
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
@@ -194,6 +201,106 @@ function OrdersContent() {
     } finally {
       setMengulangHapus('')
     }
+  }
+
+  // Invoice yang sedang dibooking ulang (tombol di kolom No. Resi).
+  const [membookingUlang, setMembookingUlang] = useState('')
+
+  // Membooking ulang kurir untuk pesanan Lunas yang booking-nya gagal atau tak pernah berjalan.
+  //
+  // Sampai 10 Nov 2026 notifikasi "Booking kurir gagal" menyuruh admin booking ulang tanpa ada
+  // tombolnya. Konfirmasi wajib: booking yang berhasil memotong saldo Mengantar.
+  async function bookingUlang(target: Order) {
+    if (membookingUlang) return
+    const yakin = window.confirm(
+      `Booking ulang kurir untuk ${target.orderId}?\n\n` +
+        'Bila berhasil, saldo Mengantar terpotong dan resi terbit. ' +
+        'Kalau kurir sebelumnya menolak rute, booking ulang akan gagal lagi — booking kurir lain di dashboard Mengantar.',
+    )
+    if (!yakin) return
+
+    setMembookingUlang(target.orderId)
+    try {
+      const res = await fetch('/api/oms/shipments/rebook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        outcome?:
+          | { status: 'BOOKED'; trackingNumber: string; service: string }
+          | { status: 'DEFERRED'; pickupDate: string }
+          | { status: 'FAILED'; reason: string; detail: string }
+          | { status: 'ALREADY_BOOKED' | 'IN_PROGRESS' | 'BOOKED_BUT_NOT_SAVED'; trackingNumber?: string }
+      }
+
+      if (!res.ok || !data.outcome) {
+        setToast(data.error ?? 'Booking ulang gagal diproses.')
+        return
+      }
+
+      const o = data.outcome
+      if (o.status === 'BOOKED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId
+              ? { ...x, trackingNumber: o.trackingNumber, shipmentStatus: 'BOOKED', shipmentError: undefined }
+              : x,
+          ),
+        )
+        setToast(`Resi ${o.trackingNumber} terbit untuk ${target.orderId}.`)
+      } else if (o.status === 'DEFERRED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId ? { ...x, shipmentStatus: 'DEFERRED', pickupDate: o.pickupDate } : x,
+          ),
+        )
+        setToast(`Jemput ${formatPickupDay(o.pickupDate)} di luar jendela Mengantar — dibooking otomatis nanti.`)
+      } else if (o.status === 'FAILED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId
+              ? { ...x, shipmentStatus: 'FAILED', shipmentError: `${o.reason}: ${o.detail}` }
+              : x,
+          ),
+        )
+        setToast(`Booking ${target.orderId} masih gagal (${o.reason}). Booking di dashboard Mengantar, lalu catat resinya manual.`)
+      } else if (o.status === 'BOOKED_BUT_NOT_SAVED') {
+        setToast(`Resi ${o.trackingNumber} terbit tapi GAGAL disimpan. Catat resinya manual.`)
+      } else {
+        setToast(`${target.orderId} sedang/sudah dibooking. Muat ulang halaman.`)
+      }
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMembookingUlang('')
+    }
+  }
+
+  // Pesanan yang sedang dibuka di form "Catat resi manual".
+  const [manualOrder, setManualOrder] = useState<Order | null>(null)
+
+  // Resi manual tersimpan → perbarui baris di tempat (status tetap Diproses), tutup form + toast.
+  function handleManualSaved(input: ManualShipmentInput) {
+    const target = manualOrder
+    if (!target) return
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.orderId === target.orderId
+          ? {
+              ...o,
+              trackingNumber: input.trackingNumber,
+              shipmentStatus: 'BOOKED',
+              shipmentError: undefined,
+              pickupDate: input.pickupDate,
+              logistics: { courier: input.courier, service: input.service },
+            }
+          : o,
+      ),
+    )
+    setManualOrder(null)
+    setToast(`Resi ${input.trackingNumber} dicatat untuk ${target.orderId}.`)
   }
 
   // Ganti data order di tabel (in-place) setelah update sukses, lalu tutup modal + toast
@@ -603,7 +710,7 @@ function OrdersContent() {
                   <th className="px-5 py-3.5">Pembayaran</th>
                   <th className="px-5 py-3.5">Status</th>
                   {/* Ditaruh setelah Status agar status pesanan & gudang pemenuhnya terbaca sekali scan */}
-                  <th className="px-5 py-3.5">Gudang</th>
+                  {showWarehouseColumn && <th className="px-5 py-3.5">Gudang</th>}
                   <th className="px-5 py-3.5">Tanggal</th>
                   <th className="px-5 py-3.5 text-right">Aksi</th>
                 </tr>
@@ -612,13 +719,13 @@ function OrdersContent() {
                 {/* Loading / kosong */}
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="px-5 py-12 text-center text-sm text-gray-400">
+                    <td colSpan={columnCount} className="px-5 py-12 text-center text-sm text-gray-400">
                       Memuat pesanan…
                     </td>
                   </tr>
                 ) : pageOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-5 py-16 text-center">
+                    <td colSpan={columnCount} className="px-5 py-16 text-center">
                       <Inbox className="mx-auto h-8 w-8 text-gray-300" />
                       <p className="mt-2 text-sm font-medium text-gray-500">
                         Belum ada pesanan
@@ -711,6 +818,38 @@ function OrdersContent() {
                           '—'
                         )}
 
+                        {/* Booking ulang: pesanan Lunas yang booking-nya gagal (FAILED) atau tak
+                            pernah berjalan. Aturannya sama dengan server (lib/shipment-actions.ts). */}
+                        {(canRebook(order) || (order.shipmentStatus && canRecordManualShipment(order))) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {canRebook(order) && (
+                              <button
+                                type="button"
+                                onClick={() => bookingUlang(order)}
+                                disabled={Boolean(membookingUlang)}
+                                className="whitespace-nowrap rounded-full border border-red-300 px-2 py-1 font-sans text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {membookingUlang === order.orderId ? 'Membooking…' : 'Booking ulang'}
+                              </button>
+                            )}
+                            {/* Jalan keluar bila sistem tak bisa membooking (kurir menolak rute,
+                                saldo kurang, Mengantar bermasalah). Lebih pucat: booking lewat
+                                sistem selalu dicoba lebih dulu. Untuk pesanan yang belum pernah
+                                dibooking sama sekali (shipmentStatus kosong) sengaja tak
+                                ditampilkan — pada detik-detik pertama setelah bayar, webhook
+                                mungkin sedang membookingnya. */}
+                            {order.shipmentStatus && canRecordManualShipment(order) && (
+                              <button
+                                type="button"
+                                onClick={() => setManualOrder(order)}
+                                className="whitespace-nowrap rounded-full px-2 py-1 font-sans text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition hover:text-gray-700"
+                              >
+                                Catat resi manual
+                              </button>
+                            )}
+                          </div>
+                        )}
+
                         {/* Penjemputan yang GAGAL DIHAPUS saat pesanan dibatalkan (MGT-66).
                             Ditampilkan TERPISAH dari cabang di atas, bukan sebagai gantinya:
                             pesanan seperti ini justru PUNYA nomor resi, jadi di cabang itu ia
@@ -776,13 +915,15 @@ function OrdersContent() {
                         )}
                       </td>
                       {/* Gudang pemenuh — pesanan lama (warehouse_id NULL) tampil netral, tak kosong */}
-                      <td className="px-5 py-4">
-                        {order.warehouseName ? (
-                          <span className="text-gray-700">{order.warehouseName}</span>
-                        ) : (
-                          <span className="text-xs italic text-gray-400">{WAREHOUSE_UNSET_LABEL}</span>
-                        )}
-                      </td>
+                      {showWarehouseColumn && (
+                        <td className="px-5 py-4">
+                          {order.warehouseName ? (
+                            <span className="text-gray-700">{order.warehouseName}</span>
+                          ) : (
+                            <span className="text-xs italic text-gray-400">{WAREHOUSE_UNSET_LABEL}</span>
+                          )}
+                        </td>
+                      )}
                       {/* Tanggal */}
                       <td className="px-5 py-4 whitespace-nowrap text-gray-500">
                         {formatDate(order.date)}
@@ -850,6 +991,15 @@ function OrdersContent() {
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
           onUpdated={handleUpdated}
+        />
+      )}
+
+      {/* === Modal catat resi manual === */}
+      {manualOrder && (
+        <ManualShipmentModal
+          order={manualOrder}
+          onClose={() => setManualOrder(null)}
+          onSaved={handleManualSaved}
         />
       )}
 

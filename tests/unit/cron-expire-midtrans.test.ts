@@ -47,10 +47,10 @@ const orders: Record<string, Record<string, unknown>> = {
   [XENDIT]: { orderId: XENDIT, totalAmount: 50000, paymentStatus: 'Menunggu', status: 'Menunggu Pembayaran', items: [], transactionId: 'ps-1' },
 }
 // vi.mock dinaikkan Vitest ke atas berkas, jadi tiruan yang dipakai di dalamnya harus ikut dinaikkan.
-const { expireOrder, handlePaid, updatePaymentStatus, recordPaymentAfterCancel, getTransactionStatus, lists } = vi.hoisted(() => ({
+const { expireOrder, handlePaid, markCancelledPaymentFailed, recordPaymentAfterCancel, getTransactionStatus, lists } = vi.hoisted(() => ({
   expireOrder: vi.fn(async () => ({ ok: true, released: true })),
   handlePaid: vi.fn(async () => new Response('{}', { status: 200 })),
-  updatePaymentStatus: vi.fn(async () => true),
+  markCancelledPaymentFailed: vi.fn(async (): Promise<'written' | 'no-row' | 'error'> => 'written'),
   recordPaymentAfterCancel: vi.fn(async (): Promise<'written' | 'no-row' | 'error'> => 'written'),
   getTransactionStatus: vi.fn(),
   lists: { pending: [] as string[], cancelled: [] as string[] },
@@ -60,7 +60,7 @@ vi.mock('@/lib/mock-db/orders', () => ({
   getOrderByOrderId: async (id: string) => orders[id] ?? null,
   readExpiredPendingInvoices: async () => lists.pending,
   readCancelledWithPendingPayment: async () => lists.cancelled,
-  updatePaymentStatus,
+  markCancelledPaymentFailed,
   recordPaymentAfterCancel,
 }))
 vi.mock('@/lib/order-expiry', () => ({ expireOrder, revalidateAfterExpiry: vi.fn() }))
@@ -120,7 +120,7 @@ describe('GET /api/cron/expire-orders', () => {
     lists.cancelled = [MIDTRANS]
     getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-dana', paymentType: 'dana' }))
     const body = await call()
-    expect(updatePaymentStatus).not.toHaveBeenCalled()
+    expect(markCancelledPaymentFailed).not.toHaveBeenCalled()
     expect(recordPaymentAfterCancel).toHaveBeenCalledWith(MIDTRANS, { transactionId: 'mt-dana', paymentMethod: 'DANA' })
     expect(body.skipped).toEqual([{ invoice: MIDTRANS, reason: 'PAID_BUT_CANCELLED' }])
   })
@@ -130,8 +130,24 @@ describe('GET /api/cron/expire-orders', () => {
     getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-dana', paymentType: 'dana' }))
     recordPaymentAfterCancel.mockResolvedValueOnce('error')
     const body = await call()
-    expect(updatePaymentStatus).not.toHaveBeenCalled()
+    expect(markCancelledPaymentFailed).not.toHaveBeenCalled()
     expect(body.skipped).toEqual([])
     expect(body.failed).toBe(1)
+  })
+
+  it('fase 2: pesanan batal yang memang belum dibayar → status bayar dirapikan jadi Gagal', async () => {
+    lists.cancelled = [XENDIT]
+    const body = await call()
+    expect(markCancelledPaymentFailed).toHaveBeenCalledWith(XENDIT)
+    expect(body.markedFailed).toEqual([XENDIT])
+  })
+
+  it('fase 2: pembayaran tercatat di sela pemeriksaan → TIDAK ditimpa Gagal, dilewati', async () => {
+    lists.cancelled = [XENDIT]
+    markCancelledPaymentFailed.mockResolvedValueOnce('no-row')
+    const body = await call()
+    expect(body.markedFailed).toEqual([])
+    expect(body.skipped).toEqual([{ invoice: XENDIT, reason: 'STATUS_CHANGED' }])
+    expect(body.failed).toBe(0)
   })
 })

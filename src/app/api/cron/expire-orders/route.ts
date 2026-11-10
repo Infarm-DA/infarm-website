@@ -29,8 +29,8 @@ import {
   getOrderByOrderId,
   readCancelledWithPendingPayment,
   readExpiredPendingInvoices,
+  markCancelledPaymentFailed,
   recordPaymentAfterCancel,
-  updatePaymentStatus,
 } from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
 import { SESSION_DURATION_SECONDS } from '@/lib/xendit/session'
@@ -224,10 +224,16 @@ export async function GET(request: Request) {
       }
     }
 
-    const saved = await updatePaymentStatus(invoice, 'Gagal')
-    if (!saved) {
+    // Bersyarat (Dibatalkan & masih Menunggu): pembayaran yang tercatat di sela pemeriksaan di atas
+    // dan penulisan ini tak boleh tertimpa Gagal.
+    const saved = await markCancelledPaymentFailed(invoice)
+    if (saved === 'error') {
       console.error(`${LOG} invoice=${invoice} gagal merapikan status bayar`)
       failed++
+      continue
+    }
+    if (saved === 'no-row') {
+      skipped.push({ invoice, reason: 'STATUS_CHANGED' })
       continue
     }
     markedFailed.push(invoice)

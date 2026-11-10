@@ -12,6 +12,9 @@ const lock = { result: 'CLAIMED' as ShipmentBookingClaim }
 const createShipmentOrder = vi.fn()
 const updateShipment = vi.fn(async () => ({}) as Order)
 const deferShipment = vi.fn(async () => 'DEFERRED' as ShipmentDeferral)
+// Nomor percobaan booking (kunci idempotensi Mengantar).
+const percobaan = { nilai: 0 }
+const setShipmentAttempt = vi.fn(async () => undefined)
 // Libur admin yang dibaca booking; kosong = jadwal normal (tak ada yang ditunda).
 const libur = { list: [] as { date: string }[] }
 
@@ -21,6 +24,8 @@ vi.mock('@/lib/mock-db/orders', () => ({
   claimShipmentBooking: async () => lock.result,
   updateShipment,
   deferShipment,
+  readShipmentAttempt: async () => percobaan.nilai,
+  setShipmentAttempt,
 }))
 vi.mock('@/lib/mock-db/settings', async () => {
   const { DEFAULT_PICKUP_SCHEDULE } = await import('@/lib/pickup-schedule')
@@ -42,6 +47,38 @@ describe('bookShipmentForPaidOrder — kunci BOOKING', () => {
     deferShipment.mockResolvedValue('DEFERRED')
     lock.result = 'CLAIMED'
     libur.list = []
+    percobaan.nilai = 0
+    setShipmentAttempt.mockClear()
+  })
+
+  it('mengirim kunci idempotensi dari invoice + nomor percobaan', async () => {
+    const { bookShipmentForPaidOrder } = await import('@/lib/shipment-booking')
+    percobaan.nilai = 2
+    createShipmentOrder.mockResolvedValue({ ok: true, trackingNumber: 'SPXID9', serviceCode: 'REG' })
+
+    await bookShipmentForPaidOrder(order, '[uji]')
+
+    expect(createShipmentOrder).toHaveBeenCalledWith(order, { idempotencyKey: `${order.orderId}-u2` })
+    expect(setShipmentAttempt).not.toHaveBeenCalled()
+  })
+
+  it('timeout (hasil tak pasti) → kunci DIPERTAHANKAN untuk booking ulang', async () => {
+    const { bookShipmentForPaidOrder } = await import('@/lib/shipment-booking')
+    createShipmentOrder.mockResolvedValue({ ok: false, reason: 'network', detail: 'TimeoutError' })
+
+    await bookShipmentForPaidOrder(order, '[uji]')
+
+    expect(setShipmentAttempt).not.toHaveBeenCalled()
+  })
+
+  it('kurir menolak (penolakan pasti) → percobaan berikutnya memakai kunci baru', async () => {
+    const { bookShipmentForPaidOrder } = await import('@/lib/shipment-booking')
+    percobaan.nilai = 1
+    createShipmentOrder.mockResolvedValue({ ok: false, reason: 'courier-rejected', detail: 'rute tutup' })
+
+    await bookShipmentForPaidOrder(order, '[uji]')
+
+    expect(setShipmentAttempt).toHaveBeenCalledWith(order.orderId, 2)
   })
 
   it('TAKEN: tak memanggil Mengantar dan tak menulis apa pun', async () => {

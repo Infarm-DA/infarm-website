@@ -1584,6 +1584,30 @@ export async function recordPaymentAfterCancel(
   return 'written'
 }
 
+// Menandai Gagal status bayar pesanan yang SUDAH dibatalkan tapi masih "Menunggu" (fase 2 cron
+// expire-orders). Murni pembukuan, tanpa menyentuh stok.
+//
+// Syaratnya ikut di WHERE (Dibatalkan & masih Menunggu), bukan diperiksa dari baris yang dibaca lebih
+// dulu: di antara baca dan tulis, notifikasi pembayaran bisa masuk dan recordPaymentAfterCancel mencatat
+// Lunas + PERLU_REFUND. Tulisan tanpa syarat akan menimpanya jadi Gagal, dan uang yang nyata masuk
+// hilang dari daftar Pengembalian Dana. 'no-row' = syaratnya sudah tak terpenuhi, bukan galat.
+export async function markCancelledPaymentFailed(orderId: string): Promise<'written' | 'no-row' | 'error'> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ status_pembayaran: PAYMENT_TO_DB.Gagal })
+    .eq('nomor_invoice', orderId)
+    .eq('order_status', STATUS_TO_DB.Dibatalkan)
+    .eq('status_pembayaran', PAYMENT_TO_DB.Menunggu)
+    .select('id')
+    .maybeSingle()
+  if (error) {
+    console.error(`[orders] gagal merapikan status bayar ${orderId}:`, error.message)
+    return 'error'
+  }
+  return data ? 'written' : 'no-row'
+}
+
 // Menulis patch status pembayaran. `onlyIfUnpaid` = syarat compare-and-swap untuk claimPaidTransition.
 // 'no-row' = tak ada baris yang cocok (invoice tak ada, atau syaratnya tak terpenuhi).
 async function writePaymentPatch(
@@ -1808,6 +1832,62 @@ export async function updateShipment(
   return getOrderByOrderId(orderId)
 }
 
+// === Resi dicatat manual oleh admin ===
+
+// Hasil `recordManualShipment`: SAVED = tersimpan; TAKEN = pesanan sudah ber-resi/berubah keadaan
+// sejak dibaca (mis. booking otomatis selesai lebih dulu); ERROR = galat database.
+export type ManualShipmentSave = 'SAVED' | 'TAKEN' | 'ERROR'
+
+// Mencatat resi paket yang dibooking di luar sistem (dashboard Mengantar). Status pesanan TIDAK
+// diubah — tetap Diproses sampai kurir memindai paket (sync-tracking yang menaikkannya).
+//
+// Compare-and-swap: hanya menulis bila pesanan masih tanpa resi dan shipment_status masih salah
+// satu keadaan "belum ber-resi". Kalau booking otomatis (webhook/cron/booking ulang) selesai di
+// antara admin membuka form dan menyimpan, resi sistem yang menang dan admin mendapat TAKEN.
+//
+// pickup_date selalu ditulis (null bila tak diisi): pesanan DEFERRED membawa tanggal tunda yang
+// tak berlaku lagi setelah dibooking manual, dan tanggal basi memicu alarm jemput terlewat palsu.
+export async function recordManualShipment(
+  orderId: string,
+  input: {
+    courier: string
+    service: string
+    trackingNumber: string
+    pickupDate?: string
+    mengantarObjectId?: string
+  },
+): Promise<ManualShipmentSave> {
+  const supabase = createAdminClient()
+  const patch: Record<string, string | null> = {
+    shipment_status: 'BOOKED',
+    shipment_error: null,
+    shipment_booked_at: new Date().toISOString(),
+    no_tracking: input.trackingNumber,
+    nama_ekspedisi: input.courier,
+    jenis_layanan: input.service,
+    pickup_date: input.pickupDate ?? null,
+    pickup_time_id: null,
+  }
+  if (input.mengantarObjectId) patch.mengantar_order_object_id = input.mengantarObjectId
+
+  const { data, error } = await supabase
+    .from('orders')
+    .update(patch)
+    .eq('nomor_invoice', orderId)
+    .is('no_tracking', null)
+    .or(
+      'shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED,shipment_status.eq.BOOKING',
+    )
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    console.error(`[orders] gagal mencatat resi manual ${orderId}:`, error.message)
+    return 'ERROR'
+  }
+  return data ? 'SAVED' : 'TAKEN'
+}
+
 // Hasil `claimShipmentBooking`:
 //   CLAIMED     → pemanggil ini satu-satunya yang boleh memanggil POST /order sekarang.
 //   TAKEN       → pemanggil lain sedang/sudah membooking (BOOKING/BOOKED, atau resi sudah ada).
@@ -1849,6 +1929,44 @@ export async function claimShipmentBooking(orderId: string): Promise<ShipmentBoo
     return 'UNAVAILABLE'
   }
   return data ? 'CLAIMED' : 'TAKEN'
+}
+
+// === Nomor percobaan booking (kunci idempotensi Mengantar) ===
+
+// Membaca orders.shipment_attempt — bagian dari kunci idempotensi POST /order
+// (lib/mengantar-idempotency.ts). Dibaca SEGAR setelah kunci BOOKING dipegang, bukan dari objek
+// pesanan pemanggil yang bisa sudah basi.
+//
+// Kolom belum ada (migration 20261110120000 belum dijalankan) atau galat → 0. Aman: kunci tetap
+// dikirim, jadi booking ganda tetap tercegah; yang hilang hanya kemampuan mengganti kunci setelah
+// penolakan pasti (booking ulang hari itu akan memutar ulang penolakan yang sama).
+export async function readShipmentAttempt(orderId: string): Promise<number> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('shipment_attempt')
+    .eq('nomor_invoice', orderId)
+    .maybeSingle()
+  if (error) {
+    console.error(`[orders] shipment_attempt ${orderId} tak terbaca (${error.message}) — dianggap 0`)
+    return 0
+  }
+  const nilai = (data as { shipment_attempt?: number | null } | null)?.shipment_attempt
+  return typeof nilai === 'number' && nilai > 0 ? nilai : 0
+}
+
+// Menulis nomor percobaan berikutnya setelah penolakan PASTI. Dipanggil hanya oleh pemegang kunci
+// BOOKING, jadi baca-lalu-tulis di sini tak berlomba dengan pemicu lain. Gagal menulis hanya dicatat:
+// akibatnya sebatas booking ulang memakai kunci lama (penolakan diputar ulang), bukan booking ganda.
+export async function setShipmentAttempt(orderId: string, attempt: number): Promise<void> {
+  const supabase = createAdminClient()
+  const { error } = await supabase
+    .from('orders')
+    .update({ shipment_attempt: attempt })
+    .eq('nomor_invoice', orderId)
+  if (error) {
+    console.error(`[orders] shipment_attempt ${orderId} gagal ditulis (${error.message})`)
+  }
 }
 
 // === Booking kurir ditunda (di luar jendela H+0..H+2 Mengantar) ===
