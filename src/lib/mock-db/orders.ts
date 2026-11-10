@@ -1931,6 +1931,44 @@ export async function claimShipmentBooking(orderId: string): Promise<ShipmentBoo
   return data ? 'CLAIMED' : 'TAKEN'
 }
 
+// === Nomor percobaan booking (kunci idempotensi Mengantar) ===
+
+// Membaca orders.shipment_attempt — bagian dari kunci idempotensi POST /order
+// (lib/mengantar-idempotency.ts). Dibaca SEGAR setelah kunci BOOKING dipegang, bukan dari objek
+// pesanan pemanggil yang bisa sudah basi.
+//
+// Kolom belum ada (migration 20261110120000 belum dijalankan) atau galat → 0. Aman: kunci tetap
+// dikirim, jadi booking ganda tetap tercegah; yang hilang hanya kemampuan mengganti kunci setelah
+// penolakan pasti (booking ulang hari itu akan memutar ulang penolakan yang sama).
+export async function readShipmentAttempt(orderId: string): Promise<number> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('shipment_attempt')
+    .eq('nomor_invoice', orderId)
+    .maybeSingle()
+  if (error) {
+    console.error(`[orders] shipment_attempt ${orderId} tak terbaca (${error.message}) — dianggap 0`)
+    return 0
+  }
+  const nilai = (data as { shipment_attempt?: number | null } | null)?.shipment_attempt
+  return typeof nilai === 'number' && nilai > 0 ? nilai : 0
+}
+
+// Menulis nomor percobaan berikutnya setelah penolakan PASTI. Dipanggil hanya oleh pemegang kunci
+// BOOKING, jadi baca-lalu-tulis di sini tak berlomba dengan pemicu lain. Gagal menulis hanya dicatat:
+// akibatnya sebatas booking ulang memakai kunci lama (penolakan diputar ulang), bukan booking ganda.
+export async function setShipmentAttempt(orderId: string, attempt: number): Promise<void> {
+  const supabase = createAdminClient()
+  const { error } = await supabase
+    .from('orders')
+    .update({ shipment_attempt: attempt })
+    .eq('nomor_invoice', orderId)
+  if (error) {
+    console.error(`[orders] shipment_attempt ${orderId} gagal ditulis (${error.message})`)
+  }
+}
+
 // === Booking kurir ditunda (di luar jendela H+0..H+2 Mengantar) ===
 
 export type ShipmentDeferral = 'DEFERRED' | 'TAKEN' | 'UNAVAILABLE'

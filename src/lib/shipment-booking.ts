@@ -17,8 +17,11 @@ import {
   deferShipment,
   getOrderByOrderId,
   readDeferredShipments,
+  readShipmentAttempt,
+  setShipmentAttempt,
   updateShipment,
 } from '@/lib/mock-db/orders'
+import { shipmentIdempotencyKey, shouldRotateIdempotencyKey } from '@/lib/mengantar-idempotency'
 import { getPickupHolidays, getPickupSchedule } from '@/lib/mock-db/settings'
 import { isWithinBookingWindow, resolvePickupDate, toHolidaySet } from '@/lib/pickup-schedule'
 import type { Order } from '@/types/order'
@@ -84,11 +87,23 @@ export async function bookShipmentForPaidOrder(
 
   // Lemparan tak terduga (mis. baca produk/slot pickup gagal) tak boleh meninggalkan pesanan
   // terkunci di BOOKING tanpa penjelasan: dicatat FAILED supaya admin melihatnya dan bisa mengulang.
+  //
+  // Kunci idempotensi Mengantar = invoice + nomor percobaan. Bila booking sebelumnya timeout padahal
+  // order sudah terbentuk di Mengantar, kunci yang sama membuat Mengantar mengembalikan order itu —
+  // booking ulang tak lagi menerbitkan resi kedua dan memotong saldo dua kali.
   let result: Awaited<ReturnType<typeof createShipmentOrder>>
+  let attempt = 0
   try {
-    result = await createShipmentOrder(order)
+    attempt = await readShipmentAttempt(invoice)
+    result = await createShipmentOrder(order, { idempotencyKey: shipmentIdempotencyKey(invoice, attempt) })
   } catch (e) {
     result = { ok: false, reason: 'network', detail: `galat tak terduga: ${e instanceof Error ? e.name : 'unknown'}` }
+  }
+
+  // Penolakan PASTI → percobaan berikutnya memakai kunci baru (kunci lama hanya memutar ulang
+  // penolakannya). Hasil tak pasti → kunci dipertahankan. Lihat shouldRotateIdempotencyKey.
+  if (!result.ok && shouldRotateIdempotencyKey(result.reason)) {
+    await setShipmentAttempt(invoice, attempt + 1)
   }
 
   if (!result.ok) {

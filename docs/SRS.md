@@ -204,6 +204,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | KRM-01 | Booking kurir otomatis setelah Lunas | ✅ |
 | KRM-02 | Kegagalan booking wajib ditandai `FAILED` beserta alasannya dan tampil di OMS; pesanan tetap ada | ✅ |
 | KRM-03 | Booking idempoten: resi terbit tak pernah diganti, booking ganda dicegah | ✅ |
+| KRM-14 | POST /order mengirim header `idempotencyKey` = invoice (+ `-u<n>`): booking ulang setelah timeout/5xx memakai kunci yang sama sehingga Mengantar mengembalikan order lama, bukan menerbitkan resi kedua. Nomor percobaan (`orders.shipment_attempt`) hanya naik setelah penolakan pasti (4xx, kurir menolak) | 🟡 belum merge, uji sandbox |
 | KRM-04 | Tanggal jemput: Minggu dan hari libur admin dilewati; lewat cutoff → hari kerja berikutnya. Bawaan jemput 17.00, cutoff 15.00 | ✅ |
 | KRM-05 | Jam jemput dan cutoff bisa diatur per ekspedisi dan per tanggal; jemput 09–18, cutoff ≥ 06.00 dan ≤ jemput − 2 jam | ✅ |
 | KRM-06 | Mengantar hanya menerima jemput H+0 sampai H+2; bila lebih jauh, booking ditunda (`DEFERRED`) dan dijalankan cron saat masuk jendela | ✅ |
