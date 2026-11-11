@@ -43,6 +43,14 @@ import {
   type WarehouseShippingOption,
 } from '@/lib/warehouse-shipping'
 import { shippingWeightKg } from '@/lib/shipping-weight'
+import {
+  assessShippingQuotes,
+  fallbackWarehouseDecision,
+  matchChosenQuote,
+  otherWarehouseQuotes,
+  replacementPriceDecision,
+  replacementQuoteCandidates,
+} from '@/lib/order-fulfillment'
 import type { Warehouse } from '@/types/warehouse'
 import { formatRupiah } from '@/lib/format'
 import {
@@ -192,17 +200,14 @@ async function pickVerifiedWarehouse(
   return warehouse
 }
 
-// Gudang termurah dari daftar tarif yang aktif & stoknya cukup, BESERTA tarifnya. `options` sudah
-// urut termurah → termahal, jadi yang pertama lolos pasti yang termurah. Gudang di `skip` dilewati.
+// Kandidat pertama yang aktif & stoknya cukup, BESERTA tarifnya. `candidates` sudah diurutkan &
+// disaring aturan murni replacementQuoteCandidates (lib/order-fulfillment.ts) — termurah dulu, jadi
+// yang pertama lolos pasti yang termurah.
 async function pickQuotedWarehouseWithStock(
-  options: WarehouseShippingOption[],
+  candidates: WarehouseShippingOption[],
   requirements: StockRequirement[],
-  skip: Set<string>,
 ): Promise<{ warehouse: Warehouse; price: number } | null> {
-  const tried = new Set(skip)
-  for (const option of options) {
-    if (tried.has(option.warehouseId)) continue
-    tried.add(option.warehouseId)
+  for (const option of candidates) {
     const warehouse = await pickVerifiedWarehouse(option.warehouseId, requirements)
     if (warehouse) return { warehouse, price: Math.round(option.price) }
   }
@@ -784,7 +789,8 @@ export async function POST(request: Request) {
     }
   }
 
-  const tarifSah = quoted ? quoted.options.map((o) => Math.round(o.price)) : []
+  // Aturan menerima/menolak daftar tarif ada di lib/order-fulfillment.ts (teruji unit).
+  const penilaian = assessShippingQuotes(quoted)
 
   // ⚠️ "Tak ada tarif" punya DUA sebab yang sama sekali berbeda, dan keduanya tak boleh
   // diperlakukan sama:
@@ -799,9 +805,7 @@ export async function POST(request: Request) {
   // Dulu keduanya jatuh ke satu cabang "terima saja, catat di log". Akibatnya `destination_id`
   // karangan tetap menghasilkan baris `orders` berstatus Menunggu Pembayaran yang tak mungkin
   // dipenuhi — pesanan hantu yang baru ketahuan saat admin mencoba membooking kurir.
-  const mengantarMenjawab = quoted !== null && quoted.warehousesResponded > 0
-
-  if (tarifSah.length === 0 && mengantarMenjawab) {
+  if (penilaian.kind === 'UNSERVICEABLE') {
     // (b) Tujuan tak terlayani → TOLAK. Jangan buat pesanan yang mustahil dikirim.
     console.warn(
       `${LOG} tujuan tak terlayani: destination=${body.address.destinationId} ` +
@@ -817,7 +821,7 @@ export async function POST(request: Request) {
     )
   }
 
-  if (tarifSah.length === 0) {
+  if (penilaian.kind === 'UNVERIFIED') {
     // (a) Mengantar tak bisa dihubungi DAN cache kosong → tak ada dasar untuk membandingkan.
     //
     // DITOLAK. Sampai 2026-09-01 cabang ini justru MENERIMA nilai client dan hanya mencatatnya ke
@@ -850,6 +854,7 @@ export async function POST(request: Request) {
     )
   }
 
+  const tarifSah = penilaian.tarifSah
   const requestedWarehouseId =
     typeof extra.warehouseId === 'string' && extra.warehouseId ? extra.warehouseId : undefined
 
@@ -866,12 +871,11 @@ export async function POST(request: Request) {
   // pertama — pesanan lalu dibooking dengan kurir yang tak dipilih pembeli.
   const requestedCourierId =
     typeof extra.courierId === 'string' && extra.courierId ? extra.courierId : undefined
-  const chosen = quoted!.options.find(
-    (o) =>
-      Math.round(o.price) === clientShipping &&
-      (!requestedWarehouseId || o.warehouseId === requestedWarehouseId) &&
-      (!requestedCourierId || o.id === requestedCourierId),
-  )
+  const chosen = matchChosenQuote(quoted!.options, {
+    clientShipping,
+    ...(requestedWarehouseId ? { warehouseId: requestedWarehouseId } : {}),
+    ...(requestedCourierId ? { courierId: requestedCourierId } : {}),
+  })
 
   if (!chosen) {
     // Angka yang dikirim client bukan tarif yang benar-benar ditawarkan untuk gudang itu.
@@ -925,12 +929,11 @@ export async function POST(request: Request) {
   if (!warehouse) {
     // Hanya tarif kurir yang SAMA dengan pilihan pembeli: ia memilih kurirnya, bukan sekadar harga.
     const pengganti = await pickQuotedWarehouseWithStock(
-      quoted!.options.filter((o) => o.id === chosen.id),
+      replacementQuoteCandidates(quoted!.options, chosen),
       requirements,
-      new Set([chosen.warehouseId]),
     )
     if (pengganti) {
-      if (pengganti.price > clientShipping) {
+      if (replacementPriceDecision(pengganti.price, clientShipping) === 'SHIPPING_CHANGED') {
         return shippingChangedResponse(clientShipping, pengganti.price)
       }
       warehouse = pengganti.warehouse
@@ -942,15 +945,17 @@ export async function POST(request: Request) {
     const cadangan = await resolveWarehouseForOrder(requirements)
     const cadanganPunyaStok =
       cadangan !== null && (await pickVerifiedWarehouse(cadangan.id, requirements)) !== null
-    if (cadangan && cadanganPunyaStok) {
-      const [originCadangan, originPilihan] = await Promise.all([
-        getQuoteOriginId(cadangan.id),
-        getQuoteOriginId(chosen.warehouseId),
-      ])
-      if (!originCadangan || originCadangan !== originPilihan) {
-        return shippingChangedResponse(clientShipping)
-      }
-    }
+    // Origin hanya perlu dibaca bila gudang cadangan punya stok — selain itu keputusannya sudah pasti.
+    const [originCadangan, originPilihan] =
+      cadangan && cadanganPunyaStok
+        ? await Promise.all([getQuoteOriginId(cadangan.id), getQuoteOriginId(chosen.warehouseId)])
+        : [null, null]
+    const keputusan = fallbackWarehouseDecision({
+      fallbackHasStock: cadanganPunyaStok,
+      originFallback: originCadangan,
+      originChosen: originPilihan,
+    })
+    if (keputusan === 'SHIPPING_CHANGED') return shippingChangedResponse(clientShipping)
     warehouse = cadangan
   }
 
@@ -1129,11 +1134,7 @@ export async function POST(request: Request) {
       // stok gudang ini lebih dulu. Bila gudang LAIN masih sanggup memenuhi pesanan, pembeli tak perlu
       // disuruh menyerah — ongkirnya saja yang harus dihitung ulang dari gudang itu.
       const lain = quoted
-        ? await pickQuotedWarehouseWithStock(
-            quoted.options,
-            requirements,
-            new Set(warehouse ? [warehouse.id] : []),
-          )
+        ? await pickQuotedWarehouseWithStock(otherWarehouseQuotes(quoted.options, warehouse?.id), requirements)
         : null
       if (lain) return shippingChangedResponse(clientShipping, lain.price)
       return NextResponse.json({ error: `Stok produk ${e.productName} tidak mencukupi` }, { status: 409 })
