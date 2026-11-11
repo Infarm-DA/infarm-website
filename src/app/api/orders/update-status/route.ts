@@ -12,13 +12,11 @@ import { logAdminActivity } from '@/lib/admin-activity'
 import { maskOrderForRole } from '@/lib/oms-pii'
 import {
   getOrderByOrderId,
-  getOrderUuidByInvoice,
   markRefundNeeded,
   setShipmentCancellation,
   updateOrderStatus,
 } from '@/lib/mock-db/orders'
-import { restoreStock } from '@/lib/mock-db/products'
-import { recordOrderStockChanges } from '@/lib/stock-audit'
+import { returnCancelledOrderStock } from '@/lib/order-stock-return'
 import { canTransition } from '@/lib/order-status-machine'
 import { cancelShipmentOrder } from '@/lib/mengantar-cancel'
 import { expireInvoiceForCancelledOrder } from '@/lib/order-invoice-expiry'
@@ -224,15 +222,10 @@ export async function PATCH(request: Request) {
 
   // Bila dibatalkan: lepaskan kembali stok yang dialokasikan untuk pesanan ini (produk OMS).
   if (newStatus === 'Dibatalkan') {
-    await restoreStock(
-      order.items.map((i) => ({
-        productId: i.productId,
-        quantity: i.quantity,
-        variantId: i.variantId ?? undefined,
-        komponenPaket: i.komponenPaket,
-      })),
-      order.warehouseId,
-    )
+    // Termasuk riwayat mutasinya ('order_cancelled'; kolom "diubah oleh" sengaja tak diisi supaya
+    // semua baris pembatalan konsisten — nomor invoice sudah menunjukkan asalnya). Stok yang gagal
+    // kembali ditandai untuk dicoba ulang (audit U4).
+    await returnCancelledOrderStock(order)
     // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
     await releasePromoQuota(order.orderId)
 
@@ -245,23 +238,6 @@ export async function PATCH(request: Request) {
     // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
     revalidateTag('variants', 'max')
     revalidateTag('sales', 'max')
-
-    // Riwayat mutasi. Di jalur ini pelakunya ADMIN (pembatalan dari OMS), jadi recordOrderStockChanges
-    // tetap dipakai untuk alasan 'order_cancelled' — kolom "diubah oleh" memang tak diisi di sini
-    // supaya semua baris pembatalan konsisten; nomor invoice sudah menunjukkan asal perubahannya.
-    const orderUuid = await getOrderUuidByInvoice(order.orderId)
-    await recordOrderStockChanges({
-      items: order.items.map((i) => ({
-        productId: i.productId,
-        ...(i.variantId ? { variantId: i.variantId } : {}),
-        quantity: i.quantity,
-        ...(i.komponenPaket ? { komponenPaket: i.komponenPaket } : {}),
-      })),
-      ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
-      orderInvoice: order.orderId,
-      ...(orderUuid ? { orderId: orderUuid } : {}),
-      direction: 'in',
-    })
 
     // Penghapusan penjemputan dijalankan PALING AKHIR — setelah status, stok, dan mutasinya
     // tercatat. Urutan ini disengaja: ketiga langkah di atas adalah keadaan pesanan kita sendiri

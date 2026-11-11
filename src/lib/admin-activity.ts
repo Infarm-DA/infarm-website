@@ -70,6 +70,7 @@ export type AdminActivityAction =
   | 'warehouse.set_default'
   | 'stock.update'
   | 'stock.import'
+  | 'stock.restore_retry'
   // Pengaturan
   | 'setting.update'
 

@@ -146,7 +146,7 @@ wajib dikembalikan.
 
 | ID | Kebutuhan | Status |
 |---|---|---|
-| BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout (🟡 koneksi putus belum merge) | ✅ |
+| BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout | ✅ |
 | BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
 | BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
@@ -155,9 +155,9 @@ wajib dikembalikan.
 | BYR-07 | Halaman sukses membaca status dari database, bukan parameter URL; menampilkan Lunas, Menunggu (+ tombol bayar), atau Dibatalkan | ✅ |
 | BYR-08 | Pembayaran yang masuk setelah pesanan dibatalkan wajib dicatat Lunas + `PERLU_REFUND`, tanpa menghidupkan pesanan, tanpa booking, tanpa event pembelian | ✅ |
 | BYR-09 | Cron membaca status gateway sebelum menutup pesanan: yang sudah Settlement ditandai Lunas, status tak terbaca dilewati | ✅ |
-| BYR-11 | Cron merapikan status bayar pesanan batal yang masih Menunggu menjadi Gagal hanya bila saat ditulis masih Dibatalkan dan masih Menunggu; pembayaran yang tercatat di sela pemeriksaan tak boleh tertimpa | 🟡 belum merge |
+| BYR-12 | Cron merapikan status bayar pesanan batal yang masih Menunggu menjadi Gagal hanya bila saat ditulis masih Dibatalkan dan masih Menunggu; pembayaran yang tercatat di sela pemeriksaan tak boleh tertimpa (ID semula tertulis ganda sebagai BYR-11) | ✅ |
 | BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
-| BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | 🟡 belum merge |
+| BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | ✅ |
 
 **Batasan gateway yang harus diterima sistem:**
 - Halaman Snap tak bisa dimatikan lewat API, dan penutupan hanya berlaku untuk transaksi yang metodenya sudah dipilih.
@@ -171,7 +171,7 @@ wajib dikembalikan.
 | PSN-01 | `/pesanan-saya`: cari dengan email, tab Aktif dan Selesai, cookie email mengisi pencarian otomatis | ✅ |
 | PSN-02 | Pesanan tanpa email hanya bisa dicari dengan nomor invoice di `/track` | ✅ |
 | PSN-03 | `/track?order=`: status, produk, tahapan pengiriman, riwayat kurir, alamat; nama, telepon, dan jalan wajib disamarkan karena halaman ini tanpa verifikasi kepemilikan | ✅ |
-| PSN-04 | Estimasi tiba tampil di halaman sukses dan `/track` dengan satu rumus: tanggal jemput 17.00 WIB + estimasi Mengantar. Di `/track` hanya untuk pesanan Lunas yang belum sampai; tanggal yang sudah lewat tetap ditampilkan (keputusan pemilik 6 Nov 2026) | 🟡 belum merge |
+| PSN-04 | Estimasi tiba tampil di halaman sukses dan `/track` dengan satu rumus: tanggal jemput 17.00 WIB + estimasi Mengantar. Di `/track` hanya untuk pesanan Lunas yang belum sampai; tanggal yang sudah lewat tetap ditampilkan (keputusan pemilik 6 Nov 2026) | ✅ |
 | PSN-05 | Tombol bayar tampil di `/track` selama pesanan belum lunas dan belum batal | ✅ |
 | PSN-06 | Pembatalan mandiri mengikuti tabel di bawah, satu aturan untuk semua jalur | ✅ |
 | PSN-07 | Pembatalan di `/track` wajib memasukkan email dan telepon pesanan; telepon tak pernah terisi otomatis, dan server memverifikasi ulang | ✅ |
@@ -204,7 +204,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | KRM-01 | Booking kurir otomatis setelah Lunas | ✅ |
 | KRM-02 | Kegagalan booking wajib ditandai `FAILED` beserta alasannya dan tampil di OMS; pesanan tetap ada | ✅ |
 | KRM-03 | Booking idempoten: resi terbit tak pernah diganti, booking ganda dicegah | ✅ |
-| KRM-14 | POST /order mengirim header `idempotencyKey` = invoice (+ `-u<n>`): booking ulang setelah timeout/5xx memakai kunci yang sama sehingga Mengantar mengembalikan order lama, bukan menerbitkan resi kedua. Nomor percobaan (`orders.shipment_attempt`) hanya naik setelah penolakan pasti (4xx, kurir menolak) | 🟡 belum merge, uji sandbox |
+| KRM-14 | POST /order mengirim header `idempotencyKey` = invoice (+ `-u<n>`): booking ulang setelah timeout/5xx memakai kunci yang sama sehingga Mengantar mengembalikan order lama, bukan menerbitkan resi kedua. Nomor percobaan (`orders.shipment_attempt`) hanya naik setelah penolakan pasti (4xx, kurir menolak). Terbukti di sandbox 10 Nov 2026: booking ulang mengembalikan resi yang sama | ✅ |
 | KRM-04 | Tanggal jemput: Minggu dan hari libur admin dilewati; lewat cutoff → hari kerja berikutnya. Bawaan jemput 17.00, cutoff 15.00 | ✅ |
 | KRM-05 | Jam jemput dan cutoff bisa diatur per ekspedisi dan per tanggal; jemput 09–18, cutoff ≥ 06.00 dan ≤ jemput − 2 jam | ✅ |
 | KRM-06 | Mengantar hanya menerima jemput H+0 sampai H+2; bila lebih jauh, booking ditunda (`DEFERRED`) dan dijalankan cron saat masuk jendela | ✅ |
@@ -281,20 +281,21 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | GDG-07 | Stok menipis = persen per gudang (1–99, bawaan 20) terhadap stok sesudah pengisian terakhir | ✅ |
 | GDG-08 | Pesanan belum bayar menahan stok sampai dibayar atau ditutup | ✅ |
 | GDG-09 | Transfer stok antar gudang | ⬜ |
+| GDG-10 | Stok pesanan batal/kedaluwarsa yang GAGAL kembali ke gudang (database menolak penulisan) wajib meninggalkan jejak: ditandai di `orders.stock_restore_pending`, tidak dicatat sebagai stok kembali di Riwayat Mutasi, tampil di daftar masalah OMS sebagai "Stok pesanan batal gagal kembali", dan dicoba ulang oleh cron pagi serta tombol admin "Coba kembalikan stok" di kolom Status. Percobaan ulang diklaim bersyarat sehingga stok kembali sekali walau cron dan admin bersamaan; tandanya hilang sendiri begitu berhasil (audit U4) | 🟡 belum merge |
 
 ### 5.6 Pesanan dan refund
 
 | ID | Kebutuhan | Status |
 |---|---|---|
 | OPS-01 | Daftar pesanan: filter tanggal, kurir, pembayaran, status, gudang; urut total dan tanggal; tersimpan di URL | ✅ |
-| OPS-08 | Kolom Gudang di daftar pesanan hanya tampil bila ada lebih dari satu gudang aktif | 🟡 belum merge |
-| OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali (🟡 pagar ini belum merge) | ✅ |
+| OPS-08 | Kolom Gudang di daftar pesanan hanya tampil bila ada lebih dari satu gudang aktif | ✅ |
+| OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali | ✅ |
 | OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli | ✅ |
 | OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
-| OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | 🟡 belum merge |
+| OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | ✅ |
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
-| OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | 🟡 belum merge |
-| OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING tertinggal tidak bisa dibooking ulang | 🟡 belum merge |
+| OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | ✅ |
+| OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING tertinggal tidak bisa dibooking ulang | ✅ |
 | RFD-01 | Pembatalan pesanan Lunas wajib memasukkannya ke halaman Pengembalian Dana | ✅ |
 | RFD-02 | Refund dari OMS hanya peran admin; baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
 | RFD-03 | QRIS, e-wallet, kartu: otomatis dari OMS. VA: manual ke rekening pembeli, lalu dicatat di OMS | ✅ |

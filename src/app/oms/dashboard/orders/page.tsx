@@ -167,6 +167,57 @@ function OrdersContent() {
   // jawabannya tak membuktikan apa pun. Tanpa tombol ini, penghapusan manual — jalan terakhir yang
   // disarankan sistem sendiri — tak punya cara membersihkan tandanya, dan baris yang sudah beres
   // terus menampilkan alarm. Alarm palsu yang dibiarkan membuat alarm berikutnya ikut diabaikan.
+  // Invoice yang stok tertundanya sedang dicoba kembalikan (tombol di kolom Status).
+  const [mengulangStok, setMengulangStok] = useState('')
+
+  // Mencoba lagi mengembalikan stok pesanan batal yang sebagian stoknya gagal kembali (audit U4).
+  // Cron pagi juga mencobanya; tombol ini untuk admin yang tak mau menunggu sampai besok.
+  async function cobaKembalikanStok(target: Order) {
+    if (mengulangStok) return
+    setMengulangStok(target.orderId)
+    try {
+      const res = await fetch('/api/oms/stock-restore/retry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        outcome?: 'NONE' | 'IN_PROGRESS' | 'RESTORED' | 'STILL_FAILING'
+        remainingUnits?: number
+      }
+      if (!res.ok) {
+        setToast(data.error ?? 'Gagal mencoba mengembalikan stok.')
+        return
+      }
+      if (data.outcome === 'RESTORED' || data.outcome === 'NONE') {
+        setOrders((prev) =>
+          prev.map((o) => (o.orderId === target.orderId ? { ...o, stockRestorePendingUnits: undefined } : o)),
+        )
+        setToast(
+          data.outcome === 'RESTORED'
+            ? `Stok ${target.orderId} berhasil dikembalikan ke gudang.`
+            : `Stok ${target.orderId} sudah tidak tertunda.`,
+        )
+        return
+      }
+      if (data.outcome === 'IN_PROGRESS') {
+        setToast('Stok pesanan ini sedang dicoba dikembalikan oleh proses lain. Muat ulang sebentar lagi.')
+        return
+      }
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === target.orderId ? { ...o, stockRestorePendingUnits: data.remainingUnits } : o,
+        ),
+      )
+      setToast(`Masih gagal: ${data.remainingUnits ?? '?'} unit belum kembali. Cek Kelola Stok sebelum menambah manual.`)
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMengulangStok('')
+    }
+  }
+
   async function tandaiSudahDihapus(target: Order) {
     if (mengulangHapus) return
     const yakin = window.confirm(
@@ -913,6 +964,24 @@ function OrdersContent() {
                         ) : (
                           <span className="text-gray-300">—</span>
                         )}
+                        {/* Stok pesanan batal yang gagal kembali ke gudang (audit U4). Tanpa tanda
+                            ini stoknya hilang diam-diam: tak terjual dan tak tersedia di toko. */}
+                        {order.stockRestorePendingUnits ? (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800">
+                              <AlertTriangle className="h-3 w-3" />
+                              {order.stockRestorePendingUnits} unit stok belum kembali
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => cobaKembalikanStok(order)}
+                              disabled={Boolean(mengulangStok)}
+                              className="whitespace-nowrap rounded-full border border-amber-300 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {mengulangStok === order.orderId ? 'Mengembalikan…' : 'Coba kembalikan stok'}
+                            </button>
+                          </div>
+                        ) : null}
                       </td>
                       {/* Gudang pemenuh — pesanan lama (warehouse_id NULL) tampil netral, tak kosong */}
                       {showWarehouseColumn && (

@@ -148,6 +148,9 @@ export type Order = {
   // Terisi = pesanan sudah batal tapi sesinya MASIH HIDUP dan masih bisa dibayar. Uang yang
   // terlanjur masuk lewat VA tak bisa di-refund Xendit, jadi ini WAJIB ditindaklanjuti manual.
   invoiceExpireError?: string
+  // Unit stok yang GAGAL kembali ke gudang saat pesanan ini dibatalkan (audit U4); undefined = tak
+  // ada. Dicoba ulang cron tiap pagi dan tombol "Coba kembalikan stok" di OMS Pesanan.
+  stockRestorePendingUnits?: number
   // === Pengembalian dana ===
   // Hanya relevan untuk pesanan LUNAS yang dibatalkan. undefined = tak pernah relevan.
   //

@@ -3,6 +3,8 @@
 //   FASE 1 — pesanan hidup yang tenggat bayarnya lewat → tutup DAN kembalikan stoknya.
 //   FASE 2 — pesanan yang sudah dibatalkan tapi status BAYARNYA masih "Menunggu" → rapikan
 //            pembukuannya saja, tanpa menyentuh stok (stoknya sudah kembali saat dibatalkan).
+//   FASE 3 — pesanan batal yang sebagian stoknya GAGAL kembali (orders.stock_restore_pending,
+//            audit U4) → coba kembalikan lagi. Berhasil = alarm OMS-nya hilang sendiri.
 //   GET (Authorization: Bearer $CRON_SECRET) → sapu, balas ringkasan.
 //   GET ?dryRun=1 → laporkan saja, tidak mengubah apa pun.
 //
@@ -33,6 +35,8 @@ import {
   recordPaymentAfterCancel,
 } from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
+import { retryPendingStockRestores } from '@/lib/order-stock-return'
+import { readInvoicesWithPendingStock } from '@/lib/mock-db/stock-restore'
 import { SESSION_DURATION_SECONDS } from '@/lib/xendit/session'
 import { providerOfOrder } from '@/lib/payment-provider'
 import { reconcileBeforeExpire } from '@/lib/midtrans/reconcile'
@@ -119,13 +123,31 @@ export async function GET(request: Request) {
       checked: invoices.length,
       wouldExpire: invoices,
       wouldMarkFailed: staleCancelled,
+      wouldRetryStock: await readInvoicesWithPendingStock(MAX_PER_RUN),
       cutoff: cutoffIso,
     })
   }
 
+  // FASE 3 lebih dulu dan TERPISAH dari dua fase lain: ia tak bergantung pada tenggat bayar, dan
+  // tetap harus berjalan pada pagi yang tak punya satu pun pesanan kedaluwarsa.
+  const stock = await retryPendingStockRestores(MAX_PER_RUN)
+  if (stock.productIds.length > 0) revalidateAfterExpiry(stock.productIds)
+  if (stock.restored.length > 0 || stock.stillFailing.length > 0) {
+    console.log(
+      `${LOG} stok tertunda: ${stock.restored.length} berhasil dikembalikan, ${stock.stillFailing.length} masih gagal`,
+    )
+  }
+  const stockSummary = { stockRestored: stock.restored, stockStillFailing: stock.stillFailing }
+
   if (invoices.length === 0 && staleCancelled.length === 0) {
     console.log(`${LOG} tak ada yang perlu dibereskan (batas ${cutoffIso})`)
-    return NextResponse.json({ checked: 0, expired: [], markedFailed: [], cutoff: cutoffIso })
+    return NextResponse.json({
+      checked: 0,
+      expired: [],
+      markedFailed: [],
+      ...stockSummary,
+      cutoff: cutoffIso,
+    })
   }
 
   console.log(
@@ -251,6 +273,7 @@ export async function GET(request: Request) {
     markedFailed,
     skipped,
     failed,
+    ...stockSummary,
     cutoff: cutoffIso,
     ranAt: new Date().toISOString(),
   })
