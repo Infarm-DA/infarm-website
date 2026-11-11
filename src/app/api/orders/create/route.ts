@@ -65,6 +65,11 @@ import { checkEmailDomain } from '@/lib/email-domain'
 import { isPromotionExpired } from '@/types/promotion'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
 import { bisaDibeliSatuan } from '@/lib/khusus-paket'
+import { claimOrderKey, orderKeyContext, replayIfKnown } from '@/lib/order-create-idempotency'
+import {
+  completeOrderIdempotencyKey,
+  releaseOrderIdempotencyKey,
+} from '@/lib/mock-db/order-idempotency'
 import type {
   CreateOrderInput,
   OrderItem,
@@ -295,6 +300,19 @@ export async function POST(request: Request) {
       { status: 422 },
     )
   }
+
+  // === Kunci idempotensi (audit U3) ===
+  //
+  // Respons yang hilang di jalan (sinyal putus, gateway timeout) padahal pesanannya sudah tersimpan
+  // dulu berakhir dengan pesanan KEDUA saat pembeli menekan bayar lagi. Checkout kini mengirim kunci
+  // acak per isi pesanan; permintaan ulang dengan kunci & isi yang sama dijawab invoice yang sama.
+  // Diperiksa SEBELUM pekerjaan mahal (cek ongkir Mengantar, baca stok) supaya ulangan tak
+  // mengulang semuanya. Klien lama tanpa kunci → perilaku lama.
+  const kunci = orderKeyContext(body as unknown as Record<string, unknown>)
+  if ('response' in kunci) return kunci.response
+  const orderKey = kunci.context
+  const replay = await replayIfKnown(orderKey)
+  if (replay) return replay
 
   // === Identitas pembeli divalidasi BENTUKNYA di server (menutup SEC-022) ===
   //
@@ -1032,6 +1050,12 @@ export async function POST(request: Request) {
     service: logistikKlien?.service ?? 'Reguler',
   }
 
+  // Klaim kunci tepat sebelum menyimpan: dua permintaan kembar yang sama-sama lolos semua
+  // pemeriksaan di atas hanya satu yang boleh sampai ke RPC. Yang kalah mendapat 409 / invoice lama.
+  const klaim = await claimOrderKey(orderKey)
+  if ('response' in klaim) return klaim.response
+  const kunciDiklaim = klaim.claimed && orderKey !== null
+
   try {
     // Kirim item & total hasil hitung server (bukan dari client)
     // Field EKSPLISIT, bukan `{ ...body }` (SEC-056).
@@ -1075,6 +1099,10 @@ export async function POST(request: Request) {
       // dicatat untuk laporan biaya). promo_terpakai hanya disimpan, tak dipakai menghitung total.
       appliedPromos: [...promoResult.appliedPromos, ...freeProductPromos],
     })
+
+    // Sejak titik ini kunci menjawab invoice ini. Dicatat SEGERA — sebelum atribusi & estimasi —
+    // supaya jendela "pesanan ada tapi kunci belum tahu" sesempit mungkin.
+    if (kunciDiklaim) await completeOrderIdempotencyKey(orderKey!.key, saved.orderId)
 
     // Penanda GA4 & Meta dititipkan ke barisnya SETELAH pesanan tersimpan (UPDATE terpisah, bukan
     // parameter RPC — alasannya di attachAnalyticsIdentifiers). Hasilnya tak diperiksa: pesanannya
@@ -1123,6 +1151,9 @@ export async function POST(request: Request) {
       { status: 201 },
     )
   } catch (e) {
+    // Pesanan tak jadi dibuat → lepaskan klaim supaya pembeli bisa mencoba lagi dengan kunci yang
+    // sama. Klaim yang sudah berinvoice tak tersentuh (lihat releaseOrderIdempotencyKey).
+    if (kunciDiklaim) await releaseOrderIdempotencyKey(orderKey!.key)
     // Kuota promo terakhir diambil pembeli lain di antara pemeriksaan di atas dan transaksi →
     // transaksi sudah di-rollback DB. Sama dengan kuota yang sudah habis sejak awal.
     if (e instanceof PromoQuotaError) {

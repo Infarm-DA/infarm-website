@@ -61,6 +61,11 @@ import { readMetaFbc, readMetaFbp } from '@/lib/meta-cookies'
 import { setGuestPhone, incrementActiveOrderCount } from '@/lib/guest-phone'
 import { setGuestEmail } from '@/lib/guest-email'
 import { freshUrl } from '@/lib/cdn-cache'
+import {
+  checkoutAttemptKeyFor,
+  clearCheckoutAttemptKey,
+  isDefinitiveOrderResponse,
+} from '@/lib/checkout-attempt'
 import type { CheckoutItem } from '@/lib/data/dummy-checkout'
 
 // Produk untuk kebutuhan halaman ini: Product + berat (gram) dari OMS. Produk dummy tak punya
@@ -735,82 +740,89 @@ export default function CheckoutPage() {
     setPriceNotice(null)
 
     try {
+      // Isi permintaan TANPA kunci idempotensi — kuncinya diturunkan dari isi ini (audit U3).
+      const payload = {
+        // Nilai sudah divalidasi (telepon = angka bersih 08xx, email sudah huruf kecil)
+        customerName: address.recipientName.trim(),
+        customerPhone: address.phone,
+        // Disimpan ke orders.email. Inilah kunci yang dipakai pembeli untuk melacak pesanannya
+        // di /track-order, jadi ia harus tersimpan persis seperti yang divalidasi di form —
+        // jangan diubah bentuknya lagi di sini.
+        customerEmail: address.email,
+        items: orderItems.map((item) => ({
+          productId: item.id,
+          name: item.name,
+          quantity: item.quantity,
+          // Tak pernah ditagihkan — harga otoritatif diambil dari DB/varian (K-3). Hanya
+          // dibandingkan: bila berbeda, server menolak 409 PRICE_CHANGED (lib/price-change.ts).
+          price: item.price,
+          variantId: item.variantId, // server pakai untuk harga & stok varian (Tahap 4)
+          // Penanda paket. Server memakainya untuk MENCARI harga combo di DB lalu mengalokasikan
+          // ulang sendiri — bukan untuk mempercayai harga di `price` (SEC-033).
+          comboId: item.comboId,
+        })),
+        // Promo yang DITAMPILKAN ke pembeli. Bila salah satunya kuotanya habis, server menolak
+        // (409 PROMO_QUOTA_EXHAUSTED) alih-alih menagih lebih mahal diam-diam — lib/promo-quota.ts
+        expectedPromoIds: promos.filter((p) => isPromoEligible(p, subtotal, promoNowMs)).map((p) => p.id),
+        // Total yang DILIHAT pembeli. Server menghitung ulang dari harga DB + ongkir + diskon dan
+        // menolak (409 PRICE_CHANGED) bila hasilnya berbeda — bukan menagih angka lain diam-diam.
+        totalAmount: total,
+        ...(acceptedTotal !== null ? { acceptedTotal } : {}),
+        shippingCost: selectedCourier.price,
+        // service = JENIS LAYANAN, bukan estimasi tiba. Dulu diisi estimatedDate sehingga
+        // kolom jenis_layanan di OMS berisi "2-4 hari" — menyesatkan. Nilai final ditulis ulang
+        // oleh booking kurir dengan SERVICE_CODE dari Mengantar (mis. 'REG'); ini hanya nilai
+        // awal sebelum pembayaran sukses.
+        logistics: { courier: selectedCourier.name, service: 'Reguler' },
+        // Gudang asal tarif yang dipilih buyer + berat yang dipakai saat cek ongkir.
+        // Server memverifikasi ulang gudang ini (aktif & stok cukup) dan, bila gagal, jatuh ke
+        // opsi termurah berikutnya dari perbandingan ongkir yang masih tersimpan di server.
+        warehouseId: selectedCourier.warehouseId,
+        // Kode kurir ('JT', 'spx'): server mencocokkannya dengan tarif sah, lalu dipakai saat booking.
+        courierId: selectedCourier.id,
+        weight: shippingWeight,
+        // client_id GA4 dari cookie `_ga`. Dititipkan ke pesanan supaya webhook Xendit bisa
+        // mengirim event `purchase` atas nama pembeli ini — event itu TAK BISA dikirim dari
+        // browser, karena pembayaran VA/QRIS sering lunas berjam-jam kemudian tanpa pembeli
+        // pernah kembali ke halaman sukses.
+        //
+        // Dibaca DI SINI, bukan saat halaman mount: cookie `_ga` baru ditulis setelah skrip GA4
+        // selesai dimuat, dan pembeli yang langsung mendarat di checkout bisa saja menekan bayar
+        // sebelum itu. `undefined` (GA diblokir / mode privat) otomatis hilang dari JSON.
+        gaClientId: readGaClientId(),
+        // session_id GA4 dari cookie `_ga_<measurement-id>`. Tanpa ini, `purchase` yang dikirim
+        // webhook tak punya sesi untuk ditempeli, dan SELURUH pendapatan mendarat di baris
+        // "Unassigned" laporan Akuisisi traffic — kanal asal pembeli jadi tak bisa diketahui.
+        // Terukur di produksi 24 Sep 2026 sebelum perbaikan ini.
+        //
+        // Dibaca di titik yang sama dengan client_id, dan dengan alasan yang sama: cookie GA4
+        // baru ada setelah skripnya selesai dimuat.
+        gaSessionId: readGaSessionId(),
+        // Penanda Meta Pixel dari cookie `_fbp` (browser) & `_fbc` (klik iklan), alasan dan
+        // waktu pembacaan sama dengan GA4: webhook mengirim `Purchase` ke Meta atas nama
+        // browser ini lewat Conversions API. `undefined` otomatis hilang dari JSON.
+        metaFbp: readMetaFbp(),
+        metaFbc: readMetaFbc(),
+        // Alamat terstruktur dari form + hasil search Mengantar
+        address: {
+          shippingAddress: address.street,
+          provinsi: address.provinceName,
+          kota: address.cityName,
+          kecamatan: address.districtName,
+          kelurahan: address.subdistrictName,
+          kodepos: address.postalCode,
+          destinationId: address.destination_id,
+        },
+      }
+      const payloadJson = JSON.stringify(payload)
+      // Kunci yang sama dipakai lagi hanya bila isinya sama DAN percobaan sebelumnya tak mendapat
+      // jawaban pasti (koneksi putus / 5xx): server lalu menjawab invoice yang sama alih-alih
+      // membuat pesanan kedua. Lihat src/lib/checkout-attempt.ts.
+      const idempotencyKey = checkoutAttemptKeyFor(payloadJson)
       const res = await fetch('/api/orders/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          // Nilai sudah divalidasi (telepon = angka bersih 08xx, email sudah huruf kecil)
-          customerName: address.recipientName.trim(),
-          customerPhone: address.phone,
-          // Disimpan ke orders.email. Inilah kunci yang dipakai pembeli untuk melacak pesanannya
-          // di /track-order, jadi ia harus tersimpan persis seperti yang divalidasi di form —
-          // jangan diubah bentuknya lagi di sini.
-          customerEmail: address.email,
-          items: orderItems.map((item) => ({
-            productId: item.id,
-            name: item.name,
-            quantity: item.quantity,
-            // Tak pernah ditagihkan — harga otoritatif diambil dari DB/varian (K-3). Hanya
-            // dibandingkan: bila berbeda, server menolak 409 PRICE_CHANGED (lib/price-change.ts).
-            price: item.price,
-            variantId: item.variantId, // server pakai untuk harga & stok varian (Tahap 4)
-            // Penanda paket. Server memakainya untuk MENCARI harga combo di DB lalu mengalokasikan
-            // ulang sendiri — bukan untuk mempercayai harga di `price` (SEC-033).
-            comboId: item.comboId,
-          })),
-          // Promo yang DITAMPILKAN ke pembeli. Bila salah satunya kuotanya habis, server menolak
-          // (409 PROMO_QUOTA_EXHAUSTED) alih-alih menagih lebih mahal diam-diam — lib/promo-quota.ts
-          expectedPromoIds: promos.filter((p) => isPromoEligible(p, subtotal, promoNowMs)).map((p) => p.id),
-          // Total yang DILIHAT pembeli. Server menghitung ulang dari harga DB + ongkir + diskon dan
-          // menolak (409 PRICE_CHANGED) bila hasilnya berbeda — bukan menagih angka lain diam-diam.
-          totalAmount: total,
-          ...(acceptedTotal !== null ? { acceptedTotal } : {}),
-          shippingCost: selectedCourier.price,
-          // service = JENIS LAYANAN, bukan estimasi tiba. Dulu diisi estimatedDate sehingga
-          // kolom jenis_layanan di OMS berisi "2-4 hari" — menyesatkan. Nilai final ditulis ulang
-          // oleh booking kurir dengan SERVICE_CODE dari Mengantar (mis. 'REG'); ini hanya nilai
-          // awal sebelum pembayaran sukses.
-          logistics: { courier: selectedCourier.name, service: 'Reguler' },
-          // Gudang asal tarif yang dipilih buyer + berat yang dipakai saat cek ongkir.
-          // Server memverifikasi ulang gudang ini (aktif & stok cukup) dan, bila gagal, jatuh ke
-          // opsi termurah berikutnya dari perbandingan ongkir yang masih tersimpan di server.
-          warehouseId: selectedCourier.warehouseId,
-          // Kode kurir ('JT', 'spx'): server mencocokkannya dengan tarif sah, lalu dipakai saat booking.
-          courierId: selectedCourier.id,
-          weight: shippingWeight,
-          // client_id GA4 dari cookie `_ga`. Dititipkan ke pesanan supaya webhook Xendit bisa
-          // mengirim event `purchase` atas nama pembeli ini — event itu TAK BISA dikirim dari
-          // browser, karena pembayaran VA/QRIS sering lunas berjam-jam kemudian tanpa pembeli
-          // pernah kembali ke halaman sukses.
-          //
-          // Dibaca DI SINI, bukan saat halaman mount: cookie `_ga` baru ditulis setelah skrip GA4
-          // selesai dimuat, dan pembeli yang langsung mendarat di checkout bisa saja menekan bayar
-          // sebelum itu. `undefined` (GA diblokir / mode privat) otomatis hilang dari JSON.
-          gaClientId: readGaClientId(),
-          // session_id GA4 dari cookie `_ga_<measurement-id>`. Tanpa ini, `purchase` yang dikirim
-          // webhook tak punya sesi untuk ditempeli, dan SELURUH pendapatan mendarat di baris
-          // "Unassigned" laporan Akuisisi traffic — kanal asal pembeli jadi tak bisa diketahui.
-          // Terukur di produksi 24 Sep 2026 sebelum perbaikan ini.
-          //
-          // Dibaca di titik yang sama dengan client_id, dan dengan alasan yang sama: cookie GA4
-          // baru ada setelah skripnya selesai dimuat.
-          gaSessionId: readGaSessionId(),
-          // Penanda Meta Pixel dari cookie `_fbp` (browser) & `_fbc` (klik iklan), alasan dan
-          // waktu pembacaan sama dengan GA4: webhook mengirim `Purchase` ke Meta atas nama
-          // browser ini lewat Conversions API. `undefined` otomatis hilang dari JSON.
-          metaFbp: readMetaFbp(),
-          metaFbc: readMetaFbc(),
-          // Alamat terstruktur dari form + hasil search Mengantar
-          address: {
-            shippingAddress: address.street,
-            provinsi: address.provinceName,
-            kota: address.cityName,
-            kecamatan: address.districtName,
-            kelurahan: address.subdistrictName,
-            kodepos: address.postalCode,
-            destinationId: address.destination_id,
-          },
-        }),
+        body: JSON.stringify({ ...payload, idempotencyKey }),
       })
 
       const data = (await res.json().catch(() => ({}))) as {
@@ -819,6 +831,19 @@ export default function CheckoutPage() {
         code?: string
         items?: PriceChangedItem[]
         newTotal?: number
+        replayed?: boolean // true = pesanan ini sudah dibuat percobaan sebelumnya (kunci idempotensi)
+      }
+
+      // Jawaban PASTI (berhasil, atau ditolak 4xx) → kunci dibuang. Tak pasti (5xx, sedang diproses)
+      // → kunci disimpan, supaya tekanan berikutnya mendapat pesanan yang sama, bukan pesanan kedua.
+      if (isDefinitiveOrderResponse(res.status, data.code)) clearCheckoutAttemptKey()
+
+      // Percobaan sebelumnya (atau klik kembar) masih diproses server. Tombol bayar diaktifkan lagi:
+      // menekannya lagi aman — kuncinya sama, jadi server menjawab invoice yang sama.
+      if (res.status === 409 && data.code === 'ORDER_IN_PROGRESS') {
+        setToast(data.error ?? 'Pesanan Anda sedang diproses. Tunggu beberapa detik lalu tekan Bayar lagi.')
+        setIsPaying(false)
+        return
       }
 
       // Harga produk (atau total) berubah sejak halaman dibuka → perbarui harga baris di cookie
@@ -902,7 +927,8 @@ export default function CheckoutPage() {
       // pun, tetap ditulis agar identitasnya tersedia bila jalur itu dipakai lagi.
       setGuestPhone(address.phone)
       setGuestEmail(address.email)
-      incrementActiveOrderCount()
+      // Pesanan yang dijawab ulang (replayed) sudah dihitung saat dibuat — jangan dihitung dua kali.
+      if (!data.replayed) incrementActiveOrderCount()
 
       // Terbitkan tagihan Xendit lalu bawa pembeli ke halaman pembayarannya.
       //

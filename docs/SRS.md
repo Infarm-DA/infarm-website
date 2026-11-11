@@ -141,6 +141,7 @@ wajib dikembalikan.
 | CHK-11 | Kurir ditawarkan hanya J&T dan Shopee Express, disaring di server, satu baris termurah per kurir, dan yang termurah terpilih otomatis | ✅ |
 | CHK-12 | Berat kirim = Σ berat × jumlah termasuk hadiah promo, minimum 1 kg; berat kosong memakai cadangan 1 kg per pcs | ✅ |
 | CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak | ✅ |
+| CHK-14 | Satu isi pesanan menghasilkan paling banyak satu pesanan walau respons pembuatan pesanan hilang atau tombol bayar ditekan berulang: checkout mengirim kunci idempotensi per isi pesanan; kunci yang sudah berinvoice dijawab invoice yang sama (200), kunci sama dengan isi berbeda ditolak 422, klaim yang masih berjalan dijawab 409. Kunci dilepas bila pesanan gagal dibuat (audit U3) | 🟡 belum merge |
 
 ### 3.4 Pembayaran
 
