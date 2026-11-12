@@ -6,7 +6,7 @@
 // ── Kenapa hanya pesanan BELUM DIBAYAR ──
 // Membatalkan pesanan Lunas memicu pengembalian dana dan penghapusan penjemputan kurir di
 // Mengantar (permanen). Kesalahan centang pada 5 pesanan Lunas = 5 refund + 5 resi mati. Pesanan
-// seperti itu tetap dibatalkan SATU PER SATU lewat "Lihat Detail", supaya setiap keputusan yang
+// seperti itu tetap dibatalkan SATU PER SATU lewat tombol "Detail", supaya setiap keputusan yang
 // menyangkut uang pembeli dibuat dengan sadar (keputusan pemilik 12 Nov 2026).
 
 import type { Order } from '@/types/order'
@@ -24,8 +24,8 @@ export type BulkCancelBlocker =
 // Alasan yang ditampilkan ke admin untuk pesanan yang dilewati.
 export const BULK_CANCEL_BLOCKER_LABEL: Record<BulkCancelBlocker, string> = {
   BUKAN_MENUNGGU_PEMBAYARAN: 'status bukan Menunggu Pembayaran',
-  SUDAH_LUNAS: 'sudah Lunas — batalkan lewat Lihat Detail',
-  ADA_PENGIRIMAN: 'sudah punya pengiriman kurir — batalkan lewat Lihat Detail',
+  SUDAH_LUNAS: 'sudah Lunas — batalkan lewat tombol Detail',
+  ADA_PENGIRIMAN: 'sudah punya pengiriman kurir — batalkan lewat tombol Detail',
 }
 
 // null = boleh dibatalkan lewat aksi massal; selain itu = alasan dilewati.

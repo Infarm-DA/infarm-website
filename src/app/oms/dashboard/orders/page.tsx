@@ -833,7 +833,7 @@ function OrdersContent() {
             <table className="w-full text-left text-sm">
               <thead className="bg-emerald-50/60 text-xs font-semibold uppercase tracking-wide text-gray-500">
                 <tr>
-                  <th className="w-10 py-3.5 pl-5 pr-0">
+                  <th className="w-8 py-3 pl-4 pr-0">
                     <input
                       type="checkbox"
                       aria-label="Pilih semua pesanan di halaman ini"
@@ -846,30 +846,30 @@ function OrdersContent() {
                       className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
                     />
                   </th>
-                  <th className="px-5 py-3.5">No. Invoice</th>
-                  <th className="px-5 py-3.5">Customer</th>
-                  <th className="px-5 py-3.5">Total</th>
-                  <th className="px-5 py-3.5">Logistik</th>
-                  <th className="px-5 py-3.5">No. Resi</th>
-                  <th className="px-5 py-3.5">Pembayaran</th>
-                  <th className="px-5 py-3.5">Status</th>
+                  <th className="px-3 py-3">No. Invoice</th>
+                  <th className="px-3 py-3">Customer</th>
+                  <th className="px-3 py-3">Total</th>
+                  <th className="px-3 py-3">Logistik</th>
+                  <th className="px-3 py-3">No. Resi</th>
+                  <th className="px-3 py-3">Pembayaran</th>
+                  <th className="px-3 py-3">Status</th>
                   {/* Ditaruh setelah Status agar status pesanan & gudang pemenuhnya terbaca sekali scan */}
-                  {showWarehouseColumn && <th className="px-5 py-3.5">Gudang</th>}
-                  <th className="px-5 py-3.5">Tanggal</th>
-                  <th className="px-5 py-3.5 text-right">Aksi</th>
+                  {showWarehouseColumn && <th className="px-3 py-3">Gudang</th>}
+                  <th className="px-3 py-3">Tanggal</th>
+                  <th className="px-3 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {/* Loading / kosong */}
                 {loading ? (
                   <tr>
-                    <td colSpan={columnCount} className="px-5 py-12 text-center text-sm text-gray-400">
+                    <td colSpan={columnCount} className="px-3 py-12 text-center text-sm text-gray-400">
                       Memuat pesanan…
                     </td>
                   </tr>
                 ) : pageOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={columnCount} className="px-5 py-16 text-center">
+                    <td colSpan={columnCount} className="px-3 py-16 text-center">
                       <Inbox className="mx-auto h-8 w-8 text-gray-300" />
                       <p className="mt-2 text-sm font-medium text-gray-500">
                         Belum ada pesanan
@@ -886,7 +886,7 @@ function OrdersContent() {
                       className={checked.has(order.orderId) ? 'bg-emerald-50/50' : 'hover:bg-gray-50/70'}
                     >
                       {/* Kotak centang aksi massal */}
-                      <td className="w-10 py-4 pl-5 pr-0">
+                      <td className="w-8 py-3 pl-4 pr-0">
                         <input
                           type="checkbox"
                           aria-label={`Pilih pesanan ${order.orderId}`}
@@ -896,22 +896,22 @@ function OrdersContent() {
                         />
                       </td>
                       {/* No. Invoice */}
-                      <td className="px-5 py-4 font-semibold text-emerald-700">
+                      <td className="px-3 py-3 font-semibold text-emerald-700">
                         {formatInvoice(order.orderId)}
                       </td>
                       {/* Customer + telepon */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         <p className="font-semibold text-gray-900">{order.customerName}</p>
                         {order.customerPhone && (
                           <p className="text-xs text-gray-400">{order.customerPhone}</p>
                         )}
                       </td>
                       {/* Total */}
-                      <td className="px-5 py-4 font-semibold text-gray-900">
+                      <td className="px-3 py-3 font-semibold text-gray-900">
                         {formatRupiah(order.totalAmount)}
                       </td>
                       {/* Logistik */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         {order.logistics ? (
                           <>
                             <p className="font-medium text-gray-700">
@@ -929,7 +929,7 @@ function OrdersContent() {
                           Pembayaran sudah masuk pada titik itu, jadi baris seperti ini WAJIB
                           terlihat: tanpa penanda, resi kosong tak bisa dibedakan dari pesanan
                           yang memang belum waktunya dibooking. */}
-                      <td className="px-5 py-4 font-mono text-xs text-gray-500">
+                      <td className="px-3 py-3 font-mono text-xs text-gray-500">
                         {order.trackingNumber ? (
                           // Tautan ke halaman lacak INTERNAL, bukan ke situs J&T (menutup API-MGT-034).
                           //
@@ -1054,7 +1054,7 @@ function OrdersContent() {
                           nilainya tersimpan tapi tak pernah terlihat di OMS mana pun.
                           Hanya ditampilkan bila ADA — 'belum tercatat' pada pesanan yang belum
                           dibayar cuma mengulang apa yang sudah dikatakan badge di atasnya. */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         <PaymentBadge status={order.paymentStatus} />
                         {order.refundStatus && <RefundTag status={order.refundStatus} />}
                         {paymentMethodLabel(order.paymentMethod) && (
@@ -1064,7 +1064,7 @@ function OrdersContent() {
                         )}
                       </td>
                       {/* Status alur */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         {order.status ? (
                           <StatusBadge status={order.status} />
                         ) : (
@@ -1091,7 +1091,7 @@ function OrdersContent() {
                       </td>
                       {/* Gudang pemenuh — pesanan lama (warehouse_id NULL) tampil netral, tak kosong */}
                       {showWarehouseColumn && (
-                        <td className="px-5 py-4">
+                        <td className="px-3 py-3">
                           {order.warehouseName ? (
                             <span className="text-gray-700">{order.warehouseName}</span>
                           ) : (
@@ -1100,18 +1100,20 @@ function OrdersContent() {
                         </td>
                       )}
                       {/* Tanggal */}
-                      <td className="px-5 py-4 whitespace-nowrap text-gray-500">
+                      {/* Boleh turun baris (tanggal / jam) — satu baris panjang ini yang paling
+                          banyak memaksa tabel digulir ke samping. */}
+                      <td className="min-w-[6.5rem] px-3 py-3 text-xs text-gray-500">
                         {formatDate(order.date)}
                       </td>
                       {/* Aksi: buka modal update status */}
-                      <td className="px-5 py-4 text-right">
+                      <td className="px-3 py-3 text-right">
                         <button
                           type="button"
                           onClick={() => setSelectedOrder(order)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          Lihat Detail
+                          Detail
                         </button>
                       </td>
                     </tr>
