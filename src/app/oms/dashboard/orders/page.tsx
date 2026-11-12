@@ -8,8 +8,9 @@
 import { Suspense, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Download, ChevronLeft, ChevronRight, Inbox, Eye, AlertTriangle, CalendarClock } from 'lucide-react'
+import { Download, ChevronLeft, ChevronRight, Inbox, Eye, AlertTriangle, CalendarClock, XCircle } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import BulkCancelModal from '@/components/oms/BulkCancelModal'
 import OrderStatusModal from '@/components/oms/OrderStatusModal'
 import PickupScheduleCard from '@/components/oms/PickupScheduleCard'
 import WarehouseMultiFilter from '@/components/oms/WarehouseMultiFilter'
@@ -77,10 +78,15 @@ function OrdersContent() {
   // selalu sama dan hanya mendorong kolom Aksi keluar layar (keputusan pemilik 10 Nov 2026). Muncul
   // lagi otomatis begitu gudang kedua diaktifkan — jangan diganti penghapusan permanen.
   const showWarehouseColumn = warehouses.length > 1
-  const columnCount = showWarehouseColumn ? 10 : 9
+  // +1 untuk kolom kotak centang di paling kiri.
+  const columnCount = showWarehouseColumn ? 11 : 10
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
+  // Pesanan yang dicentang untuk aksi massal (nomor invoice). Bertahan saat pindah halaman tabel,
+  // dikosongkan saat filter berubah — pilihan yang tak lagi terlihat di daftar tak boleh ikut diproses.
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [bulkCancelOpen, setBulkCancelOpen] = useState(false)
   const [toast, setToast] = useState('')
   // Waktu sinkronisasi terakhir dengan kurir. null = belum pernah (atau gagal terus).
   const [syncedAt, setSyncedAt] = useState<Date | null>(null)
@@ -387,6 +393,7 @@ function OrdersContent() {
       .then((data: { orders?: Order[]; couriers?: string[]; warehouses?: { id: string; nama: string }[] }) => {
         if (active) {
           setOrders(data.orders ?? [])
+          setChecked(new Set())
           if (data.couriers) setCouriers(data.couriers)
           if (data.warehouses) setWarehouses(data.warehouses)
         }
@@ -524,13 +531,57 @@ function OrdersContent() {
     updateFilters({ status: tab === 'Semua' ? null : tab })
   }
 
+  // === Helper: Pilih banyak pesanan ===
+  const checkedOrders = orders.filter((o) => checked.has(o.orderId))
+  const pageAllChecked = pageOrders.length > 0 && pageOrders.every((o) => checked.has(o.orderId))
+  const pageSomeChecked = pageOrders.some((o) => checked.has(o.orderId))
+
+  function toggleChecked(invoice: string) {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(invoice)) next.delete(invoice)
+      else next.add(invoice)
+      return next
+    })
+  }
+
+  // Centang/lepas semua baris di HALAMAN tabel yang sedang tampil saja — bukan seluruh hasil filter,
+  // supaya admin hanya memproses baris yang benar-benar ia lihat.
+  function togglePageChecked() {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const o of pageOrders) {
+        if (pageAllChecked) next.delete(o.orderId)
+        else next.add(o.orderId)
+      }
+      return next
+    })
+  }
+
+  // Pesanan yang berhasil dibatalkan massal: ganti barisnya di tabel & lepaskan centangnya.
+  function handleBulkCancelled(updated: Order[]) {
+    if (updated.length === 0) return
+    const byId = new Map(updated.map((o) => [o.orderId, o]))
+    setOrders((prev) => prev.map((o) => byId.get(o.orderId) ?? o))
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const id of byId.keys()) next.delete(id)
+      return next
+    })
+  }
+
   // === Helper: Ekspor pesanan ter-filter ke CSV ===
   // Mengekspor `orders` (sudah difilter server-side sesuai filter aktif) sebagai file CSV, SATU
   // BARIS PER PRODUK — kolom & aturannya di lib/order-export.ts (pesanan Dibatalkan tidak ikut,
   // data pembeli tidak ikut untuk peran apa pun).
-  function exportCsv() {
-    const rows = orderItemExportRows(orders, formatDate, warehouseLabel)
-    if (rows.length === 0) return
+  // `list` = pesanan yang diekspor; bawaan seluruh hasil filter, atau hanya yang dicentang.
+  function exportCsv(list: Order[] = orders) {
+    const rows = orderItemExportRows(list, formatDate, warehouseLabel)
+    if (rows.length === 0) {
+      // Hanya mungkin terjadi pada ekspor terpilih: semua yang dicentang berstatus Dibatalkan.
+      if (list !== orders) setToast('Pesanan terpilih semuanya Dibatalkan — tidak ada yang diekspor.')
+      return
+    }
 
     // Bungkus nilai dengan tanda kutip + escape kutip ganda (aman untuk koma/newline)
     const esc = (val: string | number): string => `"${String(val).replace(/"/g, '""')}"`
@@ -571,7 +622,7 @@ function OrdersContent() {
           </div>
           <button
             type="button"
-            onClick={exportCsv}
+            onClick={() => exportCsv()}
             disabled={loading || orders.length === 0}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -749,10 +800,52 @@ function OrdersContent() {
 
         {/* === Tabel Pesanan === */}
         <div className="mt-6 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          {/* Bilah aksi massal — muncul hanya saat ada pesanan yang dicentang */}
+          {checked.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm">
+              <span className="font-semibold text-emerald-800">{checkedOrders.length} pesanan dipilih</span>
+              <button
+                type="button"
+                onClick={() => exportCsv(checkedOrders)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Ekspor terpilih
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkCancelOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                Batalkan yang belum dibayar
+              </button>
+              <button
+                type="button"
+                onClick={() => setChecked(new Set())}
+                className="ml-auto text-xs font-semibold text-gray-500 hover:text-gray-800"
+              >
+                Hapus pilihan
+              </button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-emerald-50/60 text-xs font-semibold uppercase tracking-wide text-gray-500">
                 <tr>
+                  <th className="w-10 py-3.5 pl-5 pr-0">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua pesanan di halaman ini"
+                      checked={pageAllChecked}
+                      ref={(el) => {
+                        if (el) el.indeterminate = pageSomeChecked && !pageAllChecked
+                      }}
+                      onChange={togglePageChecked}
+                      disabled={loading || pageOrders.length === 0}
+                      className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
+                    />
+                  </th>
                   <th className="px-5 py-3.5">No. Invoice</th>
                   <th className="px-5 py-3.5">Customer</th>
                   <th className="px-5 py-3.5">Total</th>
@@ -788,7 +881,20 @@ function OrdersContent() {
                   </tr>
                 ) : (
                   pageOrders.map((order) => (
-                    <tr key={order.orderId} className="hover:bg-gray-50/70">
+                    <tr
+                      key={order.orderId}
+                      className={checked.has(order.orderId) ? 'bg-emerald-50/50' : 'hover:bg-gray-50/70'}
+                    >
+                      {/* Kotak centang aksi massal */}
+                      <td className="w-10 py-4 pl-5 pr-0">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih pesanan ${order.orderId}`}
+                          checked={checked.has(order.orderId)}
+                          onChange={() => toggleChecked(order.orderId)}
+                          className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
+                        />
+                      </td>
                       {/* No. Invoice */}
                       <td className="px-5 py-4 font-semibold text-emerald-700">
                         {formatInvoice(order.orderId)}
@@ -1060,6 +1166,15 @@ function OrdersContent() {
           order={selectedOrder}
           onClose={() => setSelectedOrder(null)}
           onUpdated={handleUpdated}
+        />
+      )}
+
+      {/* === Modal batalkan pesanan terpilih === */}
+      {bulkCancelOpen && (
+        <BulkCancelModal
+          orders={checkedOrders}
+          onClose={() => setBulkCancelOpen(false)}
+          onCancelled={handleBulkCancelled}
         />
       )}
 
