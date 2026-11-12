@@ -43,6 +43,14 @@ import {
   type WarehouseShippingOption,
 } from '@/lib/warehouse-shipping'
 import { shippingWeightKg } from '@/lib/shipping-weight'
+import {
+  assessShippingQuotes,
+  fallbackWarehouseDecision,
+  matchChosenQuote,
+  otherWarehouseQuotes,
+  replacementPriceDecision,
+  replacementQuoteCandidates,
+} from '@/lib/order-fulfillment'
 import type { Warehouse } from '@/types/warehouse'
 import { formatRupiah } from '@/lib/format'
 import {
@@ -57,6 +65,11 @@ import { checkEmailDomain } from '@/lib/email-domain'
 import { isPromotionExpired } from '@/types/promotion'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
 import { bisaDibeliSatuan } from '@/lib/khusus-paket'
+import { claimOrderKey, orderKeyContext, replayIfKnown } from '@/lib/order-create-idempotency'
+import {
+  completeOrderIdempotencyKey,
+  releaseOrderIdempotencyKey,
+} from '@/lib/mock-db/order-idempotency'
 import type {
   CreateOrderInput,
   OrderItem,
@@ -192,17 +205,14 @@ async function pickVerifiedWarehouse(
   return warehouse
 }
 
-// Gudang termurah dari daftar tarif yang aktif & stoknya cukup, BESERTA tarifnya. `options` sudah
-// urut termurah → termahal, jadi yang pertama lolos pasti yang termurah. Gudang di `skip` dilewati.
+// Kandidat pertama yang aktif & stoknya cukup, BESERTA tarifnya. `candidates` sudah diurutkan &
+// disaring aturan murni replacementQuoteCandidates (lib/order-fulfillment.ts) — termurah dulu, jadi
+// yang pertama lolos pasti yang termurah.
 async function pickQuotedWarehouseWithStock(
-  options: WarehouseShippingOption[],
+  candidates: WarehouseShippingOption[],
   requirements: StockRequirement[],
-  skip: Set<string>,
 ): Promise<{ warehouse: Warehouse; price: number } | null> {
-  const tried = new Set(skip)
-  for (const option of options) {
-    if (tried.has(option.warehouseId)) continue
-    tried.add(option.warehouseId)
+  for (const option of candidates) {
     const warehouse = await pickVerifiedWarehouse(option.warehouseId, requirements)
     if (warehouse) return { warehouse, price: Math.round(option.price) }
   }
@@ -290,6 +300,19 @@ export async function POST(request: Request) {
       { status: 422 },
     )
   }
+
+  // === Kunci idempotensi (audit U3) ===
+  //
+  // Respons yang hilang di jalan (sinyal putus, gateway timeout) padahal pesanannya sudah tersimpan
+  // dulu berakhir dengan pesanan KEDUA saat pembeli menekan bayar lagi. Checkout kini mengirim kunci
+  // acak per isi pesanan; permintaan ulang dengan kunci & isi yang sama dijawab invoice yang sama.
+  // Diperiksa SEBELUM pekerjaan mahal (cek ongkir Mengantar, baca stok) supaya ulangan tak
+  // mengulang semuanya. Klien lama tanpa kunci → perilaku lama.
+  const kunci = orderKeyContext(body as unknown as Record<string, unknown>)
+  if ('response' in kunci) return kunci.response
+  const orderKey = kunci.context
+  const replay = await replayIfKnown(orderKey)
+  if (replay) return replay
 
   // === Identitas pembeli divalidasi BENTUKNYA di server (menutup SEC-022) ===
   //
@@ -784,7 +807,8 @@ export async function POST(request: Request) {
     }
   }
 
-  const tarifSah = quoted ? quoted.options.map((o) => Math.round(o.price)) : []
+  // Aturan menerima/menolak daftar tarif ada di lib/order-fulfillment.ts (teruji unit).
+  const penilaian = assessShippingQuotes(quoted)
 
   // ⚠️ "Tak ada tarif" punya DUA sebab yang sama sekali berbeda, dan keduanya tak boleh
   // diperlakukan sama:
@@ -799,9 +823,7 @@ export async function POST(request: Request) {
   // Dulu keduanya jatuh ke satu cabang "terima saja, catat di log". Akibatnya `destination_id`
   // karangan tetap menghasilkan baris `orders` berstatus Menunggu Pembayaran yang tak mungkin
   // dipenuhi — pesanan hantu yang baru ketahuan saat admin mencoba membooking kurir.
-  const mengantarMenjawab = quoted !== null && quoted.warehousesResponded > 0
-
-  if (tarifSah.length === 0 && mengantarMenjawab) {
+  if (penilaian.kind === 'UNSERVICEABLE') {
     // (b) Tujuan tak terlayani → TOLAK. Jangan buat pesanan yang mustahil dikirim.
     console.warn(
       `${LOG} tujuan tak terlayani: destination=${body.address.destinationId} ` +
@@ -817,7 +839,7 @@ export async function POST(request: Request) {
     )
   }
 
-  if (tarifSah.length === 0) {
+  if (penilaian.kind === 'UNVERIFIED') {
     // (a) Mengantar tak bisa dihubungi DAN cache kosong → tak ada dasar untuk membandingkan.
     //
     // DITOLAK. Sampai 2026-09-01 cabang ini justru MENERIMA nilai client dan hanya mencatatnya ke
@@ -850,6 +872,7 @@ export async function POST(request: Request) {
     )
   }
 
+  const tarifSah = penilaian.tarifSah
   const requestedWarehouseId =
     typeof extra.warehouseId === 'string' && extra.warehouseId ? extra.warehouseId : undefined
 
@@ -866,12 +889,11 @@ export async function POST(request: Request) {
   // pertama — pesanan lalu dibooking dengan kurir yang tak dipilih pembeli.
   const requestedCourierId =
     typeof extra.courierId === 'string' && extra.courierId ? extra.courierId : undefined
-  const chosen = quoted!.options.find(
-    (o) =>
-      Math.round(o.price) === clientShipping &&
-      (!requestedWarehouseId || o.warehouseId === requestedWarehouseId) &&
-      (!requestedCourierId || o.id === requestedCourierId),
-  )
+  const chosen = matchChosenQuote(quoted!.options, {
+    clientShipping,
+    ...(requestedWarehouseId ? { warehouseId: requestedWarehouseId } : {}),
+    ...(requestedCourierId ? { courierId: requestedCourierId } : {}),
+  })
 
   if (!chosen) {
     // Angka yang dikirim client bukan tarif yang benar-benar ditawarkan untuk gudang itu.
@@ -925,12 +947,11 @@ export async function POST(request: Request) {
   if (!warehouse) {
     // Hanya tarif kurir yang SAMA dengan pilihan pembeli: ia memilih kurirnya, bukan sekadar harga.
     const pengganti = await pickQuotedWarehouseWithStock(
-      quoted!.options.filter((o) => o.id === chosen.id),
+      replacementQuoteCandidates(quoted!.options, chosen),
       requirements,
-      new Set([chosen.warehouseId]),
     )
     if (pengganti) {
-      if (pengganti.price > clientShipping) {
+      if (replacementPriceDecision(pengganti.price, clientShipping) === 'SHIPPING_CHANGED') {
         return shippingChangedResponse(clientShipping, pengganti.price)
       }
       warehouse = pengganti.warehouse
@@ -942,15 +963,17 @@ export async function POST(request: Request) {
     const cadangan = await resolveWarehouseForOrder(requirements)
     const cadanganPunyaStok =
       cadangan !== null && (await pickVerifiedWarehouse(cadangan.id, requirements)) !== null
-    if (cadangan && cadanganPunyaStok) {
-      const [originCadangan, originPilihan] = await Promise.all([
-        getQuoteOriginId(cadangan.id),
-        getQuoteOriginId(chosen.warehouseId),
-      ])
-      if (!originCadangan || originCadangan !== originPilihan) {
-        return shippingChangedResponse(clientShipping)
-      }
-    }
+    // Origin hanya perlu dibaca bila gudang cadangan punya stok — selain itu keputusannya sudah pasti.
+    const [originCadangan, originPilihan] =
+      cadangan && cadanganPunyaStok
+        ? await Promise.all([getQuoteOriginId(cadangan.id), getQuoteOriginId(chosen.warehouseId)])
+        : [null, null]
+    const keputusan = fallbackWarehouseDecision({
+      fallbackHasStock: cadanganPunyaStok,
+      originFallback: originCadangan,
+      originChosen: originPilihan,
+    })
+    if (keputusan === 'SHIPPING_CHANGED') return shippingChangedResponse(clientShipping)
     warehouse = cadangan
   }
 
@@ -1027,6 +1050,12 @@ export async function POST(request: Request) {
     service: logistikKlien?.service ?? 'Reguler',
   }
 
+  // Klaim kunci tepat sebelum menyimpan: dua permintaan kembar yang sama-sama lolos semua
+  // pemeriksaan di atas hanya satu yang boleh sampai ke RPC. Yang kalah mendapat 409 / invoice lama.
+  const klaim = await claimOrderKey(orderKey)
+  if ('response' in klaim) return klaim.response
+  const kunciDiklaim = klaim.claimed && orderKey !== null
+
   try {
     // Kirim item & total hasil hitung server (bukan dari client)
     // Field EKSPLISIT, bukan `{ ...body }` (SEC-056).
@@ -1070,6 +1099,10 @@ export async function POST(request: Request) {
       // dicatat untuk laporan biaya). promo_terpakai hanya disimpan, tak dipakai menghitung total.
       appliedPromos: [...promoResult.appliedPromos, ...freeProductPromos],
     })
+
+    // Sejak titik ini kunci menjawab invoice ini. Dicatat SEGERA — sebelum atribusi & estimasi —
+    // supaya jendela "pesanan ada tapi kunci belum tahu" sesempit mungkin.
+    if (kunciDiklaim) await completeOrderIdempotencyKey(orderKey!.key, saved.orderId)
 
     // Penanda GA4 & Meta dititipkan ke barisnya SETELAH pesanan tersimpan (UPDATE terpisah, bukan
     // parameter RPC — alasannya di attachAnalyticsIdentifiers). Hasilnya tak diperiksa: pesanannya
@@ -1118,6 +1151,9 @@ export async function POST(request: Request) {
       { status: 201 },
     )
   } catch (e) {
+    // Pesanan tak jadi dibuat → lepaskan klaim supaya pembeli bisa mencoba lagi dengan kunci yang
+    // sama. Klaim yang sudah berinvoice tak tersentuh (lihat releaseOrderIdempotencyKey).
+    if (kunciDiklaim) await releaseOrderIdempotencyKey(orderKey!.key)
     // Kuota promo terakhir diambil pembeli lain di antara pemeriksaan di atas dan transaksi →
     // transaksi sudah di-rollback DB. Sama dengan kuota yang sudah habis sejak awal.
     if (e instanceof PromoQuotaError) {
@@ -1129,11 +1165,7 @@ export async function POST(request: Request) {
       // stok gudang ini lebih dulu. Bila gudang LAIN masih sanggup memenuhi pesanan, pembeli tak perlu
       // disuruh menyerah — ongkirnya saja yang harus dihitung ulang dari gudang itu.
       const lain = quoted
-        ? await pickQuotedWarehouseWithStock(
-            quoted.options,
-            requirements,
-            new Set(warehouse ? [warehouse.id] : []),
-          )
+        ? await pickQuotedWarehouseWithStock(otherWarehouseQuotes(quoted.options, warehouse?.id), requirements)
         : null
       if (lain) return shippingChangedResponse(clientShipping, lain.price)
       return NextResponse.json({ error: `Stok produk ${e.productName} tidak mencukupi` }, { status: 409 })

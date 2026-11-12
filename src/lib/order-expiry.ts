@@ -17,9 +17,8 @@
 // stoknya, kalau tidak barang tercatat habis padahal tak pernah terjual.
 
 import { revalidatePath, revalidateTag } from 'next/cache'
-import { claimExpiredTransition, getOrderUuidByInvoice } from '@/lib/mock-db/orders'
-import { restoreStock } from '@/lib/mock-db/products'
-import { recordOrderStockChanges } from '@/lib/stock-audit'
+import { claimExpiredTransition } from '@/lib/mock-db/orders'
+import { returnCancelledOrderStock } from '@/lib/order-stock-return'
 import type { Order } from '@/types/order'
 import { releasePromoQuota } from '@/lib/mock-db/promotions'
 
@@ -71,31 +70,10 @@ export async function expireOrder(
   // mati di tengah, yang tertinggal adalah pesanan batal yang stoknya belum kembali (kekurangan
   // stok tercatat — aman, ketahuan saat stok opname). Urutan sebaliknya meninggalkan stok yang
   // sudah kembali pada pesanan yang masih hidup — itu oversell diam-diam.
-  await restoreStock(
-    order.items.map((i) => ({
-      productId: i.productId,
-      quantity: i.quantity,
-      variantId: i.variantId ?? undefined,
-      komponenPaket: i.komponenPaket,
-    })),
-    order.warehouseId,
-  )
+  // Beserta riwayat mutasinya; stok yang gagal kembali ditandai untuk dicoba ulang (audit U4).
+  await returnCancelledOrderStock(order)
   // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
   await releasePromoQuota(order.orderId)
-
-  const orderUuid = await getOrderUuidByInvoice(invoice)
-  await recordOrderStockChanges({
-    items: order.items.map((i) => ({
-      productId: i.productId,
-      ...(i.variantId ? { variantId: i.variantId } : {}),
-      quantity: i.quantity,
-      ...(i.komponenPaket ? { komponenPaket: i.komponenPaket } : {}),
-    })),
-    ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
-    orderInvoice: invoice,
-    ...(orderUuid ? { orderId: orderUuid } : {}),
-    direction: 'in',
-  })
 
   console.log(`${LOG}:${actor} invoice=${invoice} → Gagal / Dibatalkan, stok dikembalikan`)
   return { ok: true, released: true }

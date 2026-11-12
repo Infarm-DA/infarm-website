@@ -870,6 +870,32 @@ tidak perlu berubah saat skema DB berganti.
 - **Baris warisan**: `rowToOrder` pakai `orderId: nomor_invoice ?? id` (aman untuk baris lama
   tanpa `nomor_invoice`).
 
+### Kunci idempotensi pembuatan pesanan (audit U3, SRS CHK-14)
+
+Respons `POST /api/orders/create` yang hilang di jalan (sinyal putus, refresh, gateway timeout)
+padahal pesanannya sudah tersimpan dulu berakhir dengan pesanan KEDUA saat pembeli menekan bayar
+lagi — stok tertahan dua kali dan pembeli bisa membayar keduanya. PR #132 menutup putus SETELAH
+respons diterima (penerbitan tagihan); ini menutup putus SEBELUMNYA.
+
+- **Klien** (`src/lib/checkout-attempt.ts`): satu kunci acak (`crypto.randomUUID`) per ISI pesanan,
+  disimpan di `sessionStorage` (`infarm_checkout_attempt`, selamat dari refresh). Kunci yang sama
+  dipakai lagi hanya bila isinya sama persis dan jawaban sebelumnya TIDAK PASTI (koneksi putus, 5xx,
+  409 `ORDER_IN_PROGRESS`). Jawaban pasti (2xx, atau 4xx lain) membuang kuncinya.
+- **Server** (`src/lib/order-create-idempotency.ts` + tabel `order_idempotency_keys`, migration
+  `20261111130000`): sidik isi = SHA-256 teks kanonik body tanpa kuncinya.
+  - Di AWAL (sebelum cek ongkir/stok): kunci sudah berinvoice & isi sama → **200
+    `{ invoice, replayed: true }`** (hanya nomor invoice); isi beda → **422
+    `IDEMPOTENCY_KEY_REUSED`**; klaim masih berjalan → **409 `ORDER_IN_PROGRESS`**.
+  - Tepat SEBELUM `saveOrder`: kunci DIKLAIM (insert; primary key menolak klaim kedua → klik
+    kembar hanya satu yang sampai ke RPC). Berhasil → invoice dicatat di kunci. Gagal (stok, kuota
+    promo, galat) → klaim DILEPAS supaya bisa dicoba lagi.
+  - Klaim tanpa invoice lebih tua dari 2 menit = permintaan yang mati → boleh diambil alih.
+- **Sengaja tabel terpisah, bukan parameter RPC `create_order_with_items`.** Celah yang tersisa:
+  proses mati tepat di antara RPC sukses dan pencatatan invoice (milidetik), lalu diulang setelah
+  2 menit → pesanan kedua. Menutupnya butuh mengubah RPC; risikonya tak sepadan.
+- Kunci tak dikirim (klien lama) → perilaku lama. Kunci berbentuk salah → 422
+  `IDEMPOTENCY_KEY_INVALID`. Tabel belum ada → jalan tanpa perlindungan (tercatat di log).
+
 
 ---
 

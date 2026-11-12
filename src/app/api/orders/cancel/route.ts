@@ -8,12 +8,10 @@ import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import {
   getOrderByOrderId,
-  getOrderUuidByInvoice,
   markRefundNeeded,
   updateOrderStatus,
 } from '@/lib/mock-db/orders'
-import { restoreStock } from '@/lib/mock-db/products'
-import { recordOrderStockChanges } from '@/lib/stock-audit'
+import { returnCancelledOrderStock } from '@/lib/order-stock-return'
 import { verifyCancelToken } from '@/lib/order-token'
 import { evaluateBuyerCancel } from '@/lib/order-cancellation'
 import { expireInvoiceForCancelledOrder } from '@/lib/order-invoice-expiry'
@@ -119,33 +117,11 @@ export async function PATCH(request: Request) {
 
   // Lepaskan kembali stok yang dialokasikan untuk pesanan ini (produk OMS).
   // Stok dikembalikan ke GUDANG pemenuh pesanan (order.warehouseId); kosong → gudang default.
-  await restoreStock(
-    order.items.map((i) => ({
-      productId: i.productId,
-      quantity: i.quantity,
-      variantId: i.variantId ?? undefined,
-      komponenPaket: i.komponenPaket,
-    })),
-    order.warehouseId,
-  )
+  // Riwayat mutasinya ikut dicatat di sini; pelakunya PEMBELI, jadi kolom "diubah oleh" kosong dan
+  // tampil "Sistem (pembeli)". Stok yang gagal kembali ditandai untuk dicoba ulang (audit U4).
+  await returnCancelledOrderStock(order)
   // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
   await releasePromoQuota(order.orderId)
-
-  // Riwayat mutasi: stok kembali karena pembatalan. Pelakunya PEMBELI (bukan admin), jadi kolom
-  // "diubah oleh" di riwayat dibiarkan kosong dan ditampilkan sebagai "Sistem (pembeli)".
-  const orderUuid = await getOrderUuidByInvoice(order.orderId)
-  await recordOrderStockChanges({
-    items: order.items.map((i) => ({
-      productId: i.productId,
-      ...(i.variantId ? { variantId: i.variantId } : {}),
-      quantity: i.quantity,
-      ...(i.komponenPaket ? { komponenPaket: i.komponenPaket } : {}),
-    })),
-    ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
-    orderInvoice: order.orderId,
-    ...(orderUuid ? { orderId: orderUuid } : {}),
-    direction: 'in',
-  })
 
   // Matikan tagihan Xendit yang mungkin masih hidup.
   //

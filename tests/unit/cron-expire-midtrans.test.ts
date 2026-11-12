@@ -65,6 +65,11 @@ vi.mock('@/lib/mock-db/orders', () => ({
 }))
 vi.mock('@/lib/order-expiry', () => ({ expireOrder, revalidateAfterExpiry: vi.fn() }))
 vi.mock('@/lib/payment-settlement', () => ({ handlePaid }))
+// Fase 3 (stok tertunda, audit U4) di luar cakupan berkas ini — diuji di stock-restore-retry.test.ts.
+vi.mock('@/lib/order-stock-return', () => ({
+  retryPendingStockRestores: async () => ({ restored: [], stillFailing: [], productIds: [] }),
+}))
+vi.mock('@/lib/mock-db/stock-restore', () => ({ readInvoicesWithPendingStock: async () => [] }))
 vi.mock('@/lib/midtrans/transaction', () => ({
   getTransactionStatus,
   getTransactionStatusByAny: (ids: Array<string | undefined>) => getTransactionStatus(ids.find(Boolean)),

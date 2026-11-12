@@ -19,6 +19,7 @@ import { readWarehouses } from '@/lib/mock-db/warehouses'
 import { recordOrderStockChanges } from '@/lib/stock-audit'
 import {
   ORDER_ISSUE_CANDIDATE_FILTER,
+  ORDER_ISSUE_CANDIDATE_FILTER_LEGACY,
   classifyOrderIssue,
   type OrderIssueKind,
 } from '@/lib/order-issues'
@@ -27,6 +28,7 @@ import { paymentMethodLabel } from '@/lib/payment-method'
 import { parseAppliedPromos } from '@/lib/applied-promos'
 import { paketItemKey, parseKomponenSnapshot, type KomponenLabel } from '@/lib/paket'
 import { providerOfOrder } from '@/lib/payment-provider'
+import { parseStockRestorePending, pendingUnitCount } from '@/lib/stock-restore'
 import type { OmsSearchResult } from '@/types/oms-search'
 import type {
   Order,
@@ -120,6 +122,8 @@ type OrderRow = {
   // sama. `invoice_expire_error` terisi = pesanan batal tapi tagihannya MASIH BISA DIBAYAR.
   invoice_expired_at?: string | null
   invoice_expire_error?: string | null
+  // Stok yang gagal kembali saat batal (migration 20261111120000, audit U4) — optional, alasan sama.
+  stock_restore_pending?: unknown
   // Pengembalian dana (migration 20260910130000) — optional, alasan sama.
   refund_status?: string | null
   refund_amount?: number | null
@@ -430,6 +434,8 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
   if (row.invoice_expires_at) order.invoiceExpiresAt = row.invoice_expires_at
   if (row.invoice_expired_at) order.invoiceExpiredAt = row.invoice_expired_at
   if (row.invoice_expire_error) order.invoiceExpireError = row.invoice_expire_error
+  const stokTertunda = parseStockRestorePending(row.stock_restore_pending)
+  if (stokTertunda) order.stockRestorePendingUnits = pendingUnitCount(stokTertunda)
   // Nilai asing (atau kolom yang belum di-migrate) dibiarkan undefined — daftarnya WAJIB sejalan
   // dengan constraint orders_refund_status_check.
   if (
@@ -482,7 +488,13 @@ function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: Map<stri
 
 // Membaca pesanan dengan filter (tanggal, kurir, status pembayaran) & sorting.
 // Query dijalankan di Supabase (server-side), bukan fetch-all-then-filter.
-export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise<Order[]> {
+//
+// `issueFilter` hanya untuk pemanggilan ulang internal: penyaring kandidat pesanan bermasalah tanpa
+// kolom stock_restore_pending, bila migration 20261111120000 belum dijalankan.
+export async function readOrdersFiltered(
+  opts: OrderFilterOptions = {},
+  issueFilter: string = ORDER_ISSUE_CANDIDATE_FILTER,
+): Promise<Order[]> {
   const supabase = createAdminClient()
 
   // Mulai dari base query
@@ -535,7 +547,7 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
   // penyaringan KASAR di database (hanya pesanan berjalan / yang meninggalkan jejak galat),
   // lalu penilaian TEPAT di JS karena dua kriterianya bergantung waktu (15 menit, 2 hari).
   if (opts.masalah) {
-    query = query.or(ORDER_ISSUE_CANDIDATE_FILTER)
+    query = query.or(issueFilter)
   }
 
   if (opts.tanpaJadwal) {
@@ -549,6 +561,14 @@ export async function readOrdersFiltered(opts: OrderFilterOptions = {}): Promise
 
   const { data, error } = await query
 
+  if (
+    error &&
+    opts.masalah &&
+    issueFilter !== ORDER_ISSUE_CANDIDATE_FILTER_LEGACY &&
+    (error.code === '42703' || error.code === 'PGRST204')
+  ) {
+    return readOrdersFiltered(opts, ORDER_ISSUE_CANDIDATE_FILTER_LEGACY)
+  }
   if (error) {
     console.error('Gagal membaca pesanan dari Supabase:', error.message)
     return []

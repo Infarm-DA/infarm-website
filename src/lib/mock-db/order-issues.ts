@@ -12,6 +12,7 @@
 import { createAdminClient } from '@/lib/supabase/server'
 import {
   ORDER_ISSUE_CANDIDATE_FILTER,
+  ORDER_ISSUE_CANDIDATE_FILTER_LEGACY,
   ORDER_ISSUE_ORDER,
   classifyOrderIssue,
   type OrderIssueInput,
@@ -52,21 +53,31 @@ const ISSUE_COLUMNS =
 
 export async function readOrderIssues(nowMs: number = Date.now()): Promise<OrderIssue[]> {
   const supabase = createAdminClient()
-  const baca = (columns: string) =>
+  const baca = (columns: string, filter: string) =>
     supabase
       .from('orders')
       .select(columns)
-      .or(ORDER_ISSUE_CANDIDATE_FILTER)
+      .or(filter)
       .order('created_at', { ascending: false })
       .limit(SOURCE_LIMIT)
+  const kolomHilang = (e: { code?: string } | null) => e?.code === '42703' || e?.code === 'PGRST204'
 
-  // pickup_date (migration 20261009120000) diminta terpisah supaya bisa diulang tanpanya bila
-  // kolomnya belum ada — select eksplisit ke kolom yang tak dikenal menggagalkan SELURUH query
-  // (42703), dan lonceng OMS tak boleh kosong hanya karena satu migration belum dijalankan.
-  let { data, error } = await baca(`${ISSUE_COLUMNS}, pickup_date`)
-  if (error?.code === '42703' || error?.code === 'PGRST204') {
+  // Kolom yang lahir dari migration belakangan diminta bertahap supaya bisa diulang tanpanya bila
+  // belum ada — select/filter ke kolom yang tak dikenal menggagalkan SELURUH query (42703), dan
+  // lonceng OMS tak boleh kosong hanya karena satu migration belum dijalankan.
+  //   stock_restore_pending → migration 20261111120000 (alarm stok gagal kembali)
+  //   pickup_date           → migration 20261009120000 (alarm jadwal jemput)
+  let { data, error } = await baca(
+    `${ISSUE_COLUMNS}, pickup_date, stock_restore_pending`,
+    ORDER_ISSUE_CANDIDATE_FILTER,
+  )
+  if (kolomHilang(error)) {
+    console.error('[order-issues] kolom stock_restore_pending belum di-migrate — alarm stok gagal kembali nonaktif')
+    ;({ data, error } = await baca(`${ISSUE_COLUMNS}, pickup_date`, ORDER_ISSUE_CANDIDATE_FILTER_LEGACY))
+  }
+  if (kolomHilang(error)) {
     console.error('[order-issues] kolom pickup_date belum di-migrate — alarm jadwal jemput nonaktif')
-    ;({ data, error } = await baca(ISSUE_COLUMNS))
+    ;({ data, error } = await baca(ISSUE_COLUMNS, ORDER_ISSUE_CANDIDATE_FILTER_LEGACY))
   }
 
   if (error) {

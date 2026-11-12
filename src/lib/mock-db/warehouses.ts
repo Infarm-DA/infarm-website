@@ -350,16 +350,35 @@ export async function setWarehouseStock(input: {
   return true
 }
 
+// Hasil penyesuaian stok relatif satu sel gudang.
+//   ADJUSTED = stok sudah berubah.
+//   NO_ROW   = sel itu memang tak ada (produk tak pernah disimpan di gudang ini, atau tabel gudang
+//              belum di-migrate) — BUKAN kegagalan; pemanggil boleh jatuh ke jalur lain.
+//   ERROR    = database gagal menulis. Stok yang seharusnya berubah TIDAK berubah, dan pemanggil
+//              wajib meninggalkan jejak (audit U4) — kalau tidak, stok hilang diam-diam.
+export type WarehouseStockAdjustResult = 'ADJUSTED' | 'NO_ROW' | 'ERROR'
+
 // Menambah/mengurangi stok relatif di satu gudang (dipakai saat pesanan dibatalkan).
 // delta positif = stok kembali. Baris yang belum ada dilewati (tak dibuat) agar tidak
 // memunculkan stok di gudang yang memang tak pernah menyimpan produk itu.
+// Versi boolean untuk pemanggil yang cukup tahu "berubah atau tidak" (impor CSV stok).
 export async function adjustWarehouseStock(input: {
   productId: string
   variantId?: string
   warehouseId: string
   delta: number
 }): Promise<boolean> {
-  if (!input.delta) return false
+  return (await adjustWarehouseStockResult(input)) === 'ADJUSTED'
+}
+
+// Sama dengan adjustWarehouseStock, tapi membedakan "sel tak ada" dari "gagal menulis".
+export async function adjustWarehouseStockResult(input: {
+  productId: string
+  variantId?: string
+  warehouseId: string
+  delta: number
+}): Promise<WarehouseStockAdjustResult> {
+  if (!input.delta) return 'NO_ROW'
   const supabase = createAdminClient()
 
   // === Jalur UTAMA: increment atomik di SQL (menutup SEC-020) ===
@@ -375,7 +394,7 @@ export async function adjustWarehouseStock(input: {
 
   if (!rpcError) {
     // null = barisnya memang tidak ada (bukan kegagalan) → sama seperti perilaku lama.
-    return rpcData !== null
+    return rpcData !== null ? 'ADJUSTED' : 'NO_ROW'
   }
 
   // Fungsinya belum ada di project ini → jatuh ke pola lama agar aplikasi tetap jalan.
@@ -383,7 +402,7 @@ export async function adjustWarehouseStock(input: {
   // SEMUA environment; menghapusnya lebih dulu berarti stok berhenti bergerak sama sekali.
   if (!isMissingFunction(rpcError)) {
     console.error('Gagal menyesuaikan stok gudang (RPC):', rpcError.message)
-    return false
+    return 'ERROR'
   }
   console.warn(
     '[warehouses] RPC adjust_warehouse_stock_atomic belum ada — memakai baca-lalu-tulis yang ' +
@@ -399,12 +418,11 @@ export async function adjustWarehouseStock(input: {
 
   const { data, error } = await query.maybeSingle()
   if (error) {
-    if (!isMissingWarehouseSchema(error)) {
-      console.error('Gagal mencari baris stok gudang:', error.message)
-    }
-    return false
+    if (isMissingWarehouseSchema(error)) return 'NO_ROW'
+    console.error('Gagal mencari baris stok gudang:', error.message)
+    return 'ERROR'
   }
-  if (!data) return false
+  if (!data) return 'NO_ROW'
 
   const row = data as { id: string; stok: number }
   const { error: updateError } = await supabase
@@ -414,7 +432,7 @@ export async function adjustWarehouseStock(input: {
 
   if (updateError) {
     console.error('Gagal menyesuaikan stok gudang:', updateError.message)
-    return false
+    return 'ERROR'
   }
-  return true
+  return 'ADJUSTED'
 }

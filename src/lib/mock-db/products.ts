@@ -17,6 +17,7 @@ import {
   returnStockToWarehouse,
   writeEffectiveStock,
   type EffectiveStockMaps,
+  type StockRequirement,
 } from '@/lib/warehouse'
 import { isMissingFunction } from '@/lib/mock-db/warehouses'
 import { getVariantsByIds } from '@/lib/mock-db/variants'
@@ -497,6 +498,10 @@ export async function updateProduct(
 //
 // Produk paket: yang dikembalikan stok KOMPONENNYA, menurut potret isi yang disimpan RPC saat
 // pesanan dibuat (`komponenPaket`, lihat orderItemsToStockItems) — bukan isi paket saat ini.
+//
+// Mengembalikan item stok (komponen, bukan baris pesanan) yang GAGAL ditulis — audit U4. Pemanggil
+// pesanan memakai returnCancelledOrderStock (lib/order-stock-return.ts), yang menyimpan sisanya ke
+// orders.stock_restore_pending supaya muncul di daftar masalah OMS dan dicoba ulang.
 export async function restoreStock(
   orderItems: {
     productId: string
@@ -505,11 +510,11 @@ export async function restoreStock(
     komponenPaket?: PaketItem[] | null
   }[],
   warehouseId?: string,
-): Promise<void> {
+): Promise<StockRequirement[]> {
   const items = orderItemsToStockItems(orderItems)
 
   // 1. Jalur utama: kembalikan ke stok per gudang
-  await returnStockToWarehouse(
+  const failed = await returnStockToWarehouse(
     items.map((i) => ({ productId: i.productId, variantId: i.variantId, quantity: i.quantity })),
     warehouseId,
   )
@@ -536,6 +541,7 @@ export async function restoreStock(
     }
     if (!isMissingFunction(rpcError)) {
       console.error('Gagal mengembalikan stok produk (RPC):', rpcError.message)
+      failed.push({ productId, quantity })
       continue
     }
 
@@ -551,8 +557,12 @@ export async function restoreStock(
       .from('products')
       .update({ stock: product.stock + quantity })
       .eq('id', productId)
-    if (error) console.error('Gagal mengembalikan stok produk:', error.message)
+    if (error) {
+      console.error('Gagal mengembalikan stok produk:', error.message)
+      failed.push({ productId, quantity })
+    }
   }
+  return failed
 }
 
 // === Aksi massal (OMS) ===

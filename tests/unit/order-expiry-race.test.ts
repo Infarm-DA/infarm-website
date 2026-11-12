@@ -53,7 +53,7 @@ const { row, restoreStock, releasePromoQuota, recordOrderStockChanges, fakeClien
     row,
     ctl,
     fakeClient,
-    restoreStock: vi.fn(async () => undefined),
+    restoreStock: vi.fn(async () => [] as { productId: string; quantity: number }[]),
     releasePromoQuota: vi.fn(async () => undefined),
     recordOrderStockChanges: vi.fn(async () => undefined),
   }

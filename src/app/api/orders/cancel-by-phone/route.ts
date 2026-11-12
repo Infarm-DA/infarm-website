@@ -23,12 +23,10 @@ import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import {
   getOrderByOrderId,
-  getOrderUuidByInvoice,
   markRefundNeeded,
   updateOrderStatus,
 } from '@/lib/mock-db/orders'
-import { restoreStock } from '@/lib/mock-db/products'
-import { recordOrderStockChanges } from '@/lib/stock-audit'
+import { returnCancelledOrderStock } from '@/lib/order-stock-return'
 import { normalizePhone, isValidPhone } from '@/lib/phone'
 import { normalizeEmail, isValidEmail } from '@/lib/email'
 import { evaluateBuyerCancel } from '@/lib/order-cancellation'
@@ -138,33 +136,11 @@ export async function POST(request: Request) {
     )
   }
 
-  // Kembalikan stok yang dialokasikan untuk pesanan ini, ke gudang pemenuhnya
-  await restoreStock(
-    order.items.map((i) => ({
-      productId: i.productId,
-      quantity: i.quantity,
-      variantId: i.variantId ?? undefined,
-      komponenPaket: i.komponenPaket,
-    })),
-    order.warehouseId,
-  )
+  // Kembalikan stok yang dialokasikan untuk pesanan ini, ke gudang pemenuhnya, beserta riwayat
+  // mutasinya (lihat catatan di orders/cancel). Yang gagal kembali ditandai (audit U4).
+  await returnCancelledOrderStock(order)
   // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
   await releasePromoQuota(order.orderId)
-
-  // Riwayat mutasi: stok kembali karena pembatalan oleh pembeli (lihat catatan di orders/cancel).
-  const orderUuid = await getOrderUuidByInvoice(order.orderId)
-  await recordOrderStockChanges({
-    items: order.items.map((i) => ({
-      productId: i.productId,
-      ...(i.variantId ? { variantId: i.variantId } : {}),
-      quantity: i.quantity,
-      ...(i.komponenPaket ? { komponenPaket: i.komponenPaket } : {}),
-    })),
-    ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
-    orderInvoice: order.orderId,
-    ...(orderUuid ? { orderId: orderUuid } : {}),
-    direction: 'in',
-  })
 
   // Matikan tagihan Xendit yang mungkin masih hidup — alasan & perilaku sama persis dengan
   // alur cancel token; lihat catatan lengkapnya di src/app/api/orders/cancel/route.ts.

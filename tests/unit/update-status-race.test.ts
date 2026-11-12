@@ -15,7 +15,7 @@ const { db, restoreStock, releasePromoQuota, markRefundNeeded, updateOrderStatus
     const yieldTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
     return {
       db,
-      restoreStock: vi.fn(async () => undefined),
+      restoreStock: vi.fn(async () => [] as { productId: string; quantity: number }[]),
       releasePromoQuota: vi.fn(async () => undefined),
       markRefundNeeded: vi.fn(async () => undefined),
       getOrderByOrderId: vi.fn(async () => {
