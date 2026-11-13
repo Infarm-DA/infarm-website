@@ -21,9 +21,11 @@
 // pesanan sendiri — tidak bertanya ke Xendit, tidak menunggu dikabari siapa pun.
 //
 // ── Kenapa tetap tidak menggantikan webhook ──
-// Cron di Vercel plan Hobby hanya boleh 1×/hari, jadi pesanan bisa tertahan sampai ~24 jam lebih
-// lama daripada bila callback-nya tiba. Webhook tetap jalur cepat; penyapu adalah jaring pengaman
-// yang memastikan tak ada yang tertinggal selamanya.
+// Webhook tetap jalur cepat; penyapu adalah jaring pengaman yang memastikan tak ada yang tertinggal
+// selamanya. Sejak 13 Nov 2026 (audit U10, plan Pro) ia jalan TIAP JAM (vercel.json), bukan lagi
+// 1×/hari seperti batas plan Hobby dulu — stok pesanan yang tak dibayar kini kembali paling lambat
+// ±1 jam setelah tenggat (jendela bayar 24 jam + GRACE_MS), bukan sampai ~24 jam sesudahnya. Ketiga
+// fase aman diulang: masing-masing hanya memproses baris yang memenuhi syarat dan diklaim bersyarat.
 
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
@@ -61,8 +63,8 @@ const LOG = '[cron:expire-orders]'
 // Satu jam cukup lapang tanpa membuat stok tertahan lama.
 const GRACE_MS = 60 * 60 * 1000
 
-// Batas pesanan per jalannya. Menahan durasi fungsi tetap terduga; sisanya terbawa ke hari
-// berikutnya, dan karena urutannya terlama-dulu, yang paling lama tertahan selalu didahulukan.
+// Batas pesanan per jalannya. Menahan durasi fungsi tetap terduga; sisanya terbawa ke jalan
+// berikutnya (sejam lagi), dan karena urutannya terlama-dulu, yang paling lama tertahan didahulukan.
 const MAX_PER_RUN = 50
 
 // Satu pesanan bisa memicu beberapa penulisan (status, stok per gudang, riwayat mutasi), jadi

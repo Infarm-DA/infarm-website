@@ -350,7 +350,7 @@ Skema resmi ada di `supabase/migrations/`. Setiap migration yang dijalankan waji
 | Cron | WIB | Tugas |
 |---|---|---|
 | `/api/cron/mengantar-pickup` | 06.00 Senin–Sabtu | Membuat slot jemput, memproses booking tertunda |
-| `/api/cron/expire-orders` | 08.00 harian | Menutup pesanan lewat tenggat, merapikan status bayar, menangkap pembayaran terlambat |
+| `/api/cron/expire-orders` | Tiap jam, menit ke-00 (sejak audit U10; dulu 08.00 harian) | Menutup pesanan lewat tenggat, merapikan status bayar, menangkap pembayaran terlambat |
 | `/api/cron/sync-delivered` | 09.00 harian | Mengunci tanggal terima dari kurir |
 
 ## 7. Kebutuhan Antarmuka Eksternal
