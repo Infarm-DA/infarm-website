@@ -59,8 +59,8 @@ import {
   type PriceChangedItem,
   type PriceCheckLine,
 } from '@/lib/price-change'
-import { isValidPhone } from '@/lib/phone'
-import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE, isValidEmail } from '@/lib/email'
+import { validateBuyerContact } from '@/lib/buyer-contact-validation'
+import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
 import { isPromotionExpired } from '@/types/promotion'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
@@ -325,28 +325,21 @@ export async function POST(request: Request) {
   // dilacak, dibatalkan, maupun diulas oleh pemiliknya sendiri. Itu bug diam yang baru ketahuan
   // saat pelanggan mengeluh, dan pada saat itu pesanannya sudah telanjur memotong stok.
   //
-  // Keduanya tetap OPSIONAL seperti sebelumnya — yang ditolak hanya nilai yang DIISI tapi tak
-  // berbentuk sah. 422 dipilih agar seragam dengan penolakan payload di atas.
-  const phoneInput = body.customerPhone?.trim() ?? ''
-  if (phoneInput && !isValidPhone(phoneInput)) {
-    return NextResponse.json(
-      { error: 'Nomor telepon tidak valid. Contoh: 08123456789.' },
-      { status: 422 },
-    )
+  // Sejak audit U9 (13 Nov 2026) keduanya WAJIB, bukan lagi opsional: form sudah mewajibkannya sejak
+  // 31 Agt, tapi permintaan langsung ke endpoint ini masih bisa membuat pesanan tanpa email — pesanan
+  // yang tak pernah bisa ditemukan pemiliknya di /pesanan-saya. Aturannya di
+  // lib/buyer-contact-validation.ts. 422 dipilih agar seragam dengan penolakan payload di atas.
+  const kontakSalah = validateBuyerContact(body.customerPhone, body.customerEmail)
+  if (kontakSalah) {
+    return NextResponse.json(kontakSalah, { status: 422 })
   }
-  const emailInput = body.customerEmail?.trim() ?? ''
-  if (emailInput && !isValidEmail(emailInput)) {
-    return NextResponse.json(
-      { error: 'Email tidak valid. Contoh: nama@gmail.com' },
-      { status: 422 },
-    )
-  }
+  const emailInput = (body.customerEmail ?? '').trim()
   // Domain yang PASTI tak bisa menerima email ditolak sebelum pesanan memotong stok: tagihan
   // Xendit akan terkirim ke kotak surat yang tak ada, dan pembelinya tak bisa menemukan
   // pesanannya lagi (lacak/batalkan/ulasan mencari berdasarkan email). DNS ragu-ragu atau lambat
   // = diloloskan — lihat prinsipnya di lib/email-domain.ts. Kode khusus supaya checkout bisa
   // memfokuskan field email, bukan sekadar menampilkan toast.
-  if (emailInput && (await checkEmailDomain(emailInput)) === 'no-mail') {
+  if ((await checkEmailDomain(emailInput)) === 'no-mail') {
     return NextResponse.json(
       { error: EMAIL_DOMAIN_NOT_FOUND_MESSAGE, code: 'EMAIL_DOMAIN_NOT_FOUND' },
       { status: 422 },

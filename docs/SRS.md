@@ -128,7 +128,7 @@ wajib dikembalikan.
 
 | ID | Kebutuhan | Status |
 |---|---|---|
-| CHK-01 | Wajib diisi: nama (≥3 karakter), telepon (awalan 08, 10–12 digit), email, alamat (≥10 karakter), wilayah dari pencarian Mengantar, kurir | ✅ |
+| CHK-01 | Wajib diisi: nama (≥3 karakter), telepon (awalan 08, 10–12 digit), email, alamat (≥10 karakter), wilayah dari pencarian Mengantar, kurir. Telepon & email juga diwajibkan ulang di server: tanpa salah satunya `orders/create` menolak 422 (`PHONE_REQUIRED` / `EMAIL_REQUIRED`), sehingga tak ada pesanan baru yang tak bisa ditemukan pemiliknya (audit U9, 13 Nov) | ✅ |
 | CHK-02 | Email dinormalisasi ke huruf kecil; domain yang pasti tak bisa menerima surat ditolak, dan bila pengecekan DNS ragu maka diloloskan | ✅ |
 | CHK-03 | Harga, ongkir, diskon, dan berat wajib dihitung ulang di server; nilai kiriman browser tak dipercaya | ✅ |
 | CHK-04 | Diskon kiriman browser ditolak 422 `DISCOUNT_NOT_ACCEPTED` | ✅ |
