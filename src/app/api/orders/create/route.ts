@@ -1135,12 +1135,13 @@ export async function POST(request: Request) {
     revalidateTag('variants', 'max')
     revalidateTag('sales', 'max')
 
-    // invoice dikembalikan agar checkout bisa redirect ke ?invoice=...
+    // Hanya nomor invoice yang dikembalikan — checkout cukup memakainya untuk menerbitkan tagihan
+    // dan membuka halaman status. Seluruh objek pesanan (alamat, telepon, rincian internal) dulu ikut
+    // terkirim tanpa dipakai siapa pun (audit U12); halaman sukses & lacak membaca dari server.
     return NextResponse.json(
       {
         success: true,
         invoice: saved.orderId,
-        order: saved,
         // Kosong pada alur normal. Terisi bila ada hadiah promo yang tak bisa disertakan —
         // halaman sukses menampilkannya supaya pembeli tak merasa dijanjikan lalu diabaikan.
         ...(freeProductWarnings.length > 0 ? { warnings: freeProductWarnings } : {}),
