@@ -148,7 +148,12 @@ test.describe('Checkout — destination_id tidak valid', () => {
     const payload = {
       customerName: NAMA_PENGUJI,
       customerPhone: '081234567890', // 08xx, 12 digit — sah menurut src/lib/phone.ts
+      // Wajib sejak audit U9 — tanpa email server menolak 422 EMAIL_REQUIRED SEBELUM memeriksa
+      // tujuan, dan uji ini jadi menguji hal yang salah.
+      customerEmail: 'e2e.invalid.destination@gmail.com',
       items: [{ productId: produk!.id, name: produk!.name, quantity, price: produk!.promoPrice }],
+      // Tak mencakup ongkir, tapi tak berpengaruh: tujuan berbentuk salah ditolak (DESTINATION_INVALID)
+      // jauh sebelum server membandingkan total (PRICE_CHANGED).
       totalAmount: produk!.promoPrice * quantity,
       shippingCost: 10_000,
       logistics: { courier: 'J&T', service: 'Reguler' },
