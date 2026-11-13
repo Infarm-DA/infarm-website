@@ -78,9 +78,9 @@
 //    itu dengan selektor yang benar-benar terlihat — pola yang sama dipakai saat memetakan API
 //    Mengantar dan terbukti menghemat waktu.
 
-import { readFileSync } from 'node:fs'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 const ALLOW_PAID = process.env.E2E_ALLOW_PAID === '1'
 
@@ -111,12 +111,12 @@ function parseRupiah(text: string): number {
 
 // === Kredensial ===
 
-// Proses Playwright TIDAK mewarisi env dev server (`next dev` yang memuat .env.local), jadi nilainya
+// Proses Playwright TIDAK mewarisi env dev server (`next dev` yang memuat .env.development.local), jadi nilainya
 // dibaca sendiri. TIDAK ADA default yang di-hardcode: service_role key menembus RLS, dan satu baris
 // ceroboh di sini berarti kunci itu ada selamanya di riwayat git.
 function dariEnvLocal(kunci: string): string {
   try {
-    const isi = readFileSync('.env.local', 'utf-8')
+    const isi = bacaBerkasEnvUji()
     const baris = isi.split('\n').find((l) => l.startsWith(`${kunci}=`))
     return baris ? baris.slice(kunci.length + 1).trim().replace(/^"|"$/g, '') : ''
   } catch {
@@ -263,7 +263,7 @@ test.describe('Xendit — nominal tagihan & jejaknya di tabel orders', () => {
     expect(
       supabaseUrl && supabaseKey,
       'Kredensial Supabase tak ditemukan. Set E2E_SUPABASE_URL & E2E_SUPABASE_SERVICE_ROLE_KEY, ' +
-        'atau sediakan .env.local. Uji ini tak bisa memverifikasi apa pun tanpanya.',
+        'atau sediakan .env.development.local. Uji ini tak bisa memverifikasi apa pun tanpanya.',
     ).toBeTruthy()
     db = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } })
 

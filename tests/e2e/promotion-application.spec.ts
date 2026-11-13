@@ -33,21 +33,19 @@ import {
   type BrowserContext,
   type APIRequestContext,
 } from '@playwright/test'
-import fs from 'node:fs'
-import path from 'node:path'
 import { postOrderWithServerTotal } from './helpers/order-create'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // === Akses Supabase langsung (menyisipkan promo, assert hasil, membersihkan) ===
 //
-// Kredensial dibaca dari .env.local saat runtime — tidak di-hardcode, tidak ikut ter-commit.
+// Kredensial dibaca dari .env.development.local saat runtime — tidak di-hardcode, tidak ikut ter-commit.
 // service_role dipakai karena uji perlu MENULIS ke `promotions` dan membaca `order_items`;
 // keduanya tertutup rapat dari anon key.
 function bacaEnv(nama: string): string {
-  const berkas = path.join(process.cwd(), '.env.local')
-  const isi = fs.readFileSync(berkas, 'utf-8')
+  const isi = bacaBerkasEnvUji()
   const cocok = isi.match(new RegExp(`^${nama}=(.*)$`, 'm'))
   const nilai = cocok?.[1]?.trim()
-  if (!nilai) throw new Error(`${nama} tidak ada di .env.local — uji ini butuh akses Supabase`)
+  if (!nilai) throw new Error(`${nama} tidak ada di .env.development.local — uji ini butuh akses Supabase`)
   return nilai
 }
 

@@ -90,7 +90,7 @@ const BUYER = {
   // gudang Jakarta → tujuan Jakarta; tujuan luar Jakarta mengembalikan daftar kurir KOSONG, dan
   // ujinya gagal di langkah kurir karena data pihak ketiga, bukan karena kode kita.
   //
-  // Gudang asal = CENGKARENG BARAT, Jakarta Barat (MENGANTAR_PICKUP_ORIGIN_ID di .env.local).
+  // Gudang asal = CENGKARENG BARAT, Jakarta Barat (MENGANTAR_PICKUP_ORIGIN_ID di .env.development.local).
   addressKeyword: 'jakarta pusat',
 }
 

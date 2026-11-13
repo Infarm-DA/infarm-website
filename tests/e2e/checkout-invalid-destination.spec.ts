@@ -32,8 +32,8 @@
 // tersimpan dengan destination_id "invalid-destination-xyz" dan stok terpotong 67 unit. Pemeriksaan
 // bentuk menutupnya tanpa bergantung pada jaringan sama sekali.
 
-import { readFileSync } from 'node:fs'
 import { test, expect, type APIRequestContext } from '@playwright/test'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // Penanda unik supaya baris yang mungkin tercipta bisa ditemukan & dibersihkan.
 // Bukan `Date.now()` di scope modul — cukup di dalam uji, sekali.
@@ -57,11 +57,11 @@ const DESTINATION_NGAWUR = 'invalid-destination-xyz'
 const STATUS_FULFILLMENT_SAH = ['PENDING', 'PROCESSING', 'SHIPPED', 'COMPLETED', 'CANCELLED']
 const STATUS_PEMBAYARAN_SAH = ['PENDING', 'PAID', 'FAILED']
 
-// Kredensial Supabase dibaca dari .env.local karena proses Playwright TIDAK mewarisi env dev
+// Kredensial Supabase dibaca dari .env.development.local karena proses Playwright TIDAK mewarisi env dev
 // server (`next dev` yang memuatnya, bukan runner uji). Pola sama dengan checkout-ongkir-flow.
 function envLocal(key: string): string {
   try {
-    const isi = readFileSync('.env.local', 'utf-8')
+    const isi = bacaBerkasEnvUji()
     const baris = isi.split('\n').find((l) => l.startsWith(`${key}=`))
     return baris ? baris.slice(key.length + 1).trim() : ''
   } catch {
@@ -229,7 +229,7 @@ test.describe('Checkout — destination_id tidak valid', () => {
     if (baris === null) {
       console.log(
         '\n  ⚠ Tabel orders TIDAK diperiksa — NEXT_PUBLIC_SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY\n' +
-          '    tak terbaca dari .env.local. Periksa manual di Supabase Table Editor.\n',
+          '    tak terbaca dari .env.development.local. Periksa manual di Supabase Table Editor.\n',
       )
       test.info().annotations.push({
         type: 'tak diperiksa',

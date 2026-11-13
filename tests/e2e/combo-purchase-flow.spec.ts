@@ -23,21 +23,19 @@
 //    tengah, jalankan uji pembersihan itu sendiri: `npx playwright test -g "membersihkan"`.
 
 import { test, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test'
-import fs from 'node:fs'
-import path from 'node:path'
 import { postOrderWithServerTotal } from './helpers/order-create'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // === Akses Supabase langsung (untuk assert & pembersihan) ===
 //
-// Kredensial dibaca dari .env.local saat runtime, TIDAK di-hardcode dan tidak ikut ter-commit.
+// Kredensial dibaca dari .env.development.local saat runtime, TIDAK di-hardcode dan tidak ikut ter-commit.
 // service_role dipakai karena uji perlu membaca order_items & mengembalikan stok — keduanya
 // tertutup dari anon key.
 function bacaEnv(nama: string): string {
-  const berkas = path.join(process.cwd(), '.env.local')
-  const isi = fs.readFileSync(berkas, 'utf-8')
+  const isi = bacaBerkasEnvUji()
   const cocok = isi.match(new RegExp(`^${nama}=(.*)$`, 'm'))
   const nilai = cocok?.[1]?.trim()
-  if (!nilai) throw new Error(`${nama} tidak ada di .env.local — uji ini butuh akses Supabase`)
+  if (!nilai) throw new Error(`${nama} tidak ada di .env.development.local — uji ini butuh akses Supabase`)
   return nilai
 }
 
