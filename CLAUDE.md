@@ -1259,8 +1259,9 @@ Lubang ini ditutup oleh lapis 3, bukan oleh kode.
   ikut dikirim dari keranjang → checkout → `orders/create`, tapi ia **hanya petunjuk**, bukan harga:
   server mencari paketnya di DB, memastikan produk & kuantitasnya cocok persis, lalu mengalokasikan
   harga dengan `allocateComboPrices` — fungsi yang SAMA dengan yang dipakai klien, sehingga
-  pembulatannya identik dan total server = total di layar. Kalau tak cocok, item jatuh ke harga
-  satuan (bukan 422 — pembeli yang mengubah kuantitas memang keluar dari paket). Terukur
+  pembulatannya identik dan total server = total di layar. Kalau tak cocok (paket nonaktif,
+  isi bukan kelipatan seragam definisinya), permintaan DITOLAK 422 `COMBO_INVALID` — dulu jatuh ke
+  harga satuan, dan sikap itu dicabut karena pembeli ditagih lebih tanpa diberi tahu. Terukur
   2026-09-07: tanpa perbaikan `jumlah_total` 43.661, dengan perbaikan 34.161 untuk keranjang yang
   sama; selisih Rp9.500 itu dulu ditagihkan ke pembeli tanpa ia tahu.
 - **Baca publik memakai `createPublicClient()` (anon, TUNDUK RLS), bukan service_role.** Sebelumnya

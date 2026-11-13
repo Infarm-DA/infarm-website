@@ -140,8 +140,8 @@ wajib dikembalikan.
 | CHK-10 | Harga tiap item disimpan sebagai potret saat beli | ✅ |
 | CHK-11 | Kurir ditawarkan hanya J&T dan Shopee Express, disaring di server, satu baris termurah per kurir, dan yang termurah terpilih otomatis | ✅ |
 | CHK-12 | Berat kirim = Σ berat × jumlah termasuk hadiah promo, minimum 1 kg; berat kosong memakai cadangan 1 kg per pcs | ✅ |
-| CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak | ✅ |
-| CHK-14 | Satu isi pesanan menghasilkan paling banyak satu pesanan walau respons pembuatan pesanan hilang atau tombol bayar ditekan berulang: checkout mengirim kunci idempotensi per isi pesanan; kunci yang sudah berinvoice dijawab invoice yang sama (200), kunci sama dengan isi berbeda ditolak 422, klaim yang masih berjalan dijawab 409. Kunci dilepas bila pesanan gagal dibuat (audit U3) | 🟡 belum merge |
+| CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak. Produk tanpa baris stok gudang dihitung stok 0, tidak jatuh ke kolom stok lama (audit U6) | 🟡 belum merge |
+| CHK-14 | Satu isi pesanan menghasilkan paling banyak satu pesanan walau respons pembuatan pesanan hilang atau tombol bayar ditekan berulang: checkout mengirim kunci idempotensi per isi pesanan; kunci yang sudah berinvoice dijawab invoice yang sama (200), kunci sama dengan isi berbeda ditolak 422, klaim yang masih berjalan dijawab 409. Kunci dilepas bila pesanan gagal dibuat (audit U3) | ✅ |
 | CHK-15 | Batas isi pesanan di server: jumlah per barang bilangan bulat 1–9.999, maks. 100 jenis barang, nama ≤ 100 karakter, alamat ≤ 500, wilayah ≤ 100, kode pos ≤ 10; pelanggaran ditolak 422 `PAYLOAD_LIMIT` dengan pesan jelas (audit U8) | 🟡 belum merge |
 
 ### 3.4 Pembayaran
@@ -284,7 +284,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | GDG-07 | Stok menipis = persen per gudang (1–99, bawaan 20) terhadap stok sesudah pengisian terakhir | ✅ |
 | GDG-08 | Pesanan belum bayar menahan stok sampai dibayar atau ditutup | ✅ |
 | GDG-09 | Transfer stok antar gudang | ⬜ |
-| GDG-10 | Stok pesanan batal/kedaluwarsa yang GAGAL kembali ke gudang (database menolak penulisan) wajib meninggalkan jejak: ditandai di `orders.stock_restore_pending`, tidak dicatat sebagai stok kembali di Riwayat Mutasi, tampil di daftar masalah OMS sebagai "Stok pesanan batal gagal kembali", dan dicoba ulang oleh cron pagi serta tombol admin "Coba kembalikan stok" di kolom Status. Percobaan ulang diklaim bersyarat sehingga stok kembali sekali walau cron dan admin bersamaan; tandanya hilang sendiri begitu berhasil (audit U4) | 🟡 belum merge |
+| GDG-10 | Stok pesanan batal/kedaluwarsa yang GAGAL kembali ke gudang (database menolak penulisan) wajib meninggalkan jejak: ditandai di `orders.stock_restore_pending`, tidak dicatat sebagai stok kembali di Riwayat Mutasi, tampil di daftar masalah OMS sebagai "Stok pesanan batal gagal kembali", dan dicoba ulang oleh cron pagi serta tombol admin "Coba kembalikan stok" di kolom Status. Percobaan ulang diklaim bersyarat sehingga stok kembali sekali walau cron dan admin bersamaan; tandanya hilang sendiri begitu berhasil (audit U4) | ✅ |
 
 ### 5.6 Pesanan dan refund
 

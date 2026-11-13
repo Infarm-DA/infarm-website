@@ -366,9 +366,10 @@ export async function POST(request: Request) {
   // dan harga item di bawah: setiap angka berdampak-uang berasal dari server.
   //
   // DITARUH DI SINI, bukan di dekat perhitungan totalnya, dengan sengaja: di bawah sana ia berada
-  // SESUDAH verifikasi ongkir, yang memanggil API Mengantar BERBAYAR. Permintaan yang sudah pasti
-  // ditolak tak boleh menghabiskan kuota panggilan berbayar lebih dulu — dan sebagai efeknya,
-  // penolakan ini kini bisa diuji tanpa memanggil Mengantar sama sekali.
+  // SESUDAH verifikasi ongkir, yang memanggil API Mengantar (allEstimatePublic — gratis, tapi
+  // lambat sampai 2 × 8 dtk dan dibatasi laju). Permintaan yang sudah pasti ditolak tak perlu
+  // menunggu panggilan itu lebih dulu — dan sebagai efeknya, penolakan ini bisa diuji tanpa
+  // memanggil Mengantar sama sekali.
   //
   // Kenapa tidak sekalian menghitung diskonnya dari tabel promotions: promo bertipe
   // discount_nominal / discount_percent memang BELUM di-wire ke pesanan sama sekali (lihat
@@ -394,7 +395,7 @@ export async function POST(request: Request) {
   // `isValidPayload` hanya memastikan field ini string tak kosong, jadi teks sembarang lolos dan
   // baru ketahuan jauh di bawah — itu pun HANYA bila Mengantar sempat menjawab. Penjaga
   // DESTINATION_UNSERVICEABLE bergantung pada `warehousesResponded > 0`; saat panggilan cek ongkir
-  // habis waktu (4,5 dtk/origin) kita tak bisa membedakan "tujuan ngawur" dari "Mengantar sedang
+  // habis waktu (2 × 8 dtk/origin, lib/warehouse-shipping) kita tak bisa membedakan "tujuan ngawur" dari "Mengantar sedang
   // down", lalu memilih meneruskan supaya checkout tak mati total. Akibatnya nyata dan sudah
   // terjadi: pesanan INV-20260827-PR6TP0T6 tersimpan dengan destination_id
   // "invalid-destination-xyz" dan stok terpotong 67 unit.
@@ -587,10 +588,10 @@ export async function POST(request: Request) {
       )
     }
 
-    // Paket yang lolos verifikasi di atas dihargai lebih dulu. Yang TIDAK lolos sengaja jatuh ke
-    // cabang berikutnya dengan harga satuan, BUKAN ditolak 422: pembeli yang menambah kuantitas
-    // setelah memasukkan paket memang sudah keluar dari paket itu, dan menggagalkan checkout-nya
-    // lebih merugikan daripada menagih harga satuan yang memang benar untuk isi keranjangnya.
+    // Baris berpaket dihargai dengan alokasi paket. Paket yang TIDAK lolos verifikasi tak pernah
+    // sampai ke sini — permintaannya sudah ditolak 422 COMBO_INVALID di atas (dulu jatuh ke harga
+    // satuan; sikap itu dicabut karena pembeli ditagih lebih tanpa diberi tahu). Baris tanpa
+    // comboId melanjutkan ke harga varian / harga satuan di bawah.
     const comboPrice = comboIdOf(it)
       ? comboUnitPrice.get(`${comboIdOf(it)}::${it.productId}`)
       : undefined
