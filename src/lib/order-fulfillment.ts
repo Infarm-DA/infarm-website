@@ -125,3 +125,16 @@ export function fallbackWarehouseDecision(input: {
     ? 'USE_FALLBACK'
     : 'SHIPPING_CHANGED'
 }
+// Apakah stok satu gudang cukup untuk SEMUA kebutuhan (stocks[i] milik needs[i]).
+//
+// null = produk/varian belum punya baris stok di tabel per gudang. Sejak audit U6 (13 Nov 2026) itu
+// dihitung STOK 0, bukan diloloskan: dulu gudangnya tetap dipilih dan RPC checkout jatuh ke kolom
+// stok lama (products.stock) — angka yang tak lagi diperbarui Kelola Stok, sehingga barang bisa
+// terjual dari stok usang. Dicek di production 13 Nov: 0 dari 288 produk aktif tanpa baris, jadi
+// tak ada produk yang mendadak habis karena aturan ini.
+export function warehouseHasEnoughStock(
+  stocks: readonly (number | null | undefined)[],
+  needs: readonly { quantity: number }[],
+): boolean {
+  return needs.every((need, i) => (stocks[i] ?? 0) >= need.quantity)
+}

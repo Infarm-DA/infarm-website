@@ -10,6 +10,7 @@ import {
   otherWarehouseQuotes,
   replacementPriceDecision,
   replacementQuoteCandidates,
+  warehouseHasEnoughStock,
   type QuoteOption,
 } from '@/lib/order-fulfillment'
 
@@ -120,5 +121,18 @@ describe('fallbackWarehouseDecision', () => {
     expect(fallbackWarehouseDecision({ fallbackHasStock: true, originFallback: null, originChosen: null })).toBe(
       'SHIPPING_CHANGED',
     )
+  })
+})
+
+describe('warehouseHasEnoughStock — audit U6', () => {
+  it('stok cukup di semua kebutuhan → true', () => {
+    expect(warehouseHasEnoughStock([5, 2], [{ quantity: 5 }, { quantity: 1 }])).toBe(true)
+  })
+  it('satu kebutuhan kurang → false', () => {
+    expect(warehouseHasEnoughStock([5, 0], [{ quantity: 1 }, { quantity: 1 }])).toBe(false)
+  })
+  it('tanpa baris stok gudang (null) = stok 0, bukan diloloskan ke kolom stok lama', () => {
+    expect(warehouseHasEnoughStock([null], [{ quantity: 1 }])).toBe(false)
+    expect(warehouseHasEnoughStock([undefined], [{ quantity: 1 }])).toBe(false)
   })
 })

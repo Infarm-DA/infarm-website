@@ -50,6 +50,7 @@ import {
   otherWarehouseQuotes,
   replacementPriceDecision,
   replacementQuoteCandidates,
+  warehouseHasEnoughStock,
 } from '@/lib/order-fulfillment'
 import type { Warehouse } from '@/types/warehouse'
 import { formatRupiah } from '@/lib/format'
@@ -196,13 +197,9 @@ async function pickVerifiedWarehouse(
       getEffectiveStock(need.productId, { variantId: need.variantId, warehouseId }),
     ),
   )
-  for (const [index, need] of needs.entries()) {
-    // null = produk belum punya baris stok per gudang (mis. data belum di-backfill). Jangan tolak
-    // gudangnya karena itu — RPC checkout masih punya jalur fallback ke kolom stok lama.
-    const stock = stocks[index]
-    if (stock !== null && stock !== undefined && stock < need.quantity) return null
-  }
-  return warehouse
+  // Tanpa baris stok gudang = stok 0 (audit U6) — gudangnya tak dipilih, sehingga RPC tak pernah
+  // sampai ke jalur cadangan kolom stok lama. Alasannya di warehouseHasEnoughStock.
+  return warehouseHasEnoughStock(stocks, needs) ? warehouse : null
 }
 
 // Kandidat pertama yang aktif & stoknya cukup, BESERTA tarifnya. `candidates` sudah diurutkan &
