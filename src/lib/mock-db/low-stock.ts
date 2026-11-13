@@ -5,6 +5,7 @@
 // Dipakai widget "Stok Rendah" di Dashboard dan GET /api/warehouses/stock/low (halaman Produk),
 // supaya kedua tempat menghitung dari SATU fungsi dan jumlah peringatannya selalu cocok.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { readStockRows, readWarehouses } from '@/lib/mock-db/warehouses'
 import { readProducts } from '@/lib/mock-db/products'

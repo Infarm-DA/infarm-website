@@ -3,6 +3,7 @@
 // Tabel RLS-aktif tanpa policy publik: jadwal pickup adalah data operasional pengiriman, tak ada
 // alasan browser pembeli membacanya. JANGAN impor dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 
 // Satu baris jadwal pickup harian. Sejak tiap gudang punya alamat penjemputan sendiri, satu tanggal

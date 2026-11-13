@@ -14,6 +14,7 @@
 // orders berisi data pribadi → semua baca/tulis WAJIB lewat server. Jangan diimpor
 // dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { readWarehouses } from '@/lib/mock-db/warehouses'
 import { recordOrderStockChanges } from '@/lib/stock-audit'

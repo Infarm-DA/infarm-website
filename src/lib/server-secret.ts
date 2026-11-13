@@ -29,6 +29,7 @@
 
 // Secret dev per proses. Map, bukan satu nilai, agar tiap nama env punya kuncinya sendiri —
 // kebocoran nilai satu secret tak ikut membocorkan yang lain.
+import 'server-only'
 const devSecrets = new Map<string, string>()
 const sudahDiperingatkan = new Set<string>()
 

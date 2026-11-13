@@ -6,6 +6,7 @@
 // (apalagi pembuatan pesanan). Semua error dicatat ke console lalu ditelan — stok tetap benar,
 // hanya barisnya yang tak tercatat. Pemanggil karena itu tak perlu try/catch.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { StockMutation, StockMutationReason } from '@/types/stock-mutation'
 

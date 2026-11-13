@@ -3,6 +3,7 @@
 // Varian OPSIONAL: produk tanpa baris varian → fungsi kembalikan array kosong (pemanggil pakai harga
 // & stok dari tabel products seperti biasa). Jangan diimpor dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { getEffectiveStockMaps, writeEffectiveStock } from '@/lib/warehouse'
 import type { ProductVariant } from '@/types/variant'

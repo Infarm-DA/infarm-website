@@ -16,6 +16,7 @@
 // sengaja untuk mencegah oversell. Konsekuensinya: setiap pesanan yang mati harus mengembalikan
 // stoknya, kalau tidak barang tercatat habis padahal tak pernah terjual.
 
+import 'server-only'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { claimExpiredTransition } from '@/lib/mock-db/orders'
 import { returnCancelledOrderStock } from '@/lib/order-stock-return'

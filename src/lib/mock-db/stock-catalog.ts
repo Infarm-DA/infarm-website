@@ -3,6 +3,7 @@
 // Sumbernya sama dengan GET /api/warehouses/stock/matrix: readProducts, readAllVariants,
 // readWarehouses(true), readStockRows. Aturan CSV-nya ada di src/lib/stock-csv.ts.
 
+import 'server-only'
 import { readProducts } from '@/lib/mock-db/products'
 import { readAllVariants } from '@/lib/mock-db/variants'
 import { readStockRows, readWarehouses } from '@/lib/mock-db/warehouses'

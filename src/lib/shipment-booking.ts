@@ -9,6 +9,7 @@
 // Kalau logikanya diduplikasi di dua tempat, jalur simulasi akan perlahan menyimpang dari jalur
 // nyata dan pengujian berhenti bermakna.
 
+import 'server-only'
 import { revalidatePath } from 'next/cache'
 import { courierDisplayName, courierIdFromLabel } from '@/lib/mengantar-estimate'
 import { createShipmentOrder } from '@/lib/mengantar-shipment'

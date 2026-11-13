@@ -9,6 +9,7 @@
 // Semua fungsi BEST EFFORT — kegagalan mencatat tidak pernah dilempar ke pemanggil (lihat
 // catatan di mock-db/stock-mutations.ts). Stok tetap benar; hanya riwayatnya yang bolong.
 
+import 'server-only'
 import { getProductById } from '@/lib/mock-db/products'
 import { getVariantsByIds } from '@/lib/mock-db/variants'
 import { getDefaultWarehouseRow, getWarehouseById, readStockRows } from '@/lib/mock-db/warehouses'

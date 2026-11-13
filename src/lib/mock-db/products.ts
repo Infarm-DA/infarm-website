@@ -9,6 +9,7 @@
 // jadi readProducts() bisa melihat produk archived (untuk OMS) dan operasi
 // tulis tidak terhalang policy. JANGAN diimpor dari komponen 'use client'.
 
+import 'server-only'
 import { randomUUID } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 import {

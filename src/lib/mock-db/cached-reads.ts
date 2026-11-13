@@ -18,6 +18,7 @@
 //   'sales'    → order create/cancel (jumlah terjual berubah)
 //   'settings' → admin menyimpan pengaturan toko (mis. minimum total belanja)
 
+import 'server-only'
 import { unstable_cache } from 'next/cache'
 import { readProducts, getProductById } from './products'
 import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct } from './reviews'
