@@ -142,6 +142,7 @@ wajib dikembalikan.
 | CHK-12 | Berat kirim = Σ berat × jumlah termasuk hadiah promo, minimum 1 kg; berat kosong memakai cadangan 1 kg per pcs | ✅ |
 | CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak | ✅ |
 | CHK-14 | Satu isi pesanan menghasilkan paling banyak satu pesanan walau respons pembuatan pesanan hilang atau tombol bayar ditekan berulang: checkout mengirim kunci idempotensi per isi pesanan; kunci yang sudah berinvoice dijawab invoice yang sama (200), kunci sama dengan isi berbeda ditolak 422, klaim yang masih berjalan dijawab 409. Kunci dilepas bila pesanan gagal dibuat (audit U3) | 🟡 belum merge |
+| CHK-15 | Batas isi pesanan di server: jumlah per barang bilangan bulat 1–9.999, maks. 100 jenis barang, nama ≤ 100 karakter, alamat ≤ 500, wilayah ≤ 100, kode pos ≤ 10; pelanggaran ditolak 422 `PAYLOAD_LIMIT` dengan pesan jelas (audit U8) | 🟡 belum merge |
 
 ### 3.4 Pembayaran
 

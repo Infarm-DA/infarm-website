@@ -61,6 +61,7 @@ import {
   type PriceCheckLine,
 } from '@/lib/price-change'
 import { validateBuyerContact } from '@/lib/buyer-contact-validation'
+import { orderPayloadLimitError } from '@/lib/order-payload-limits'
 import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
 import { isPromotionExpired } from '@/types/promotion'
@@ -296,6 +297,12 @@ export async function POST(request: Request) {
       { error: 'Data pesanan tidak lengkap atau tipe data salah.' },
       { status: 422 },
     )
+  }
+  // Batas angka & panjang (audit U8) — jumlah pecahan/raksasa dan teks raksasa ditolak di sini
+  // dengan pesan jelas, bukan 500 dari fungsi database.
+  const melewatiBatas = orderPayloadLimitError(body)
+  if (melewatiBatas) {
+    return NextResponse.json({ error: melewatiBatas, code: 'PAYLOAD_LIMIT' }, { status: 422 })
   }
 
   // === Kunci idempotensi (audit U3) ===
