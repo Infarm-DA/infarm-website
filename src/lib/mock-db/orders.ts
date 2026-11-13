@@ -1725,6 +1725,51 @@ export async function setOrderTransactionId(
   return Boolean(data)
 }
 
+// === Kunci penerbitan tagihan (audit U11, migration 20261113120000) ===
+
+// Klaim yang lebih tua dari ini dianggap milik permintaan yang sudah mati.
+export const INVOICE_CLAIM_STALE_MS = 60_000
+
+// 'UNAVAILABLE' = kolom belum di-migrate atau galat database → pemanggil jalan tanpa kunci
+// (perilaku lama), bukan menolak pembeli.
+export type InvoiceIssueClaim = 'CLAIMED' | 'BUSY' | 'UNAVAILABLE'
+
+// Mengklaim hak menerbitkan tagihan untuk satu pesanan. Syaratnya dinilai Postgres saat menulis
+// (belum ada klaim, atau klaimnya basi), jadi dari dua permintaan serentak hanya satu yang CLAIMED.
+export async function claimInvoiceIssue(orderId: string, nowMs: number = Date.now()): Promise<InvoiceIssueClaim> {
+  const supabase = createAdminClient()
+  const basi = new Date(nowMs - INVOICE_CLAIM_STALE_MS).toISOString()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ invoice_claimed_at: new Date(nowMs).toISOString() })
+    .eq('nomor_invoice', orderId)
+    .or(`invoice_claimed_at.is.null,invoice_claimed_at.lt."${basi}"`)
+    .select('id')
+    .maybeSingle()
+  if (error) {
+    if (isUnknownColumnError(error)) {
+      console.warn(`[orders] invoice_claimed_at belum di-migrate (${error.message}) — tagihan terbit tanpa kunci`)
+    } else {
+      console.error('[orders] gagal mengklaim penerbitan tagihan:', error.message)
+    }
+    return 'UNAVAILABLE'
+  }
+  return data ? 'CLAIMED' : 'BUSY'
+}
+
+// Melepas klaim setelah penerbitan selesai (berhasil atau gagal). Best effort: bila gagal, klaim
+// basi sendiri setelah INVOICE_CLAIM_STALE_MS.
+export async function releaseInvoiceIssue(orderId: string): Promise<void> {
+  const supabase = createAdminClient()
+  const { error } = await supabase
+    .from('orders')
+    .update({ invoice_claimed_at: null })
+    .eq('nomor_invoice', orderId)
+  if (error && !isUnknownColumnError(error)) {
+    console.error('[orders] gagal melepas klaim penerbitan tagihan:', error.message)
+  }
+}
+
 // === Hasil booking kurir (shipment) ===
 
 // Menandai hasil booking kurir pada sebuah pesanan.

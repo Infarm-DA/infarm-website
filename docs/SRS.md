@@ -152,6 +152,7 @@ wajib dikembalikan.
 | BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
 | BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
+| BYR-13 | Penerbitan tagihan dikunci per pesanan (`orders.invoice_claimed_at`, basi 60 dtk): dari dua permintaan bayar serentak hanya satu yang menerbitkan, yang lain menunggu ±7 dtk lalu memakai tagihan pemenang (atau 409 `INVOICE_IN_PROGRESS`). Tanpa migration → tanpa kunci (perilaku lama) (audit U11) | 🟡 belum merge |
 | BYR-05 | Status Lunas hanya berasal dari notifikasi gateway yang terverifikasi (Midtrans: `signature_key` lalu Get Status; Xendit: token), dengan nominal ≥ total pesanan | ✅ |
 | BYR-06 | Perpindahan ke Lunas hanya dimenangkan satu notifikasi; booking kurir dan event pembelian berjalan sekali | ✅ |
 | BYR-07 | Halaman sukses membaca status dari database, bukan parameter URL; menampilkan Lunas, Menunggu (+ tombol bayar), atau Dibatalkan | ✅ |
