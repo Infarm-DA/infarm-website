@@ -1,26 +1,12 @@
 // src/components/home/CategoryGrid.tsx
 // Section 3 homepage: grid navigasi kategori produk. Server Component, responsive.
-// Tiap kartu memakai foto latar per kategori (dari public/images/categories/<slug>.jpg)
+// Tiap kartu memakai foto latar per kategori (daftar CATEGORY_IMAGES di lib/home-images.ts)
 // dengan overlay gelap agar judul putih tetap kontras.
 
 import Link from 'next/link'
 import Image from 'next/image'
-import { existsSync } from 'node:fs'
-import path from 'node:path'
 import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
-
-// Cari foto latar kategori di public/images/categories/. Coba .webp lalu .jpg;
-// kembalikan path publik yang ada, atau null bila belum ada foto (pakai fallback hijau).
-// Server-only: aman memakai fs karena komponen ini Server Component.
-function resolveCategoryImage(slug: string): string | null {
-  const dir = path.join(process.cwd(), 'public', 'images', 'categories')
-  for (const ext of ['webp', 'jpg'] as const) {
-    if (existsSync(path.join(dir, `${slug}.${ext}`))) {
-      return `/images/categories/${slug}.${ext}`
-    }
-  }
-  return null
-}
+import { CATEGORY_IMAGES } from '@/lib/home-images'
 
 // Menampilkan grid kategori produk yang bisa diklik untuk menuju katalog terfilter.
 export default function CategoryGrid() {
@@ -32,7 +18,7 @@ export default function CategoryGrid() {
         {/* 2 kolom di mobile, 3 di tablet ke atas */}
         <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4">
           {PRODUCT_CATEGORIES.map((cat) => {
-            const bgImage = resolveCategoryImage(cat.slug)
+            const bgImage = CATEGORY_IMAGES[cat.slug] ?? null
             return (
             <li key={cat.slug}>
               <Link

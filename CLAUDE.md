@@ -426,7 +426,7 @@ src/
 #   tampilDiToko()/bisaDibeliSatuan() di src/lib/khusus-paket.ts; jangan menulis `!p.archived` baru di
 #   storefront. Rincian di docs/produk-paket.md.
 # public/images/email/: aset gambar email (mis. logo-infarm.png) — lihat README di folder tsb
-# public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (CategoryGrid resolve fs)
+# public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (daftar CATEGORY_IMAGES di src/lib/home-images.ts)
 # public/images/icons/{cart,user}.png: ikon UI header (512px, PUTIH, transparan — latar header hijau)
 # public/images/couriers/<kode-kurir>.png: logo kurir di checkout (mis. jt.png). Nama file = kode
 #   kurir dari respons Mengantar huruf kecil; peta di src/lib/courier-logo.ts. BERWARNA (kotaknya
@@ -436,7 +436,8 @@ src/
 #   lingkaran latar #E8F5E0 terang; nama file = slug judul, lihat ValuePropositionBanner)
 # public/images/banners/: banner beranda (1080×400, dipakai StoreBanner di bawah Kategori Produk)
 # public/images/hero-background(.webp) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
-#   (desktop landscape 16:9 / mobile portrait 9:16; HeroSection resolve fs, fallback ke desktop)
+#   (desktop landscape 16:9 / mobile portrait 9:16; daftar HERO_IMAGES di src/lib/home-images.ts,
+#   mobile kosong → desktop; foto baru WAJIB didaftarkan, dijaga tests/unit/home-images.test.ts)
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)
 ```
 
