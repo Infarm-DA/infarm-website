@@ -180,27 +180,33 @@ type OrderItemRow = {
   variant_id?: string | null // varian produk yang dipilih (kolom baru; null bila tak bervarian)
   combo_id?: string | null // paket asal baris ini (migration 20260907130000) — dibaca untuk GA4 purchase
   komponen_paket?: unknown // potret isi produk paket (migration 20261027120000); null = produk biasa
+  product_name?: string | null // potret nama produk saat beli (migration 20261116140000)
+  variant_name?: string | null // potret nama varian saat beli (migration 20261116140000)
 }
 
 const ORDER_ITEM_COLUMNS =
   'order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id'
 
-// Membaca baris order_items beberapa pesanan sekaligus. komponen_paket ikut dibaca; bila kolomnya
-// belum ada (migration 20261027120000 belum dijalankan) dibaca ulang tanpa kolom itu — tanpa
-// cadangan ini SELURUH item pesanan akan terbaca kosong.
+// Membaca baris order_items beberapa pesanan sekaligus, termasuk kolom yang datang dari migration
+// belakangan (komponen_paket 20261027120000; product_name & variant_name 20261116140000). Bila
+// sebuah kolom belum ada di database, dibaca ulang dengan daftar yang lebih pendek — tanpa cadangan
+// ini SELURUH item pesanan akan terbaca kosong.
+const ORDER_ITEM_COLUMN_SETS = [
+  `${ORDER_ITEM_COLUMNS}, komponen_paket, product_name, variant_name`,
+  `${ORDER_ITEM_COLUMNS}, komponen_paket`,
+  ORDER_ITEM_COLUMNS,
+]
+
 async function readOrderItemRows(
   supabase: ReturnType<typeof createAdminClient>,
   orderIds: string[],
 ): Promise<OrderItemRow[]> {
-  const { data, error } = await supabase
-    .from('order_items')
-    .select(`${ORDER_ITEM_COLUMNS}, komponen_paket`)
-    .in('order_id', orderIds)
-  if (error?.code === '42703' || error?.code === 'PGRST204') {
-    const { data: lama } = await supabase.from('order_items').select(ORDER_ITEM_COLUMNS).in('order_id', orderIds)
-    return (lama as OrderItemRow[]) ?? []
+  for (const columns of ORDER_ITEM_COLUMN_SETS) {
+    const { data, error } = await supabase.from('order_items').select(columns).in('order_id', orderIds)
+    if (error?.code === '42703' || error?.code === 'PGRST204') continue
+    return (data as unknown as OrderItemRow[]) ?? []
   }
-  return (data as OrderItemRow[]) ?? []
+  return []
 }
 
 // === Error khusus stok tidak cukup (dilempar dari saveOrder) ===
@@ -333,7 +339,8 @@ function itemRowToItem(
   const resolved = info.get(row.product_id)
   const item: OrderItem = {
     productId: row.product_id,
-    name: resolved?.name ?? 'Produk',
+    // Potret nama saat beli didahulukan: riwayat pesanan tak ikut berubah saat produk diganti nama.
+    name: row.product_name ?? resolved?.name ?? 'Produk',
     quantity: row.quantity,
     price: row.price_at_purchase,
   }
@@ -362,7 +369,8 @@ function itemRowToItem(
   if (row.variant_id) {
     item.variantId = row.variant_id
     const variant = variantInfo?.get(row.variant_id)
-    if (variant?.name) item.variantName = variant.name
+    const variantName = row.variant_name ?? variant?.name
+    if (variantName) item.variantName = variantName
     // SKU varian lebih spesifik daripada SKU produk induknya.
     if (variant?.sku) item.sku = variant.sku
   }

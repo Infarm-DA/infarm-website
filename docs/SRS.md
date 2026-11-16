@@ -245,6 +245,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | PRD-04 | Aksi massal maksimal 200 produk: arsipkan, pulihkan, ubah kategori, hapus dengan konfirmasi | ✅ |
 | PRD-05 | Urutan foto bisa diubah | ✅ |
 | PRD-06 | Varian dengan harga dan stok sendiri; berat mengikuti induk | ✅ |
+| PRD-08 | Produk yang pernah dibeli, punya ulasan, atau dipakai di paket/combo ditolak dihapus (409, "Arsipkan saja"); riwayat pesanan dan ulasannya tetap utuh. Foto utama selalu = foto pertama galeri (trigger database) | 🟡 belum merge |
 | PRD-07 | Impor massal `npm run impor-produk` ([impor-produk.md](impor-produk.md)) dan harga `npm run impor-harga` ([impor-harga.md](impor-harga.md)), dengan mode periksa sebelum simpan | ✅ |
 
 ### 5.3 Produk paket — rincian: [produk-paket.md](produk-paket.md)
@@ -265,6 +266,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | CMB-01 | Combo punya tepat satu produk utama dan hanya tayang di halaman produk utama | ✅ |
 | CMB-02 | Harga combo = Σ harga di paket × jumlah, dihitung ulang server | ✅ |
 | CMB-03 | Isi atau jumlah tak cocok dengan combo → item jatuh ke harga satuan | ✅ |
+| CMB-05 | Combo yang pernah terjual ditolak dihapus (409 `COMBO_IN_USE`, "Nonaktifkan saja") agar hitungan terjual tak terputus | 🟡 belum merge |
 | CMB-04 | Performa Paket: terjual, pesanan, omzet; hanya pesanan Lunas yang tidak batal | ✅ |
 | PRM-01 | Jenis promo: gratis ongkir, hadiah produk, diskon nominal, diskon persen; dengan minimum belanja dan periode | ✅ |
 | PRM-02 | Kuota pemakaian opsional, dan kuota habis ditolak saat checkout | ✅ |
@@ -331,13 +333,13 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 
 | Tabel | Isi | Catatan |
 |---|---|---|
-| `products`, `product_variants` | Katalog | `berat` gram, boleh kosong; `archived`, `khusus_paket` |
+| `products`, `product_variants` | Katalog | `berat` gram, boleh kosong; `archived`, `khusus_paket`; `image_url` diturunkan dari `images[0]` oleh trigger |
 | `product_stock_per_warehouse` | Stok per gudang | Sumber kebenaran stok; kolom stok lama hanya cerminan |
 | `warehouses` | Gudang | Hanya boleh satu default |
-| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email` |
+| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email`. `order_items.product_name`/`variant_name` = potret nama saat beli (trigger), dipakai riwayat pesanan |
 | `product_combos`, `product_combo_items` | Combo | Potret nama dan harga |
 | `promotions` | Promo | Kuota di `usage_limit` / `usage_count` |
-| `reviews` | Ulasan | Unik per pesanan × produk |
+| `reviews` | Ulasan | Unik per pesanan × produk; FK produk `RESTRICT` (produk berulasan tak bisa dihapus) |
 | `stock_mutations` | Riwayat stok | FK `SET NULL` + potret nama |
 | `mengantar_daily_pickup` | Slot jemput | Unik per tanggal, alamat, jam |
 | `store_settings` | Setelan | Key-value, tanpa policy publik |

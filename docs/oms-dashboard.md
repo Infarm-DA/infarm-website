@@ -439,7 +439,9 @@ Migration `20260819120000_add_products_berat.sql`. **NULL-able tanpa DEFAULT —
 ## Foto Produk Multi (Galeri, maks 12)
 
 - **Kolom** `products.images` (`jsonb`, default `[]`) — migration `20260701120000_add_products_images.sql`.
-  `image_url` tetap = foto utama (`images[0]`). Batas maks 12 (`MAX_PRODUCT_IMAGES`, sejak 23 Okt 2026; sebelumnya 9) selaras slider + validasi app.
+  `image_url` tetap = foto utama (`images[0]`) — sejak migration `20261116140000` DIPAKSA trigger
+  database `products_foto_utama_dari_galeri`, jadi menulis `image_url` berbeda dari `images[0]` akan
+  ditimpa; produk tanpa galeri (`images` kosong) tak tersentuh. Batas maks 12 (`MAX_PRODUCT_IMAGES`, sejak 23 Okt 2026; sebelumnya 9) selaras slider + validasi app.
 - App: `StoredProduct.images: string[]`; `mock-db/products.ts` punya `sanitizeGallery` + **fallback aman**
   bila kolom `images` belum di-migrate (kode error `PGRST204`/`42703`).
 - OMS upload + **modal edit** bisa tambah/ganti/hapus foto (bukan hanya ganti 1).

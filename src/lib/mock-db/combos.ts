@@ -405,7 +405,15 @@ export async function setComboActive(id: string, isActive: boolean): Promise<Pro
 
 // Menghapus combo berdasarkan id. Item ikut terhapus otomatis (ON DELETE CASCADE).
 // true bila terhapus, false bila tidak ditemukan.
-export async function deleteCombo(id: string): Promise<boolean> {
+export type DeleteComboResult = 'deleted' | 'not-found' | 'in-use' | 'error'
+
+// Pesan untuk admin saat paket ditolak dihapus karena sudah pernah terjual.
+export const COMBO_IN_USE_MESSAGE =
+  'Paket ini sudah pernah terjual, jadi tidak bisa dihapus. Nonaktifkan saja — paket hilang dari toko, riwayat penjualannya tetap utuh.'
+
+// Menghapus combo. Paket yang pernah terjual DITOLAK database (FK order_items.combo_id ON DELETE
+// RESTRICT, migration 20261116140000) — dulu penghapusannya memutus hitungan "paket terjual".
+export async function deleteCombo(id: string): Promise<DeleteComboResult> {
   const supabase = createAdminClient()
   const { data, error } = await supabase
     .from('product_combos')
@@ -413,10 +421,12 @@ export async function deleteCombo(id: string): Promise<boolean> {
     .eq('id', id)
     .select('id')
 
+  // 23503 = foreign_key_violation: masih dirujuk baris pesanan.
+  if (error?.code === '23503') return 'in-use'
   if (error) {
     console.error('Gagal menghapus combo di Supabase:', error.message)
-    return false
+    return 'error'
   }
 
-  return (data?.length ?? 0) > 0
+  return (data?.length ?? 0) > 0 ? 'deleted' : 'not-found'
 }

@@ -5,7 +5,7 @@
 import { NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/oms-guard'
-import { deleteCombo, getComboById } from '@/lib/mock-db/combos'
+import { COMBO_IN_USE_MESSAGE, deleteCombo, getComboById } from '@/lib/mock-db/combos'
 import { logAdminActivity } from '@/lib/admin-activity'
 
 export const runtime = 'nodejs'
@@ -30,9 +30,15 @@ export async function POST(request: Request) {
   // Dibaca sebelum dihapus — untuk nama combo di log aktivitas.
   const before = await getComboById(body.id)
 
-  const deleted = await deleteCombo(body.id)
-  if (!deleted) {
+  const result = await deleteCombo(body.id)
+  if (result === 'in-use') {
+    return NextResponse.json({ error: COMBO_IN_USE_MESSAGE, code: 'COMBO_IN_USE' }, { status: 409 })
+  }
+  if (result === 'not-found') {
     return NextResponse.json({ error: 'Combo tidak ditemukan.' }, { status: 404 })
+  }
+  if (result === 'error') {
+    return NextResponse.json({ error: 'Gagal menghapus combo. Coba lagi.' }, { status: 500 })
   }
 
   // Invalidasi cache combo storefront
