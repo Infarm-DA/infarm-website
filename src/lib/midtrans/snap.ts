@@ -30,6 +30,7 @@
 
 import 'server-only'
 
+import { deploymentEnv } from '@/lib/deployment-env'
 import { midtransCredentials } from '@/lib/midtrans/config'
 import { PAYMENT_DURATION_SECONDS } from '@/lib/payment-window'
 import type { Order } from '@/types/order'
@@ -72,9 +73,9 @@ export function formatMidtransTime(d: Date): string {
 // pesanan preview tak pernah Lunas.
 //
 // Header `X-Override-Notification` (fitur resmi Midtrans, per transaksi) mengganti tujuan notifikasi
-// HANYA untuk transaksi itu. Dipasang HANYA bila VERCEL_ENV === 'preview' dan kunci sandbox:
-// production tak pernah mengirim header ini, jadi tetap memakai URL dashboard. Lokal (tanpa
-// VERCEL_ENV) juga tidak — localhost tak bisa dijangkau Midtrans.
+// HANYA untuk transaksi itu. Dipasang HANYA di deployment preview (deploymentEnv) dan kunci sandbox:
+// production tak pernah mengirim header ini, jadi tetap memakai URL dashboard. Lokal (deployment
+// 'development') juga tidak — localhost tak bisa dijangkau Midtrans.
 //
 // Preview dilindungi Vercel Authentication, jadi URL membawa `x-vercel-protection-bypass` dari
 // VERCEL_AUTOMATION_BYPASS_SECRET (diisi Vercel otomatis setelah "Protection Bypass for Automation"
@@ -89,7 +90,7 @@ export function previewNotificationUrl(
   env: Record<string, string | undefined> = process.env,
   production = false,
 ): string | undefined {
-  if (production || env.VERCEL_ENV !== 'preview') return undefined
+  if (production || deploymentEnv(env) !== 'preview') return undefined
   let url: URL
   try {
     url = new URL(origin)

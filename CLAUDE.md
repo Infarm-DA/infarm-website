@@ -1048,6 +1048,11 @@ MIDTRANS_IS_PRODUCTION           # server-only, OPSIONAL. 'true' = host producti
                                  # ⚠️ Lingkungan TIDAK ditebak dari awalan kunci: akun Midtrans baru memakai
                                  # kunci sandbox tanpa `SB-` (`Mid-server-…`) — menebaknya membuat kunci
                                  # sandbox terkirim ke host production → 401 (terukur 2026-10-21).
+APP_ENV                          # server-only, OPSIONAL — HANYA untuk hosting di LUAR Vercel (VPS,
+                                 # Docker). 'production' | 'preview' | 'development'. Di Vercel diabaikan
+                                 # (VERCEL_ENV menang). Kosong di luar Vercel = 'development': panggilan
+                                 # tulis berbayar ke host/kunci PRODUKSI ditolak. WAJIB 'production' bila
+                                 # toko kelak di-host sendiri. Dibaca HANYA oleh src/lib/deployment-env.ts.
 MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
                                  # keputusan 2026-10-21 (QRIS, e-wallet, kartu, VA):
                                  #   other_qris,gopay,shopeepay,credit_card,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
@@ -1056,7 +1061,7 @@ MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments
                                  # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
                                  #   https://shop.infarm.co.id/api/webhooks/midtrans
-                                 # Deployment PREVIEW (VERCEL_ENV=preview, kunci sandbox) mengirim header
+                                 # Deployment PREVIEW (deploymentEnv()=preview, kunci sandbox) mengirim header
                                  # X-Override-Notification = <preview>/api/webhooks/midtrans per transaksi
                                  # (lib/midtrans/snap.ts previewNotificationUrl), jadi notifikasi pesanan
                                  # preview masuk ke preview itu sendiri, bukan ke production. Preview
@@ -1136,8 +1141,9 @@ dan paket nyata yang akan dijemput kurir.
 ### Tiga lapis penegaknya (jangan dilemahkan tanpa diminta)
 
 1. **Penjaga lingkungan** — `mengantarWriteHost()` di `src/lib/mengantar-host.ts`. Host PRODUKSI
-   Mengantar hanya boleh ditulis dari deployment produksi (`NODE_ENV=production` dan bukan preview
-   Vercel). SETIAP titik `POST /order` / `POST /time` **wajib** lewat fungsi ini; membaca
+   Mengantar hanya boleh ditulis dari deployment produksi (`isProductionDeployment()` di
+   `src/lib/deployment-env.ts`: `NODE_ENV=production` DAN `VERCEL_ENV=production`, atau di luar
+   Vercel `APP_ENV=production`). Penjaga Xendit & Midtrans memakai fungsi yang sama. SETIAP titik `POST /order` / `POST /time` **wajib** lewat fungsi ini; membaca
    `MENGANTAR_BASE_URL` langsung untuk panggilan tulis = memutar balik penjaganya.
    **Sengaja tanpa jalan pintas** — tuas "izinkan sekali ini" selalu berakhir menyala di tempat
    yang salah. Mau menguji booking? Sandbox di lokal, atau di deployment produksi sungguhan.
@@ -1150,11 +1156,13 @@ dan paket nyata yang akan dijemput kurir.
    produksi HANYA di environment variable Vercel, tidak pernah di `.env.local`. Ini lapisan
    terkuat: tanpa kredensial produksi di lokal, tak ada cara menghabiskan uang sungguhan dari sini.
 
-**Lubang yang masih terbuka & sengaja dibiarkan:** `npm run build && npm run start` di mesin lokal
-ber-`NODE_ENV=production` tanpa `VERCEL_ENV`, jadi lapis 1 mengizinkannya menulis ke host produksi.
-Mengetatkannya sampai mewajibkan `VERCEL_ENV=production` akan membuat booking **gagal senyap** bila
-app kelak di-host sendiri (VPS) — pembeli sudah bayar tapi resi tak pernah terbit, jauh lebih buruk.
-Lubang ini ditutup oleh lapis 3, bukan oleh kode.
+**Lubang `next start` lokal sudah DITUTUP (16 Nov 2026).** Dulu `npm run build && npm run start` di
+laptop (NODE_ENV production, tanpa VERCEL_ENV) dianggap produksi dan boleh menulis ke host produksi.
+Sekarang bawaannya MENOLAK: di luar Vercel sebuah mesin hanya dianggap produksi bila operatornya
+menulis `APP_ENV=production`. Di Vercel, `VERCEL_ENV` selalu menang — `APP_ENV=production` yang ikut
+terwariskan ke preview tak mengubahnya jadi produksi. Kekhawatiran lama ("booking gagal senyap di
+VPS") tak terjadi: produksi VPS yang lupa `APP_ENV` mendapat booking `FAILED` beserta alasannya di
+OMS dan penerbitan tagihan yang menolak dengan pesan jelas. Lapis 3 tetap berlaku.
 
 ---
 

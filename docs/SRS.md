@@ -373,6 +373,7 @@ Skema resmi ada di `supabase/migrations/`. Setiap migration yang dijalankan waji
 | NFR-03 | Rate limit terpusat di `lib/rate-limit.ts`, 429 dengan pesan generik, kunci = hal yang diserang | 🟡 per instance |
 | NFR-04 | Header keamanan di `next.config.ts`; CSP masih report-only | 🟡 |
 | NFR-05 | CI wajib hijau: lint, typecheck, `npm audit` level high | ✅ |
+| NFR-05a | Panggilan tulis berbayar ke host/kunci PRODUKSI (Mengantar, Xendit, Midtrans) hanya dari deployment produksi (`lib/deployment-env.ts`): di Vercel `VERCEL_ENV=production`, di luar Vercel `APP_ENV=production`; tanpa keterangan = ditolak | ✅ |
 | NFR-06 **Keandalan** | Efek uang dan stok idempoten: notifikasi ganda, klik ganda, cron ulang tak mengubah hasil | ✅ |
 | NFR-07 | Kegagalan pihak ketiga tak boleh senyap: ditandai di pesanan dan tampil di OMS | ✅ |
 | NFR-08 | Pencatatan riwayat dan analitik bersifat best effort, tak boleh menggagalkan transaksi | ✅ |
