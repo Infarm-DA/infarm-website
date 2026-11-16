@@ -20,20 +20,13 @@
 // 2026-07-24 (docs/security/audit-2026-07-24.md).
 
 import { NextResponse } from 'next/server'
-import { revalidatePath, revalidateTag } from 'next/cache'
-import {
-  getOrderByOrderId,
-  markRefundNeeded,
-  updateOrderStatus,
-} from '@/lib/mock-db/orders'
-import { returnCancelledOrderStock } from '@/lib/order-stock-return'
+import { getOrderByOrderId, updateOrderStatus } from '@/lib/mock-db/orders'
 import { normalizePhone, isValidPhone } from '@/lib/phone'
 import { normalizeEmail, isValidEmail } from '@/lib/email'
 import { evaluateBuyerCancel } from '@/lib/order-cancellation'
-import { expireInvoiceForCancelledOrder } from '@/lib/order-invoice-expiry'
 import type { OrderFulfillmentStatus } from '@/types/order'
 import { RATE_LIMITS, enforceRateLimit, getClientIp } from '@/lib/rate-limit'
-import { releasePromoQuota } from '@/lib/mock-db/promotions'
+import { applyCancellationEffects, revalidateAfterCancellation } from '@/lib/order-cancel-effects'
 
 export const runtime = 'nodejs'
 
@@ -136,27 +129,10 @@ export async function POST(request: Request) {
     )
   }
 
-  // Kembalikan stok yang dialokasikan untuk pesanan ini, ke gudang pemenuhnya, beserta riwayat
-  // mutasinya (lihat catatan di orders/cancel). Yang gagal kembali ditandai (audit U4).
-  await returnCancelledOrderStock(order)
-  // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
-  await releasePromoQuota(order.orderId)
-
-  // Matikan tagihan Xendit yang mungkin masih hidup — alasan & perilaku sama persis dengan
-  // alur cancel token; lihat catatan lengkapnya di src/app/api/orders/cancel/route.ts.
-  await expireInvoiceForCancelledOrder(order)
-
-  // Tandai perlu pengembalian dana bila pesanannya sudah lunas — alasan sama dengan alur token.
-  if (order.paymentStatus === 'Lunas') await markRefundNeeded(order.orderId)
-
-  // Stok kembali → segarkan cache storefront (sama seperti alur cancel token)
-  revalidatePath('/')
-  revalidatePath('/products')
-  for (const i of order.items) revalidatePath(`/produk/${i.productId}`)
-  revalidateTag('products', 'max')
-  // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
-  revalidateTag('variants', 'max')
-  revalidateTag('sales', 'max')
+  // Efek pembatalan sama persis dengan alur cancel token (lib/order-cancel-effects.ts): stok &
+  // kuota kembali, tagihan ditutup, pesanan lunas ditandai refund. Lalu segarkan cache toko.
+  await applyCancellationEffects(order)
+  revalidateAfterCancellation(order.items.map((i) => i.productId))
 
   return NextResponse.json({ success: true, orderId: order.orderId, status: 'Dibatalkan' })
 }

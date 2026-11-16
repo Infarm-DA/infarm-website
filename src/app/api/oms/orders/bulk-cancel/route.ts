@@ -19,9 +19,7 @@ import { logAdminActivity } from '@/lib/admin-activity'
 import { maskOrderForRole } from '@/lib/oms-pii'
 import { normalizeInvoiceId } from '@/lib/invoice-id'
 import { getOrderByOrderId, updateOrderStatus } from '@/lib/mock-db/orders'
-import { returnCancelledOrderStock } from '@/lib/order-stock-return'
-import { releasePromoQuota } from '@/lib/mock-db/promotions'
-import { expireInvoiceForCancelledOrder, type InvoiceExpiryReport } from '@/lib/order-invoice-expiry'
+import { type InvoiceExpiryReport } from '@/lib/order-invoice-expiry'
 import { revalidateAfterExpiry } from '@/lib/order-expiry'
 import {
   BULK_CANCEL_BLOCKER_LABEL,
@@ -30,6 +28,7 @@ import {
   parseBulkInvoices,
 } from '@/lib/order-bulk-cancel'
 import type { Order } from '@/types/order'
+import { applyCancellationEffects } from '@/lib/order-cancel-effects'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -109,9 +108,9 @@ export async function POST(request: Request) {
       actor,
     })
 
-    await returnCancelledOrderStock(order)
-    await releasePromoQuota(order.orderId)
-    const invoiceExpiry = await expireInvoiceForCancelledOrder(order)
+    // Satu pintu efek pembatalan (lib/order-cancel-effects.ts). Pesanan Lunas sudah dilewati
+    // bulkCancelBlocker, jadi perluRefund di sini selalu false.
+    const { invoiceExpiry } = await applyCancellationEffects(order)
     for (const item of order.items) productIds.push(item.productId)
 
     results.push({ invoice, ok: true, order: maskOrderForRole(updated, role), invoiceExpiry })
