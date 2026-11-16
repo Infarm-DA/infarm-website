@@ -265,7 +265,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 |---|---|---|
 | CMB-01 | Combo punya tepat satu produk utama dan hanya tayang di halaman produk utama | ✅ |
 | CMB-02 | Harga combo = Σ harga di paket × jumlah, dihitung ulang server | ✅ |
-| CMB-03 | Isi atau jumlah tak cocok dengan combo → item jatuh ke harga satuan | ✅ |
+| CMB-03 | Isi atau jumlah tak cocok dengan combo → pesanan ditolak 422 `COMBO_INVALID` (dulu jatuh ke harga satuan; dicabut karena pembeli ditagih lebih tanpa diberi tahu) | ✅ |
 | CMB-05 | Combo yang pernah terjual ditolak dihapus (409 `COMBO_IN_USE`, "Nonaktifkan saja") agar hitungan terjual tak terputus | 🟡 belum merge |
 | CMB-04 | Performa Paket: terjual, pesanan, omzet; hanya pesanan Lunas yang tidak batal | ✅ |
 | PRM-01 | Jenis promo: gratis ongkir, hadiah produk, diskon nominal, diskon persen; dengan minimum belanja dan periode | ✅ |

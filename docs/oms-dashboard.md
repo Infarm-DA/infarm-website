@@ -313,7 +313,7 @@ berlaku untuk tempat lain**. `REVENUE_COLORS`: `#35577E` (lunas) · `#8FB4DE` (p
 - **Stok Rendah** — produk aktif ber-stok efektif di bawah **ambang setelan admin**, terkecil dulu,
   maks 5. Bar diukur relatif terhadap ambang itu, bukan kapasitas maksimum (produk tak punya kolom
   kapasitas; mengarang pembagi membuat bar berbohong). Tautan → Kelola Stok Gudang.
-- **Ambang stok menipis diambil `await getLowStockThreshold()`** (ikut `Promise.all` di halaman),
+- **Ambang stok menipis diambil `await getLowStockPercent()`** (persen, sejak PR #83; ikut `Promise.all` di halaman),
   bukan konstanta kode. Diatur di `/oms/dashboard/pengaturan` → tab Threshold Stok; angka yang sama
   dipakai halaman Produk & notifikasi stok supaya jumlah peringatannya selalu cocok.
 - **Kartu "Produk Aktif" & "Rata-rata Rating" SUDAH DIHAPUS** (2026-08-13). Keduanya tak

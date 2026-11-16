@@ -24,11 +24,10 @@ Lapisan data inti **sudah memakai Supabase** (PostgreSQL):
 > Supabase untuk berjalan di lokal (lihat bagian Environment Variables). Tanpa itu muncul
 > error `supabaseUrl is required.` / `Module not found: @supabase/ssr`.
 
-Integrasi **Mengantar (logistik)** **sudah terpasang sebagian**: pencarian alamat tujuan dan
-**cek ongkir otomatis** di halaman checkout sudah jalan (detail: [docs/checkout-flow.md](docs/checkout-flow.md)
-→ "Mengantar (Logistik)").
-Tracking/booking resi masih roadmap. Integrasi **Xendit (pembayaran)** **belum diimplementasi** —
-masih roadmap; bagian Xendit di bawah adalah **target arsitektur**, bukan kondisi sekarang.
+Integrasi **Mengantar (logistik)** terpasang: pencarian alamat, cek ongkir multi-gudang, booking
+kurir setelah bayar, slot penjemputan harian, dan sinkron resi/tanggal terima (detail:
+[docs/checkout-flow.md](docs/checkout-flow.md) → "Mengantar (Logistik)"). Pembayaran **Xendit dan
+Midtrans** terpasang, dipilih env `PAYMENT_PROVIDER` (lihat "Integrasi yang sudah terpasang").
 Tandai jelas mana yang sudah ada vs masih rencana saat menulis kode.
 
 > Catatan penamaan: folder `src/lib/mock-db/` namanya warisan dari fase mock file-based,
@@ -186,8 +185,8 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
   (`lib/midtrans/reconcile.ts`): yang sudah Settlement ditandai Lunas lewat `handlePaid`, bukan
   dibatalkan; status tak terbaca → dilewati, dicoba besok. Alasannya INV-20261021-S6W6VGX9: Settlement
   di Midtrans, PENDING di DB karena notifikasinya tak pernah terkirim (dashboard tak bisa mengirim ulang).
-- **Logistik / Pengiriman**: Mengantar — **search alamat + cek ongkir di checkout sudah jalan**
-  (client-side via `src/lib/mengantar.ts`). Tracking/booking kurir masih roadmap.
+- **Logistik / Pengiriman**: Mengantar — search alamat + cek ongkir (proxy server, `src/lib/mengantar.ts`
+  di klien), booking kurir setelah bayar (`lib/shipment-booking.ts`), slot jemput harian, sinkron resi.
 - **Analytics**: Google Analytics 4 via `@next/third-parties` — dipasang lewat
   `<GoogleAnalyticsGate>` (`src/components/analytics/`) di `src/app/layout.tsx`: render kondisional
   bila `NEXT_PUBLIC_GA_ID` terisi, dan di-gate agar TIDAK aktif di area `/oms` (tak melacak admin).
@@ -441,9 +440,8 @@ src/
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)
 ```
 
-> Folder berikut **belum ada** dan baru dibuat saat integrasi terkait dikerjakan:
-> `src/lib/xendit/`, `src/app/api/webhooks/`, `src/lib/cart.ts`, `src/lib/fetcher.ts`.
-> (`src/proxy.ts` **sudah ada** — guard auth OMS.)
+> Folder berikut **belum ada**: `src/lib/cart.ts`, `src/lib/fetcher.ts`. (`src/lib/xendit/`,
+> `src/lib/midtrans/`, `src/app/api/webhooks/`, dan `src/proxy.ts` sudah ada.)
 > Catatan: logika Mengantar memakai **file** `src/lib/mengantar.ts` (bukan folder `src/lib/mengantar/`).
 
 ---
@@ -829,8 +827,8 @@ Detail lengkap: [docs/warehouse.md](docs/warehouse.md)
 
 **Pendapatan WAJIB tetap dipecah per status pembayaran** (Lunas / Pending / Dibatalkan) selama Xendit
 belum terpasang — order baru selalu `PENDING` padahal stok sudah dipotong, jadi satu angka gabungan
-menyesatkan. **Ambang "stok menipis" bukan konstanta**: baca `getLowStockThreshold()` (server) atau
-`GET /api/settings/low-stock-threshold` (client). Notifikasi header dihitung real-time (tanpa tabel
+menyesatkan. **Ambang "stok menipis" bukan konstanta**: persen per gudang dari stok terakhir diisi — baca
+`getLowStockPercent()` / `readLowStockCells()` (server) atau `GET /api/settings/low-stock-percent` (client). Notifikasi header dihitung real-time (tanpa tabel
 `notifications`) dan memakai polling, bukan Supabase Realtime.
 Detail lengkap: [docs/oms-dashboard.md](docs/oms-dashboard.md)
 
