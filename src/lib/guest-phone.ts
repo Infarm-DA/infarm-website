@@ -20,14 +20,6 @@ export function setGuestPhone(phone: string): void {
   document.cookie = `${PHONE_COOKIE_NAME}=${encodeURIComponent(clean)}; path=/; max-age=${PHONE_COOKIE_MAX_AGE}; SameSite=Lax`
 }
 
-// Membaca no_telepon tersimpan. Kosong ('') bila belum ada / kedaluwarsa.
-export function getGuestPhone(): string {
-  if (typeof document === 'undefined') return ''
-  const match = document.cookie
-    .split('; ')
-    .find((row) => row.startsWith(`${PHONE_COOKIE_NAME}=`))
-  return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : ''
-}
 
 // === Estimasi jumlah pesanan aktif (badge angka) ===
 

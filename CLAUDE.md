@@ -343,7 +343,7 @@ src/
 │   ├── order-cancellation/       # OrderCancellationView (client)
 │   ├── pesanan-saya/             # OrdersView (daftar + tab), OrderCard, CancelOrderSheet, ReviewSheet, HoneypotField
 │   ├── track/                    # Komponen pelacakan (TrackSearchForm, ShippingStepper,
-│   │                             #   TrackingTimeline, OrderItemsCard = kartu produk dipesan)
+│   │                             #   OrderItemsCard = kartu produk dipesan)
 │   ├── oms/                      # Sidebar (mendukung sub-menu), header, ComboForm,
 │   │                             #   PromotionForm, GudangTabs (sub-nav area Gudang),
 │   │                             #   WarehouseStockFields (input stok awal — HANYA form Tambah Produk),
@@ -388,7 +388,7 @@ src/
 │   ├── mengantar.ts              # Client: search alamat (via proxy) + cek ongkir (fetch langsung)
 │   ├── order-token.ts            # Token HMAC tautan pembatalan: exp 7 hari + nonce (server-only)
 │   ├── server-secret.ts          # SATU pintu secret HMAC dari env; production fail-fast bila kosong
-│   ├── supabase/                 # Client Supabase: server.ts (admin/SSR) + browser.ts
+│   ├── supabase/                 # Client Supabase: server.ts (admin/SSR/publik); tanpa client browser
 │   ├── mock-db/                  # Akses data Supabase: products, orders, reviews, combos, promotions,
 │   │                             #   admins, variants, settings (store_settings key-value),
 │   │                             #   warehouses (gudang + stok per gudang),
@@ -509,7 +509,7 @@ Tulis komentar untuk memudahkan maintenance. Ikuti aturan berikut:
 - **Katalog `/products` kini PURE produk OMS** (Supabase) — dummy TIDAK lagi digabung di katalog
   maupun section "Produk Terlaris" homepage.
 - `src/lib/data/dummy-*.ts` masih dipakai sebagai: **fallback** detail produk
-  (`dummy-product-details`, bila id bukan produk OMS), fallback ringkasan checkout, dan sebagai
+  (`dummy-product-details`, bila id bukan produk OMS) dan sebagai
   peta pelengkap saat me-resolve item cookie di keranjang/checkout (produk OMS didahulukan;
   yang diarsipkan dibuang).
 
@@ -620,7 +620,8 @@ memeriksa penjadwal baru. `mengantar-pickup` TIDAK punya dry run dan membuat slo
 ## Supabase (sudah terpasang)
 
 - **Client**: server `src/lib/supabase/server.ts` (`createClient` anon/SSR + `createAdminClient`
-  service_role); browser `src/lib/supabase/browser.ts`
+  service_role, `createPublicClient` anon untuk baca publik). Client browser (`browser.ts`) DIHAPUS
+  16 Nov 2026 karena tak pernah dipakai — semua akses data lewat API Route
 - **Row Level Security (RLS) wajib aktif** di semua tabel. Tabel `orders` (berisi data pribadi)
   dikunci dari publik → semua baca/tulis lewat server (`createAdminClient`)
 - **Skema** dikelola lewat **migration file** di `supabase/migrations/` (sumber kebenaran).

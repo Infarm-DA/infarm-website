@@ -1,5 +1,5 @@
-// tests/e2e/_tmp-draf-lama.spec.ts
-// SEMENTARA — reproduksi bug "Cannot read properties of undefined (reading 'trim')".
+// tests/e2e/checkout-draf-lama.spec.ts
+// Uji regresi bug "Cannot read properties of undefined (reading 'trim')".
 // Menanam draf checkout versi LAMA (tanpa kunci `email`) lalu membuka /checkout.
 
 import { test, expect, type Page } from '@playwright/test'

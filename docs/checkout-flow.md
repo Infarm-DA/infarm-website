@@ -242,7 +242,8 @@ handler internal** — search karena CORS, ongkir agar bisa di-rate-limit.
   Host alamat (wilayah) **tidak mengirim header CORS** → request diproksi lewat route handler internal
   `src/app/api/mengantar/address/search/route.ts` (BUKAN server action). `_id` kelurahan terpilih
   disimpan sebagai **`destination_id`** di state form alamat (dipakai cek ongkir).
-- **Cek ongkir** (`fetchShippingEstimate`): endpoint estimasi Mengantar mengizinkan CORS (`*`), tapi
+- **Cek ongkir** (`fetchShippingOptions` → `POST /api/mengantar/shipping/options`; fungsi klien satu-gudang
+  `fetchShippingEstimate` DIHAPUS 16 Nov 2026 karena tak punya pemanggil): endpoint estimasi Mengantar mengizinkan CORS (`*`), tapi
   fetch langsung browser→Mengantar **tidak bisa di-rate-limit** → sejak sekarang diproksi lewat
   `src/app/api/mengantar/shipping/estimate/route.ts` (rate limit `MENGANTAR_IP` + `origin_id` diisi
   di server). Client hanya kirim `destination_id` & `weight` (kg); pemetaan/pengurutan kurir tetap di
@@ -546,8 +547,8 @@ booking & pembatalannya.
   **Daftar LENGKAP tetap disimpan di cache** `shippingOptionsKey` — `orders/create` memakainya untuk
   jatuh ke gudang termurah BERIKUTNYA bila gudang pilihan gagal verifikasi stok. Men-dedupe sebelum
   cache akan menghapus jalur fallback itu.
-- `fetchShippingEstimate` (jalur satu gudang, **tanpa pemanggil**) TIDAK menerapkan daftar putih.
-  Jangan dipakai untuk checkout.
+- Route `GET /api/mengantar/shipping/estimate` (satu gudang) masih ada untuk pemanggil lama, tapi
+  TIDAK menerapkan daftar putih kurir. Jangan dipakai untuk checkout.
 
 ### Booking Kurir (`POST /order`) — TERPASANG
 

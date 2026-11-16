@@ -65,11 +65,6 @@ export function addDays(value: string, days: number): string {
   return toDateString(ms + days * DAY_MS)
 }
 
-// Perbandingan dua tanggal cukup lewat string: format YYYY-MM-DD berurut secara leksikografis.
-// Ditulis sebagai fungsi agar maksudnya terbaca di tempat pemakaian.
-export function isBefore(a: string, b: string): boolean {
-  return a < b
-}
 
 // Apakah `value` berada di dalam rentang [from, to] (inklusif di kedua ujung).
 export function isWithin(value: string, from: string, to: string): boolean {

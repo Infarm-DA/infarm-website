@@ -118,8 +118,3 @@ export async function readOrderIssues(nowMs: number = Date.now()): Promise<Order
   return items
 }
 
-export function summarizeOrderIssues(items: OrderIssue[]): OrderIssueSummary {
-  const byKind: Partial<Record<OrderIssueKind, number>> = {}
-  for (const it of items) byKind[it.kind] = (byKind[it.kind] ?? 0) + 1
-  return { total: items.length, byKind, items }
-}
