@@ -348,6 +348,7 @@ src/
 │   │                             #   WarehouseStockFields (input stok awal — HANYA form Tambah Produk),
 │   │                             #   RevenueChart (stacked bar pendapatan + tampilan tabel),
 │   │                             #   DashboardPeriodFilter (toggle periode dashboard)
+│   │                             #   pengaturan/ (satu berkas per seksi halaman Pengaturan + SettingCard)
 │   │                             #   (SalesChart DIHAPUS — datanya dummy)
 │   └── ui/                       # UI generik: AppBar (menu+logo+HeaderSearch tengah+cart/profil),
 │                                 #   MenuDrawer (drawer kiri: nav+kategori), ProfileIconLink
