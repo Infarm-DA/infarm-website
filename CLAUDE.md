@@ -599,6 +599,22 @@ WAJIB ikut. Nilai yang keliru membuat seluruh aplikasi lambat tanpa satu pun gal
 
 Paket Hobby hanya boleh SATU region. Cron di berkas yang sama ikut berjalan di region ini.
 
+### Jadwal cron (`vercel.json` → `crons`)
+
+Vercel Cron memanggil `GET` dengan header `Authorization: Bearer $CRON_SECRET` dan **hanya di deployment
+produksi** (preview tak pernah menjalankannya). Jadwal ditulis dalam **UTC**. Kalau toko pindah dari
+Vercel, ketiganya wajib dibuat ulang di penjadwal pengganti (cron VPS, GitHub Actions, dll.) dengan
+header yang sama — tanpa itu stok pesanan tak dibayar tak pernah kembali dan slot jemput tak terbuat.
+
+| Path | Jadwal (UTC) | WIB | Tugas |
+|---|---|---|---|
+| `/api/cron/mengantar-pickup` | `0 23 * * 0-5` | 06.00 Senin–Sabtu | Buat slot penjemputan Mengantar hari itu, satu per alamat jemput |
+| `/api/cron/expire-orders` | `0 * * * *` | tiap jam, menit ke-00 | Tutup pesanan lewat tenggat bayar + kembalikan stok; rapikan status bayar pesanan batal; ulangi stok yang gagal kembali. Midtrans dibaca statusnya dulu |
+| `/api/cron/sync-delivered` | `0 2 * * *` | 09.00 tiap hari | Tanya kurir paket mana yang sudah sampai → isi `orders.delivered_at` (hak ulasan 14 hari) |
+
+`expire-orders` dan `sync-delivered` menerima `?dryRun=1` (laporan saja, tanpa menulis) — aman untuk
+memeriksa penjadwal baru. `mengantar-pickup` TIDAK punya dry run dan membuat slot sungguhan.
+
 ---
 
 ## Supabase (sudah terpasang)
