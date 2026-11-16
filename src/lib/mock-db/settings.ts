@@ -3,6 +3,7 @@
 // Tabel ini RLS-aktif tanpa policy publik, jadi TIDAK bisa dibaca langsung dari browser;
 // storefront mengambil nilainya lewat endpoint publik read-only (/api/settings/min-order).
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { DEFAULT_LOW_STOCK_PERCENT, parseLowStockPercent } from '@/lib/low-stock'
 import {

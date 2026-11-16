@@ -33,20 +33,19 @@ import {
   type BrowserContext,
   type APIRequestContext,
 } from '@playwright/test'
-import fs from 'node:fs'
-import path from 'node:path'
+import { postOrderWithServerTotal } from './helpers/order-create'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // === Akses Supabase langsung (menyisipkan promo, assert hasil, membersihkan) ===
 //
-// Kredensial dibaca dari .env.local saat runtime — tidak di-hardcode, tidak ikut ter-commit.
+// Kredensial dibaca dari .env.development.local saat runtime — tidak di-hardcode, tidak ikut ter-commit.
 // service_role dipakai karena uji perlu MENULIS ke `promotions` dan membaca `order_items`;
 // keduanya tertutup rapat dari anon key.
 function bacaEnv(nama: string): string {
-  const berkas = path.join(process.cwd(), '.env.local')
-  const isi = fs.readFileSync(berkas, 'utf-8')
+  const isi = bacaBerkasEnvUji()
   const cocok = isi.match(new RegExp(`^${nama}=(.*)$`, 'm'))
   const nilai = cocok?.[1]?.trim()
-  if (!nilai) throw new Error(`${nama} tidak ada di .env.local — uji ini butuh akses Supabase`)
+  if (!nilai) throw new Error(`${nama} tidak ada di .env.development.local — uji ini butuh akses Supabase`)
   return nilai
 }
 
@@ -262,14 +261,18 @@ async function kirimPesanan(
   baseURL: string,
   opts: KirimOpts,
 ): Promise<{ status: number; body: Record<string, unknown> }> {
-  await tungguJatahOrder()
-  const res = await request.post(`${baseURL}/api/orders/create`, {
-    data: {
+  return postOrderWithServerTotal(
+    request,
+    baseURL,
+    {
       customerName: opts.nama,
       customerPhone: ALAMAT.telepon,
       customerEmail: ALAMAT.email,
       items: opts.items,
-      totalAmount: 0, // diabaikan server — total dihitung ulang dari DB (SEC-013)
+      // Tebakan awal; bila server membalas PRICE_CHANGED, helper mengirim ulang dengan total resmi
+      // (seperti pembeli yang menyetujui harga baru). Dulu 0 dengan anggapan "diabaikan server" —
+      // sejak PR #121 total yang berbeda ditolak 409, jadi uji tak pernah sampai ke hal yang diuji.
+      totalAmount: 0,
       address: {
         shippingAddress: ALAMAT.jalan,
         destinationId: DESTINATION_JAKARTA,
@@ -284,15 +287,8 @@ async function kirimPesanan(
       ...(opts.warehouseId ? { warehouseId: opts.warehouseId } : {}),
       ...(opts.extra ?? {}),
     },
-  })
-  const teks = await res.text()
-  let body: Record<string, unknown> = {}
-  try {
-    body = teks ? (JSON.parse(teks) as Record<string, unknown>) : {}
-  } catch {
-    body = { raw: teks.slice(0, 200) }
-  }
-  return { status: res.status(), body }
+    { sebelumKirim: tungguJatahOrder },
+  )
 }
 
 async function ambilPesanan(request: APIRequestContext, invoice: string): Promise<Pesanan> {

@@ -50,6 +50,7 @@ import {
   otherWarehouseQuotes,
   replacementPriceDecision,
   replacementQuoteCandidates,
+  warehouseHasEnoughStock,
 } from '@/lib/order-fulfillment'
 import type { Warehouse } from '@/types/warehouse'
 import { formatRupiah } from '@/lib/format'
@@ -59,8 +60,9 @@ import {
   type PriceChangedItem,
   type PriceCheckLine,
 } from '@/lib/price-change'
-import { isValidPhone } from '@/lib/phone'
-import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE, isValidEmail } from '@/lib/email'
+import { validateBuyerContact } from '@/lib/buyer-contact-validation'
+import { orderPayloadLimitError } from '@/lib/order-payload-limits'
+import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
 import { isPromotionExpired } from '@/types/promotion'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
@@ -196,13 +198,9 @@ async function pickVerifiedWarehouse(
       getEffectiveStock(need.productId, { variantId: need.variantId, warehouseId }),
     ),
   )
-  for (const [index, need] of needs.entries()) {
-    // null = produk belum punya baris stok per gudang (mis. data belum di-backfill). Jangan tolak
-    // gudangnya karena itu — RPC checkout masih punya jalur fallback ke kolom stok lama.
-    const stock = stocks[index]
-    if (stock !== null && stock !== undefined && stock < need.quantity) return null
-  }
-  return warehouse
+  // Tanpa baris stok gudang = stok 0 (audit U6) — gudangnya tak dipilih, sehingga RPC tak pernah
+  // sampai ke jalur cadangan kolom stok lama. Alasannya di warehouseHasEnoughStock.
+  return warehouseHasEnoughStock(stocks, needs) ? warehouse : null
 }
 
 // Kandidat pertama yang aktif & stoknya cukup, BESERTA tarifnya. `candidates` sudah diurutkan &
@@ -300,6 +298,12 @@ export async function POST(request: Request) {
       { status: 422 },
     )
   }
+  // Batas angka & panjang (audit U8) — jumlah pecahan/raksasa dan teks raksasa ditolak di sini
+  // dengan pesan jelas, bukan 500 dari fungsi database.
+  const melewatiBatas = orderPayloadLimitError(body)
+  if (melewatiBatas) {
+    return NextResponse.json({ error: melewatiBatas, code: 'PAYLOAD_LIMIT' }, { status: 422 })
+  }
 
   // === Kunci idempotensi (audit U3) ===
   //
@@ -325,28 +329,21 @@ export async function POST(request: Request) {
   // dilacak, dibatalkan, maupun diulas oleh pemiliknya sendiri. Itu bug diam yang baru ketahuan
   // saat pelanggan mengeluh, dan pada saat itu pesanannya sudah telanjur memotong stok.
   //
-  // Keduanya tetap OPSIONAL seperti sebelumnya — yang ditolak hanya nilai yang DIISI tapi tak
-  // berbentuk sah. 422 dipilih agar seragam dengan penolakan payload di atas.
-  const phoneInput = body.customerPhone?.trim() ?? ''
-  if (phoneInput && !isValidPhone(phoneInput)) {
-    return NextResponse.json(
-      { error: 'Nomor telepon tidak valid. Contoh: 08123456789.' },
-      { status: 422 },
-    )
+  // Sejak audit U9 (13 Nov 2026) keduanya WAJIB, bukan lagi opsional: form sudah mewajibkannya sejak
+  // 31 Agt, tapi permintaan langsung ke endpoint ini masih bisa membuat pesanan tanpa email — pesanan
+  // yang tak pernah bisa ditemukan pemiliknya di /pesanan-saya. Aturannya di
+  // lib/buyer-contact-validation.ts. 422 dipilih agar seragam dengan penolakan payload di atas.
+  const kontakSalah = validateBuyerContact(body.customerPhone, body.customerEmail)
+  if (kontakSalah) {
+    return NextResponse.json(kontakSalah, { status: 422 })
   }
-  const emailInput = body.customerEmail?.trim() ?? ''
-  if (emailInput && !isValidEmail(emailInput)) {
-    return NextResponse.json(
-      { error: 'Email tidak valid. Contoh: nama@gmail.com' },
-      { status: 422 },
-    )
-  }
+  const emailInput = (body.customerEmail ?? '').trim()
   // Domain yang PASTI tak bisa menerima email ditolak sebelum pesanan memotong stok: tagihan
   // Xendit akan terkirim ke kotak surat yang tak ada, dan pembelinya tak bisa menemukan
   // pesanannya lagi (lacak/batalkan/ulasan mencari berdasarkan email). DNS ragu-ragu atau lambat
   // = diloloskan — lihat prinsipnya di lib/email-domain.ts. Kode khusus supaya checkout bisa
   // memfokuskan field email, bukan sekadar menampilkan toast.
-  if (emailInput && (await checkEmailDomain(emailInput)) === 'no-mail') {
+  if ((await checkEmailDomain(emailInput)) === 'no-mail') {
     return NextResponse.json(
       { error: EMAIL_DOMAIN_NOT_FOUND_MESSAGE, code: 'EMAIL_DOMAIN_NOT_FOUND' },
       { status: 422 },
@@ -369,9 +366,10 @@ export async function POST(request: Request) {
   // dan harga item di bawah: setiap angka berdampak-uang berasal dari server.
   //
   // DITARUH DI SINI, bukan di dekat perhitungan totalnya, dengan sengaja: di bawah sana ia berada
-  // SESUDAH verifikasi ongkir, yang memanggil API Mengantar BERBAYAR. Permintaan yang sudah pasti
-  // ditolak tak boleh menghabiskan kuota panggilan berbayar lebih dulu — dan sebagai efeknya,
-  // penolakan ini kini bisa diuji tanpa memanggil Mengantar sama sekali.
+  // SESUDAH verifikasi ongkir, yang memanggil API Mengantar (allEstimatePublic — gratis, tapi
+  // lambat sampai 2 × 8 dtk dan dibatasi laju). Permintaan yang sudah pasti ditolak tak perlu
+  // menunggu panggilan itu lebih dulu — dan sebagai efeknya, penolakan ini bisa diuji tanpa
+  // memanggil Mengantar sama sekali.
   //
   // Kenapa tidak sekalian menghitung diskonnya dari tabel promotions: promo bertipe
   // discount_nominal / discount_percent memang BELUM di-wire ke pesanan sama sekali (lihat
@@ -397,7 +395,7 @@ export async function POST(request: Request) {
   // `isValidPayload` hanya memastikan field ini string tak kosong, jadi teks sembarang lolos dan
   // baru ketahuan jauh di bawah — itu pun HANYA bila Mengantar sempat menjawab. Penjaga
   // DESTINATION_UNSERVICEABLE bergantung pada `warehousesResponded > 0`; saat panggilan cek ongkir
-  // habis waktu (4,5 dtk/origin) kita tak bisa membedakan "tujuan ngawur" dari "Mengantar sedang
+  // habis waktu (2 × 8 dtk/origin, lib/warehouse-shipping) kita tak bisa membedakan "tujuan ngawur" dari "Mengantar sedang
   // down", lalu memilih meneruskan supaya checkout tak mati total. Akibatnya nyata dan sudah
   // terjadi: pesanan INV-20260827-PR6TP0T6 tersimpan dengan destination_id
   // "invalid-destination-xyz" dan stok terpotong 67 unit.
@@ -590,10 +588,10 @@ export async function POST(request: Request) {
       )
     }
 
-    // Paket yang lolos verifikasi di atas dihargai lebih dulu. Yang TIDAK lolos sengaja jatuh ke
-    // cabang berikutnya dengan harga satuan, BUKAN ditolak 422: pembeli yang menambah kuantitas
-    // setelah memasukkan paket memang sudah keluar dari paket itu, dan menggagalkan checkout-nya
-    // lebih merugikan daripada menagih harga satuan yang memang benar untuk isi keranjangnya.
+    // Baris berpaket dihargai dengan alokasi paket. Paket yang TIDAK lolos verifikasi tak pernah
+    // sampai ke sini — permintaannya sudah ditolak 422 COMBO_INVALID di atas (dulu jatuh ke harga
+    // satuan; sikap itu dicabut karena pembeli ditagih lebih tanpa diberi tahu). Baris tanpa
+    // comboId melanjutkan ke harga varian / harga satuan di bawah.
     const comboPrice = comboIdOf(it)
       ? comboUnitPrice.get(`${comboIdOf(it)}::${it.productId}`)
       : undefined
@@ -1138,12 +1136,13 @@ export async function POST(request: Request) {
     revalidateTag('variants', 'max')
     revalidateTag('sales', 'max')
 
-    // invoice dikembalikan agar checkout bisa redirect ke ?invoice=...
+    // Hanya nomor invoice yang dikembalikan — checkout cukup memakainya untuk menerbitkan tagihan
+    // dan membuka halaman status. Seluruh objek pesanan (alamat, telepon, rincian internal) dulu ikut
+    // terkirim tanpa dipakai siapa pun (audit U12); halaman sukses & lacak membaca dari server.
     return NextResponse.json(
       {
         success: true,
         invoice: saved.orderId,
-        order: saved,
         // Kosong pada alur normal. Terisi bila ada hadiah promo yang tak bisa disertakan —
         // halaman sukses menampilkannya supaya pembeli tak merasa dijanjikan lalu diabaikan.
         ...(freeProductWarnings.length > 0 ? { warnings: freeProductWarnings } : {}),

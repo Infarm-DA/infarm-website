@@ -10,6 +10,7 @@
 // gateway menjadi "lunas / gagal / abaikan", lalu memanggil fungsi di berkas ini. Satu-satunya yang
 // berbeda per gateway adalah `log` (prefix log Vercel, mis. '[xendit-webhook]').
 
+import 'server-only'
 import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import {

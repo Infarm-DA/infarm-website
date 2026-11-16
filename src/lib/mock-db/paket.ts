@@ -5,6 +5,7 @@
 // TAHAN sebelum migration 20261027120000 dijalankan: "tabel tak ada" dibaca sebagai "belum ada
 // paket" (peta kosong), sehingga seluruh aplikasi berjalan persis seperti sebelum fitur ini.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { isMissingWarehouseSchema } from '@/lib/mock-db/warehouses'
 import {

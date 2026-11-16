@@ -11,6 +11,7 @@
 // (Promise.allSettled + timeout per panggilan) → gabungkan seluruh kurir → urutkan termurah.
 // Buyer memilih kurir seperti biasa; gudang mana yang memenuhi tidak perlu ia ketahui.
 
+import 'server-only'
 import {
   isOfferableCourier,
   mapCourierEstimates,

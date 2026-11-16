@@ -5,6 +5,7 @@
 // Password disimpan sebagai hash scrypt berformat "saltHex:hashHex" (tanpa dependency eksternal).
 // Login memverifikasi via verifyPassword; seed admin awal lewat SQL (lihat supabase/migrations).
 
+import 'server-only'
 import { createHash, scryptSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 

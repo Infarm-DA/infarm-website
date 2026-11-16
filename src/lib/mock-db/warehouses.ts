@@ -7,6 +7,7 @@
 // untuk "tabel/kolom tak ada" ditangkap dan dikembalikan sebagai nilai kosong, sehingga aplikasi
 // tetap jalan memakai kolom stok lama (products.stock / product_variants.stok).
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import type { Warehouse, WarehouseStock } from '@/types/warehouse'
 

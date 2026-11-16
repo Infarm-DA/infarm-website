@@ -14,6 +14,7 @@
 //     orders/create butuh baca otoritatif yang tak bergantung pada policy.
 // Jangan diimpor dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient, createPublicClient } from '@/lib/supabase/server'
 import type { ProductCombo, ComboItem, ComboInput } from '@/types/combo'
 import {

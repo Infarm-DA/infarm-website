@@ -14,6 +14,7 @@
 // orders berisi data pribadi → semua baca/tulis WAJIB lewat server. Jangan diimpor
 // dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { readWarehouses } from '@/lib/mock-db/warehouses'
 import { recordOrderStockChanges } from '@/lib/stock-audit'
@@ -1241,15 +1242,6 @@ export async function saveOrder(input: CreateOrderInput): Promise<Order> {
 
   // Coba beberapa kali untuk mengatasi tabrakan nomor_invoice acak (unique violation)
   let lastError: { message?: string } | null = null
-  // Jaring pengaman: bila migration gudang belum di-apply, RPC di DB masih versi lama (tanpa
-  // p_warehouse_id) sehingga PostgREST menolak dengan PGRST202/42883 ("function not found").
-  // Saat itu terjadi, param gudang dibuang dan pesanan tetap tersimpan seperti sebelumnya.
-  let sendWarehouseParam = true
-  // Jaring pengaman KEDUA, terpisah: migration promo (20260907130000) menambah p_diskon,
-  // p_ongkos_kirim_ditanggung, dan p_promo_terpakai. Dipisah dari sendWarehouseParam supaya
-  // database yang sudah punya kolom gudang & ongkir tapi belum punya kolom promo tidak ikut
-  // kehilangan keduanya — penurunan bertahap, bukan sekaligus.
-  let sendPromoParams = true
   for (let attempt = 0; attempt < 5; attempt++) {
     const invoice = generateInvoiceNumber()
     const { error } = await supabase.rpc('create_order_with_items', {
@@ -1272,22 +1264,15 @@ export async function saveOrder(input: CreateOrderInput): Promise<Order> {
       p_items: itemsPayload,
       // Gudang pemenuh pesanan (hasil resolveWarehouseForOrder). null → RPC memakai gudang default,
       // jadi pesanan tetap tercatat walau tabel warehouses belum di-seed.
-      ...(sendWarehouseParam ? { p_warehouse_id: input.warehouseId ?? null } : {}),
+      p_warehouse_id: input.warehouseId ?? null,
       // Ongkir hasil verifikasi server → kolom orders.ongkos_kirim (migration 20260827120000).
-      // Dibuang bersama param gudang saat RPC di DB masih versi lama: keduanya sama-sama membuat
-      // signature tak cocok, dan lebih baik pesanan tersimpan tanpa rincian ongkir daripada
-      // checkout gagal total karena migration belum sempat di-apply.
-      ...(sendWarehouseParam ? { p_ongkos_kirim: input.shippingCost ?? null } : {}),
+      p_ongkos_kirim: input.shippingCost ?? null,
       // Angka promo (migration 20260907130000). ongkos_kirim di atas tetap tarif ASLI Mengantar;
       // subsidi gratis ongkir dicatat terpisah di sini supaya tagihan kurir tetap bisa
       // direkonsiliasi.
-      ...(sendPromoParams
-        ? {
-            p_diskon: input.discount ?? 0,
-            p_ongkos_kirim_ditanggung: input.shippingSubsidy ?? 0,
-            p_promo_terpakai: input.appliedPromos ?? [],
-          }
-        : {}),
+      p_diskon: input.discount ?? 0,
+      p_ongkos_kirim_ditanggung: input.shippingSubsidy ?? 0,
+      p_promo_terpakai: input.appliedPromos ?? [],
     })
 
     if (!error) {
@@ -1346,27 +1331,20 @@ export async function saveOrder(input: CreateOrderInput): Promise<Order> {
       lastError = error
       continue
     }
-    // RPC versi lama → ulangi tanpa param gudang DAN tanpa param ongkir.
+    // RPC versi lama (PGRST202 = signature tak ditemukan; 42883 = undefined_function) → GAGAL,
+    // tidak lagi diulang tanpa param promo/gudang (audit U7, 13 Nov 2026).
     //
-    // Terjadi bila migration gudang (20260811120100) atau ongkir (20260827120000) belum di-apply.
-    // Keduanya menambah parameter, jadi gejalanya identik dan penanganannya sama: buang keduanya,
-    // pesanan tetap tersimpan dengan kolom yang memang belum ada dibiarkan kosong.
-    // PGRST202 = fungsi dengan signature itu tak ditemukan; 42883 = undefined_function.
-    //
-    // Diturunkan BERTAHAP: param promo dibuang lebih dulu, baru param gudang & ongkir. Database
-    // yang hanya ketinggalan migration promo dengan begitu tetap menyimpan warehouse_id dan
-    // ongkos_kirim seperti biasa.
+    // Penurunan diam-diam itu dulu menyimpan pesanan dengan jumlah_total yang SUDAH terdiskon tetapi
+    // tanpa kolom diskon, tanpa klaim kuota promo, dan tanpa gudang — tagihan benar, catatannya
+    // bohong. Keempat migration yang menambah parameter itu (20260811120100, 20260827120000,
+    // 20260907130000, 20260928120000) tercatat di ledger preview & production per 13 Nov, jadi
+    // jalur ini hanya mungkin terpicu di database yang tertinggal — dan di situ checkout yang
+    // berhenti dengan pesan jelas lebih baik daripada data yang diam-diam salah.
     if (error.code === 'PGRST202' || error.code === '42883') {
-      if (sendPromoParams) {
-        sendPromoParams = false
-        lastError = error
-        continue
-      }
-      if (sendWarehouseParam) {
-        sendWarehouseParam = false
-        lastError = error
-        continue
-      }
+      throw new Error(
+        `Gagal menyimpan pesanan: fungsi create_order_with_items di database belum versi terbaru ` +
+          `(${error.code}). Jalankan migration yang tertinggal (lihat supabase/README.md).`,
+      )
     }
     // Error lain → hentikan
     throw new Error(`Gagal menyimpan pesanan: ${error.message}`)
@@ -1745,6 +1723,51 @@ export async function setOrderTransactionId(
     return false
   }
   return Boolean(data)
+}
+
+// === Kunci penerbitan tagihan (audit U11, migration 20261113120000) ===
+
+// Klaim yang lebih tua dari ini dianggap milik permintaan yang sudah mati.
+export const INVOICE_CLAIM_STALE_MS = 60_000
+
+// 'UNAVAILABLE' = kolom belum di-migrate atau galat database → pemanggil jalan tanpa kunci
+// (perilaku lama), bukan menolak pembeli.
+export type InvoiceIssueClaim = 'CLAIMED' | 'BUSY' | 'UNAVAILABLE'
+
+// Mengklaim hak menerbitkan tagihan untuk satu pesanan. Syaratnya dinilai Postgres saat menulis
+// (belum ada klaim, atau klaimnya basi), jadi dari dua permintaan serentak hanya satu yang CLAIMED.
+export async function claimInvoiceIssue(orderId: string, nowMs: number = Date.now()): Promise<InvoiceIssueClaim> {
+  const supabase = createAdminClient()
+  const basi = new Date(nowMs - INVOICE_CLAIM_STALE_MS).toISOString()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ invoice_claimed_at: new Date(nowMs).toISOString() })
+    .eq('nomor_invoice', orderId)
+    .or(`invoice_claimed_at.is.null,invoice_claimed_at.lt."${basi}"`)
+    .select('id')
+    .maybeSingle()
+  if (error) {
+    if (isUnknownColumnError(error)) {
+      console.warn(`[orders] invoice_claimed_at belum di-migrate (${error.message}) — tagihan terbit tanpa kunci`)
+    } else {
+      console.error('[orders] gagal mengklaim penerbitan tagihan:', error.message)
+    }
+    return 'UNAVAILABLE'
+  }
+  return data ? 'CLAIMED' : 'BUSY'
+}
+
+// Melepas klaim setelah penerbitan selesai (berhasil atau gagal). Best effort: bila gagal, klaim
+// basi sendiri setelah INVOICE_CLAIM_STALE_MS.
+export async function releaseInvoiceIssue(orderId: string): Promise<void> {
+  const supabase = createAdminClient()
+  const { error } = await supabase
+    .from('orders')
+    .update({ invoice_claimed_at: null })
+    .eq('nomor_invoice', orderId)
+  if (error && !isUnknownColumnError(error)) {
+    console.error('[orders] gagal melepas klaim penerbitan tagihan:', error.message)
+  }
 }
 
 // === Hasil booking kurir (shipment) ===

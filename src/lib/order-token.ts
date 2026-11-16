@@ -30,6 +30,7 @@
 // format lama sengaja ditolak. Pembeli yang menyimpan tautan sangat lama tetap punya jalan lain:
 // membatalkan lewat /cancel-order memakai nomor teleponnya.
 
+import 'server-only'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { requireServerSecret } from '@/lib/server-secret'
 

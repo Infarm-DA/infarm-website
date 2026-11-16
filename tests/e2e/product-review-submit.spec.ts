@@ -31,8 +31,8 @@
 
 import { test, expect, type Page } from '@playwright/test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { readFileSync } from 'node:fs'
 import { randomBytes } from 'node:crypto'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // Status DB dipakai APA ADANYA (English) — lihat DB_TO_STATUS di src/lib/mock-db/orders.ts.
 // 'PROCESSING' (tampil "Diproses") dipilih karena yang penting hanya BUKAN 'CANCELLED':
@@ -47,12 +47,12 @@ const KOMENTAR_UJI = 'Ulasan otomatis dari uji E2E. Sayurnya segar dan pengirima
 const NAMA_PEMESAN = 'Pembeli Uji E2E Review'
 
 // === Kredensial Supabase ===
-// Urutan: env khusus uji lebih dulu, baru `.env.local` sebagai kemudahan lokal. Proses Playwright
+// Urutan: env khusus uji lebih dulu, baru `.env.development.local` sebagai kemudahan lokal. Proses Playwright
 // TIDAK mewarisi env dev server. TIDAK ADA nilai default yang di-hardcode di berkas ini —
 // service_role key menembus RLS.
 function dariEnvLocal(kunci: string): string {
   try {
-    const isi = readFileSync('.env.local', 'utf-8')
+    const isi = bacaBerkasEnvUji()
     const baris = isi.split('\n').find((l) => l.startsWith(`${kunci}=`))
     return baris ? baris.slice(kunci.length + 1).trim() : ''
   } catch {
@@ -200,7 +200,7 @@ test.describe.serial('Kirim ulasan produk (cari via email, tanpa verifikasi tele
     if (!url || !key) {
       throw new Error(
         'Kredensial Supabase tak ditemukan. Set E2E_SUPABASE_URL & E2E_SUPABASE_SERVICE_ROLE_KEY, ' +
-          'atau pastikan .env.local berisi NEXT_PUBLIC_SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY.',
+          'atau pastikan .env.development.local berisi NEXT_PUBLIC_SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY.',
       )
     }
     db = createClient(url, key, { auth: { persistSession: false } })

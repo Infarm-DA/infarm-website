@@ -128,7 +128,7 @@ wajib dikembalikan.
 
 | ID | Kebutuhan | Status |
 |---|---|---|
-| CHK-01 | Wajib diisi: nama (≥3 karakter), telepon (awalan 08, 10–12 digit), email, alamat (≥10 karakter), wilayah dari pencarian Mengantar, kurir | ✅ |
+| CHK-01 | Wajib diisi: nama (≥3 karakter), telepon (awalan 08, 10–12 digit), email, alamat (≥10 karakter), wilayah dari pencarian Mengantar, kurir. Telepon & email juga diwajibkan ulang di server: tanpa salah satunya `orders/create` menolak 422 (`PHONE_REQUIRED` / `EMAIL_REQUIRED`), sehingga tak ada pesanan baru yang tak bisa ditemukan pemiliknya (audit U9, 13 Nov) | ✅ |
 | CHK-02 | Email dinormalisasi ke huruf kecil; domain yang pasti tak bisa menerima surat ditolak, dan bila pengecekan DNS ragu maka diloloskan | ✅ |
 | CHK-03 | Harga, ongkir, diskon, dan berat wajib dihitung ulang di server; nilai kiriman browser tak dipercaya | ✅ |
 | CHK-04 | Diskon kiriman browser ditolak 422 `DISCOUNT_NOT_ACCEPTED` | ✅ |
@@ -140,8 +140,9 @@ wajib dikembalikan.
 | CHK-10 | Harga tiap item disimpan sebagai potret saat beli | ✅ |
 | CHK-11 | Kurir ditawarkan hanya J&T dan Shopee Express, disaring di server, satu baris termurah per kurir, dan yang termurah terpilih otomatis | ✅ |
 | CHK-12 | Berat kirim = Σ berat × jumlah termasuk hadiah promo, minimum 1 kg; berat kosong memakai cadangan 1 kg per pcs | ✅ |
-| CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak | ✅ |
-| CHK-14 | Satu isi pesanan menghasilkan paling banyak satu pesanan walau respons pembuatan pesanan hilang atau tombol bayar ditekan berulang: checkout mengirim kunci idempotensi per isi pesanan; kunci yang sudah berinvoice dijawab invoice yang sama (200), kunci sama dengan isi berbeda ditolak 422, klaim yang masih berjalan dijawab 409. Kunci dilepas bila pesanan gagal dibuat (audit U3) | 🟡 belum merge |
+| CHK-13 | Gudang pesanan mengikuti kurir pilihan, lalu diverifikasi ulang (aktif, stok cukup); gagal → opsi termurah berikutnya; tak ada gudang berstok cukup → ditolak. Produk tanpa baris stok gudang dihitung stok 0, tidak jatuh ke kolom stok lama (audit U6) | 🟡 belum merge |
+| CHK-14 | Satu isi pesanan menghasilkan paling banyak satu pesanan walau respons pembuatan pesanan hilang atau tombol bayar ditekan berulang: checkout mengirim kunci idempotensi per isi pesanan; kunci yang sudah berinvoice dijawab invoice yang sama (200), kunci sama dengan isi berbeda ditolak 422, klaim yang masih berjalan dijawab 409. Kunci dilepas bila pesanan gagal dibuat (audit U3) | ✅ |
+| CHK-15 | Batas isi pesanan di server: jumlah per barang bilangan bulat 1–9.999, maks. 100 jenis barang, nama ≤ 100 karakter, alamat ≤ 500, wilayah ≤ 100, kode pos ≤ 10; pelanggaran ditolak 422 `PAYLOAD_LIMIT` dengan pesan jelas (audit U8) | 🟡 belum merge |
 
 ### 3.4 Pembayaran
 
@@ -151,6 +152,7 @@ wajib dikembalikan.
 | BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
 | BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
+| BYR-13 | Penerbitan tagihan dikunci per pesanan (`orders.invoice_claimed_at`, basi 60 dtk): dari dua permintaan bayar serentak hanya satu yang menerbitkan, yang lain menunggu ±7 dtk lalu memakai tagihan pemenang (atau 409 `INVOICE_IN_PROGRESS`). Tanpa migration → tanpa kunci (perilaku lama) (audit U11) | 🟡 belum merge |
 | BYR-05 | Status Lunas hanya berasal dari notifikasi gateway yang terverifikasi (Midtrans: `signature_key` lalu Get Status; Xendit: token), dengan nominal ≥ total pesanan | ✅ |
 | BYR-06 | Perpindahan ke Lunas hanya dimenangkan satu notifikasi; booking kurir dan event pembelian berjalan sekali | ✅ |
 | BYR-07 | Halaman sukses membaca status dari database, bukan parameter URL; menampilkan Lunas, Menunggu (+ tombol bayar), atau Dibatalkan | ✅ |
@@ -282,7 +284,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | GDG-07 | Stok menipis = persen per gudang (1–99, bawaan 20) terhadap stok sesudah pengisian terakhir | ✅ |
 | GDG-08 | Pesanan belum bayar menahan stok sampai dibayar atau ditutup | ✅ |
 | GDG-09 | Transfer stok antar gudang | ⬜ |
-| GDG-10 | Stok pesanan batal/kedaluwarsa yang GAGAL kembali ke gudang (database menolak penulisan) wajib meninggalkan jejak: ditandai di `orders.stock_restore_pending`, tidak dicatat sebagai stok kembali di Riwayat Mutasi, tampil di daftar masalah OMS sebagai "Stok pesanan batal gagal kembali", dan dicoba ulang oleh cron pagi serta tombol admin "Coba kembalikan stok" di kolom Status. Percobaan ulang diklaim bersyarat sehingga stok kembali sekali walau cron dan admin bersamaan; tandanya hilang sendiri begitu berhasil (audit U4) | 🟡 belum merge |
+| GDG-10 | Stok pesanan batal/kedaluwarsa yang GAGAL kembali ke gudang (database menolak penulisan) wajib meninggalkan jejak: ditandai di `orders.stock_restore_pending`, tidak dicatat sebagai stok kembali di Riwayat Mutasi, tampil di daftar masalah OMS sebagai "Stok pesanan batal gagal kembali", dan dicoba ulang oleh cron pagi serta tombol admin "Coba kembalikan stok" di kolom Status. Percobaan ulang diklaim bersyarat sehingga stok kembali sekali walau cron dan admin bersamaan; tandanya hilang sendiri begitu berhasil (audit U4) | ✅ |
 
 ### 5.6 Pesanan dan refund
 
@@ -297,6 +299,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
 | OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | ✅ |
 | OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING tertinggal tidak bisa dibooking ulang | ✅ |
+| OPS-10 | Pilih banyak pesanan dengan kotak centang (per baris + "pilih semua di halaman ini"; pilihan dikosongkan saat filter berubah). Aksi: **Ekspor terpilih** (format sama dengan OPS-03) dan **Batalkan yang belum dibayar** (khusus peran admin, maks. 50 per proses). Batal massal hanya untuk pesanan Menunggu Pembayaran yang belum Lunas dan belum punya pengiriman; lainnya dilewati dengan alasan dan tetap dibatalkan satu per satu lewat tombol Detail. Server menilai ulang tiap pesanan dari database, menulis status compare-and-swap, mengembalikan stok (GDG-10) & kuota promo, menutup tagihan gateway, dan mencatat log aktivitas per pesanan | 🟡 belum merge |
 | RFD-01 | Pembatalan pesanan Lunas wajib memasukkannya ke halaman Pengembalian Dana | ✅ |
 | RFD-02 | Refund dari OMS hanya peran admin; baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
 | RFD-03 | QRIS, e-wallet, kartu: otomatis dari OMS. VA: manual ke rekening pembeli, lalu dicatat di OMS | ✅ |
@@ -348,7 +351,7 @@ Skema resmi ada di `supabase/migrations/`. Setiap migration yang dijalankan waji
 | Cron | WIB | Tugas |
 |---|---|---|
 | `/api/cron/mengantar-pickup` | 06.00 Senin–Sabtu | Membuat slot jemput, memproses booking tertunda |
-| `/api/cron/expire-orders` | 08.00 harian | Menutup pesanan lewat tenggat, merapikan status bayar, menangkap pembayaran terlambat |
+| `/api/cron/expire-orders` | Tiap jam, menit ke-00 (sejak audit U10; dulu 08.00 harian) | Menutup pesanan lewat tenggat, merapikan status bayar, menangkap pembayaran terlambat |
 | `/api/cron/sync-delivered` | 09.00 harian | Mengunci tanggal terima dari kurir |
 
 ## 7. Kebutuhan Antarmuka Eksternal

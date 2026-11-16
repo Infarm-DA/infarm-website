@@ -37,7 +37,12 @@
 // pesanan yang sudah Lunas berarti pembeli bisa membayar dua kali untuk satu pesanan.
 
 import { NextResponse } from 'next/server'
-import { getOrderByOrderId, setOrderTransactionId } from '@/lib/mock-db/orders'
+import {
+  claimInvoiceIssue,
+  getOrderByOrderId,
+  releaseInvoiceIssue,
+  setOrderTransactionId,
+} from '@/lib/mock-db/orders'
 import { createXenditSession } from '@/lib/xendit/session'
 import { createSnapTransaction } from '@/lib/midtrans/snap'
 import { activePaymentProvider, type PaymentProvider } from '@/lib/payment-provider'
@@ -83,6 +88,24 @@ function liveInvoiceOf(
   if (expiryMs - Date.now() < REUSE_MIN_REMAINING_MS) return null
 
   return { invoiceUrl: url, invoiceId: order.transactionId ?? '', expiryDate: expiresAt }
+}
+
+// Permintaan yang kalah klaim (audit U11) menunggu pemenangnya selesai menerbitkan, lalu memakai
+// ulang tagihannya — pembeli yang menekan dua kali tetap sampai ke halaman pembayaran yang sama.
+// 10 × 700 ms ≈ 7 dtk: penerbitan Midtrans/Xendit biasanya < 2 dtk.
+const WAIT_FOR_WINNER_STEPS = 10
+const WAIT_FOR_WINNER_MS = 700
+
+async function waitForWinnerInvoice(
+  invoice: string,
+): Promise<{ invoiceUrl: string; invoiceId: string; expiryDate: string } | null> {
+  for (let i = 0; i < WAIT_FOR_WINNER_STEPS; i++) {
+    await new Promise((resolve) => setTimeout(resolve, WAIT_FOR_WINNER_MS))
+    const fresh = await getOrderByOrderId(invoice)
+    const live = fresh ? liveInvoiceOf(fresh) : null
+    if (live) return live
+  }
+  return null
 }
 
 // Asal URL situs, untuk menyusun success/failure redirect.
@@ -179,10 +202,52 @@ export async function POST(request: Request) {
     return NextResponse.json({ ...reusable, reused: true })
   }
 
+  // === Kunci penerbitan (audit U11) ===
+  // Pemeriksaan "ada tagihan hidup?" di atas dan penerbitan di bawah dulu tak terkunci: dua
+  // permintaan serentak sama-sama melihat "belum ada" dan sama-sama menerbitkan — dua sesi Xendit
+  // hidup untuk satu pesanan, atau Midtrans menolak order_id yang kedua. Kini hanya pemegang klaim
+  // yang menerbitkan; yang lain menunggu lalu memakai ulang tagihan pemenangnya.
+  const claim = await claimInvoiceIssue(invoice)
+  if (claim === 'BUSY') {
+    const winner = await waitForWinnerInvoice(invoice)
+    if (winner) {
+      console.log(`${LOG} invoice=${invoice} permintaan serentak → pakai tagihan pemenang`)
+      return NextResponse.json({ ...winner, reused: true })
+    }
+    return NextResponse.json(
+      {
+        error: 'Tagihan pesanan ini sedang dibuat. Tunggu beberapa detik lalu tekan Bayar lagi.',
+        code: 'INVOICE_IN_PROGRESS',
+      },
+      { status: 409 },
+    )
+  }
+
+  try {
+    if (claim === 'CLAIMED') {
+      // Dibaca ULANG setelah klaim: `order` di atas bisa dibaca sebelum permintaan lain selesai
+      // menerbitkan lalu melepas klaimnya — tanpa pemeriksaan ini permintaan itu menerbitkan
+      // tagihan kedua tepat setelah yang pertama tersimpan.
+      const fresh = await getOrderByOrderId(invoice)
+      const live = fresh ? liveInvoiceOf(fresh) : null
+      if (live) return NextResponse.json({ ...live, reused: true })
+      if (fresh?.paymentStatus === 'Lunas' || fresh?.status === 'Dibatalkan') {
+        return NextResponse.json({ error: 'Status pesanan sudah berubah. Muat ulang halaman.' }, { status: 409 })
+      }
+    }
+    return await issueInvoice(request, invoice, order)
+  } finally {
+    if (claim === 'CLAIMED') await releaseInvoiceIssue(invoice)
+  }
+}
+
+// Menerbitkan tagihan baru & menyimpannya. Dipanggil HANYA oleh pemegang klaim (atau tanpa kunci
+// bila kolomnya belum di-migrate).
+async function issueInvoice(request: Request, invoice: string, order: Order): Promise<NextResponse> {
   // Limit per nomor invoice sengaja diperiksa DI SINI, bukan di awal: yang perlu direm adalah
-  // PENERBITAN tagihan (panggilan berbayar ke Xendit), bukan permintaan yang dijawab dari DB.
+  // PENERBITAN tagihan (panggilan berbayar ke gateway), bukan permintaan yang dijawab dari DB.
   // Kalau ditaruh di atas, pembeli yang menekan tombol enam kali akan ditolak padahal lima
-  // permintaan terakhirnya tak menyentuh Xendit sama sekali.
+  // permintaan terakhirnya tak menyentuh gateway sama sekali.
   const limitedInvoice = enforceRateLimit(
     `payments-invoice:invoice:${invoice}`,
     RATE_LIMITS.PAYMENT_CREATE_INVOICE,

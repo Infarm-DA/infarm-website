@@ -13,6 +13,7 @@
 //
 // SERVER-ONLY: memakai createAdminClient() (service_role). Jangan diimpor dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { readWarehouses } from '@/lib/mock-db/warehouses'
 import { getPickupHolidays, getPickupSchedule } from '@/lib/mock-db/settings'

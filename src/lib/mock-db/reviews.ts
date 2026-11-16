@@ -17,6 +17,7 @@
 //     daftar OMS (ikut membaca ulasan tersembunyi), pengecekan produk yang sudah diulas, dan
 //     seluruh penulisan.
 
+import 'server-only'
 import { createAdminClient, createPublicClient } from '@/lib/supabase/server'
 import type { ProductReview } from '@/types/product'
 
