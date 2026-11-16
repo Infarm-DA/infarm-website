@@ -12,7 +12,7 @@ import Link from 'next/link'
 import { Plus, Pencil, Power, PowerOff, Trash2, Megaphone, CheckCircle2, AlertTriangle } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
 import PromoPerformancePanel from '@/components/oms/PromoPerformancePanel'
-import { formatRupiah } from '@/lib/format'
+import { formatDate, formatRupiah } from '@/lib/format'
 import {
   PROMOTION_TYPE_LABELS,
   isPromotionExpired,
@@ -57,19 +57,6 @@ function rewardText(promo: Promotion): string {
   }
 }
 
-// Format tanggal pendek Indonesia, mis. "22 Okt 2026"
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  // Dalam WIB: batas promo disimpan sebagai 00.00 / 23.59.59 WIB (17.00 / 16.59 UTC), jadi
-  // memformat dengan zona waktu lain bisa menggeser tanggalnya satu hari.
-  return new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Jakarta',
-  }).format(d)
-}
 
 // Teks pemakaian kuota: "7 / 10" untuk promo berbatas, "7 · tanpa batas" bila tidak.
 // usageCount = pesanan yang sedang memakai promo (pesanan batal/kedaluwarsa sudah dikembalikan).
@@ -82,8 +69,8 @@ function usageText(promo: Promotion): string {
 // Teks periode: rentang tanggal, atau "Tidak Terbatas" bila kosong
 function periodText(promo: Promotion): string {
   if (!promo.startAt && !promo.endAt) return 'Tidak Terbatas'
-  const start = promo.startAt ? formatDate(promo.startAt) : '—'
-  const end = promo.endAt ? formatDate(promo.endAt) : 'seterusnya'
+  const start = promo.startAt ? formatDate(promo.startAt, promo.startAt) : '—'
+  const end = promo.endAt ? formatDate(promo.endAt, promo.endAt) : 'seterusnya'
   return `${start} – ${end}`
 }
 

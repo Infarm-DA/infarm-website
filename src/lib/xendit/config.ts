@@ -17,6 +17,8 @@
 // bukan kebocoran yang baru ketahuan setelah kuncinya terbaca di tab Network.
 import 'server-only'
 
+import { isProductionDeployment } from '@/lib/deployment-env'
+
 export const XENDIT_BASE_URL = 'https://api.xendit.co'
 
 // Path per-API tinggal di modulnya masing-masing: `/sessions` di lib/xendit/session.ts (checkout),
@@ -42,17 +44,6 @@ export function isLiveKey(secretKey: string): boolean {
   // HANYA prefix development yang dianggap TEST; apa pun selainnya (termasuk `xnd_production` dan
   // format yang tak dikenal) dianggap LIVE.
   return !TEST_KEY_PATTERN.test(secretKey.trim())
-}
-
-// true HANYA di deployment produksi sungguhan.
-//
-// Sama seperti penjaga Mengantar di lib/mengantar-host.ts: `NODE_ENV === 'production'` sendirian
-// TIDAK cukup karena `next build`/`next start` lokal dan SELURUH preview deployment Vercel juga
-// ber-NODE_ENV production, sementara preview biasanya mewarisi env produksi.
-function isProductionDeployment(): boolean {
-  if (process.env.NODE_ENV !== 'production') return false
-  const vercelEnv = process.env.VERCEL_ENV
-  return !vercelEnv || vercelEnv === 'production'
 }
 
 // Header Basic Auth untuk API Xendit, atau penolakan beserta alasannya.

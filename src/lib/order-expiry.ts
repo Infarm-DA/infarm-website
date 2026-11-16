@@ -17,11 +17,9 @@
 // stoknya, kalau tidak barang tercatat habis padahal tak pernah terjual.
 
 import 'server-only'
-import { revalidatePath, revalidateTag } from 'next/cache'
 import { claimExpiredTransition } from '@/lib/mock-db/orders'
-import { returnCancelledOrderStock } from '@/lib/order-stock-return'
+import { releaseCancelledOrderHolds } from '@/lib/order-cancel-effects'
 import type { Order } from '@/types/order'
-import { releasePromoQuota } from '@/lib/mock-db/promotions'
 
 const LOG = '[order-expiry]'
 
@@ -72,25 +70,13 @@ export async function expireOrder(
   // stok tercatat — aman, ketahuan saat stok opname). Urutan sebaliknya meninggalkan stok yang
   // sudah kembali pada pesanan yang masih hidup — itu oversell diam-diam.
   // Beserta riwayat mutasinya; stok yang gagal kembali ditandai untuk dicoba ulang (audit U4).
-  await returnCancelledOrderStock(order)
-  // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
-  await releasePromoQuota(order.orderId)
+  // Stok & kuota promo kembali (lib/order-cancel-effects.ts).
+  await releaseCancelledOrderHolds(order)
 
   console.log(`${LOG}:${actor} invoice=${invoice} → Gagal / Dibatalkan, stok dikembalikan`)
   return { ok: true, released: true }
 }
 
-// Menyegarkan cache storefront setelah stok kembali.
-//
-// DIPISAH dari expireOrder dengan sengaja: penyapu yang menutup 20 pesanan sekaligus tak boleh
-// memanggil revalidate 20 kali — cukup sekali di akhir, dengan gabungan produk yang tersentuh.
-export function revalidateAfterExpiry(productIds: string[]): void {
-  revalidatePath('/')
-  revalidatePath('/products')
-  for (const id of new Set(productIds)) revalidatePath(`/produk/${id}`)
-  revalidateTag('products', 'max')
-  // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
-  revalidateTag('variants', 'max')
-  revalidateTag('sales', 'max')
-  revalidatePath('/oms/dashboard')
-}
+// Menyegarkan cache toko setelah stok kembali — kini di lib/order-cancel-effects.ts (satu pintu efek
+// pembatalan). Nama lama dipertahankan untuk pemanggil penyapu & webhook.
+export { revalidateAfterCancellation as revalidateAfterExpiry } from '@/lib/order-cancel-effects'

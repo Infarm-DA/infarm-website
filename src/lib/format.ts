@@ -1,9 +1,38 @@
 // src/lib/format.ts
 // Helper format angka/teks yang dipakai di seluruh project.
 
-// Memformat angka menjadi string Rupiah, mis. 100000 -> "Rp100.000"
+// === Uang ===
+
+// Memformat angka menjadi string Rupiah, mis. 100000 -> "Rp100.000", -5000 -> "-Rp5.000".
+// SATU format untuk toko DAN OMS (keputusan pemilik 16 Nov 2026: "Rp12.000" tanpa spasi). Jangan
+// memakai Intl.NumberFormat currency IDR — hasilnya "Rp 12.000" (dengan spasi) dan beda halaman.
 export function formatRupiah(value: number): string {
-  return `Rp${value.toLocaleString('id-ID')}`
+  const sign = value < 0 ? '-' : ''
+  return `${sign}Rp${Math.abs(value).toLocaleString('id-ID')}`
+}
+
+// === Tanggal (selalu WIB) ===
+
+const WIB = 'Asia/Jakarta'
+
+// Tanggal ISO → "13 Nov 2026" dalam WIB. Nilai tak terbaca → `fallback`.
+export function formatDate(iso: string | null | undefined, fallback = '-'): string {
+  if (!iso) return fallback
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return fallback
+  return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: WIB }).format(d)
+}
+
+// Tanggal ISO → "13 Nov 2026, 14.20" dalam WIB. Nilai tak terbaca → `fallback`.
+// WIB eksplisit: admin dan pembeli bisa membuka dari peramban berzona lain, dan waktu bisnis toko
+// selalu WIB (SRS NFR-15).
+export function formatDateTime(iso: string | null | undefined, fallback = '-'): string {
+  if (!iso) return fallback
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return fallback
+  const tanggal = formatDate(iso, fallback)
+  const jam = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: WIB }).format(d)
+  return `${tanggal}, ${jam}`
 }
 
 // Memformat jumlah terjual jadi label ringkas untuk kartu produk, mis. 523 -> "500+", 87 -> "80+",

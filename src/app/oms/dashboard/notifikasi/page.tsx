@@ -25,6 +25,7 @@ import {
 import OmsHeader from '@/components/oms/OmsHeader'
 import NotificationTabs from '@/components/oms/NotificationTabs'
 import { parseNotificationGroup, type NotificationGroup } from '@/lib/notification-groups'
+import { formatDateTime } from '@/lib/format'
 
 // Hanya PERINGATAN — pesanan baru yang normal tidak lagi masuk notifikasi (pemilik, 23 Sep 2026).
 type NotificationType = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
@@ -41,20 +42,6 @@ type NotificationItem = {
 
 const PAGE_SIZE = 20
 
-// Tanggal + jam lengkap (zona perangkat admin). Berbeda dari panel dropdown yang memakai waktu
-// relatif: di halaman riwayat, waktu persis lebih berguna daripada "3 hari lalu".
-function formatDateTime(iso: string | null): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return '—'
-  return d.toLocaleString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 // useSearchParams() di client page WAJIB dibungkus Suspense, kalau tidak build Next gagal saat
 // prerender ("should be wrapped in a suspense boundary").
@@ -218,7 +205,7 @@ function NotifikasiContent() {
                 </span>
 
                 <span className="hidden flex-none text-xs text-gray-400 sm:block">
-                  {formatDateTime(n.createdAt)}
+                  {formatDateTime(n.createdAt, '—')}
                 </span>
 
                 {n.unread && (

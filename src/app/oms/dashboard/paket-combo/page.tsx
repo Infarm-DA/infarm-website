@@ -117,11 +117,15 @@ export default function PaketComboPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: deleteTarget.id }),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        // 409 = paket sudah pernah terjual; pesannya menyarankan menonaktifkan.
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data.error ?? 'Gagal menghapus combo.')
+      }
       setCombos((prev) => prev.filter((c) => c.id !== deleteTarget.id))
       showToast('Combo berhasil dihapus.')
-    } catch {
-      showToast('Gagal menghapus combo.')
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? e.message : 'Gagal menghapus combo.')
     } finally {
       setDeleting(false)
       setDeleteTarget(null)

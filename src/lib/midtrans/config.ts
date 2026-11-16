@@ -21,6 +21,8 @@
 // sandbox) — terlihat di log, dan tak pernah memindahkan uang sungguhan tanpa sengaja.
 import 'server-only'
 
+import { isProductionDeployment } from '@/lib/deployment-env'
+
 const HOSTS = {
   sandbox: { snap: 'https://app.sandbox.midtrans.com', api: 'https://api.sandbox.midtrans.com' },
   production: { snap: 'https://app.midtrans.com', api: 'https://api.midtrans.com' },
@@ -29,14 +31,6 @@ const HOSTS = {
 // Nilai env MIDTRANS_IS_PRODUCTION → true hanya untuk 'true' (huruf besar/kecil bebas).
 export function parseIsProduction(raw: string | undefined): boolean {
   return raw?.trim().toLowerCase() === 'true'
-}
-
-// true HANYA di deployment produksi sungguhan. Aturannya sama dengan lib/xendit/config.ts &
-// lib/mengantar-host.ts: `next build` lokal dan preview Vercel juga ber-NODE_ENV production.
-function isProductionDeployment(): boolean {
-  if (process.env.NODE_ENV !== 'production') return false
-  const vercelEnv = process.env.VERCEL_ENV
-  return !vercelEnv || vercelEnv === 'production'
 }
 
 export type MidtransCredentials =

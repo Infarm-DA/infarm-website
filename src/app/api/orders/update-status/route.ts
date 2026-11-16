@@ -6,23 +6,15 @@
 // Validasi transisi & field dilakukan ULANG di server (jangan percaya UI).
 
 import { NextResponse } from 'next/server'
-import { revalidatePath, revalidateTag } from 'next/cache'
 import { getAdminIdentity, requireAdmin } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
 import { maskOrderForRole } from '@/lib/oms-pii'
-import {
-  getOrderByOrderId,
-  markRefundNeeded,
-  setShipmentCancellation,
-  updateOrderStatus,
-} from '@/lib/mock-db/orders'
-import { returnCancelledOrderStock } from '@/lib/order-stock-return'
+import { getOrderByOrderId, setShipmentCancellation, updateOrderStatus } from '@/lib/mock-db/orders'
 import { canTransition } from '@/lib/order-status-machine'
 import { cancelShipmentOrder } from '@/lib/mengantar-cancel'
-import { expireInvoiceForCancelledOrder } from '@/lib/order-invoice-expiry'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
-import { releasePromoQuota } from '@/lib/mock-db/promotions'
 import { courierIdFromLabel } from '@/lib/mengantar-estimate'
+import { applyCancellationEffects, revalidateAfterCancellation } from '@/lib/order-cancel-effects'
 
 // createAdminClient (Supabase) butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -225,36 +217,21 @@ export async function PATCH(request: Request) {
     // Termasuk riwayat mutasinya ('order_cancelled'; kolom "diubah oleh" sengaja tak diisi supaya
     // semua baris pembatalan konsisten — nomor invoice sudah menunjukkan asalnya). Stok yang gagal
     // kembali ditandai untuk dicoba ulang (audit U4).
-    await returnCancelledOrderStock(order)
-    // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
-    await releasePromoQuota(order.orderId)
+    //
+    // Satu pintu (lib/order-cancel-effects.ts): stok & kuota kembali, tagihan yang masih hidup
+    // ditutup (pesanan LUNAS otomatis dilewati), dan pesanan LUNAS ditandai perlu refund — uang
+    // pembeli masih di kita, keadaan yang paling mudah terlupakan karena tak ada yang tampak tersisa.
+    const { invoiceExpiry, perluRefund } = await applyCancellationEffects(order)
 
-    // Stok kembali → segarkan cache storefront (sama dengan /api/orders/cancel). Tanpa ini stok yang
-    // dikembalikan baru tampil di toko setelah jeda cache produk (5 menit) habis.
-    revalidatePath('/')
-    revalidatePath('/products')
-    for (const i of order.items) revalidatePath(`/produk/${i.productId}`)
-    revalidateTag('products', 'max')
-    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
-    revalidateTag('variants', 'max')
-    revalidateTag('sales', 'max')
+    // Stok kembali → segarkan cache storefront. Tanpa ini stok yang dikembalikan baru tampil di
+    // toko setelah jeda cache produk habis.
+    revalidateAfterCancellation(order.items.map((i) => i.productId))
 
     // Penghapusan penjemputan dijalankan PALING AKHIR — setelah status, stok, dan mutasinya
     // tercatat. Urutan ini disengaja: ketiga langkah di atas adalah keadaan pesanan kita sendiri
     // dan harus utuh apa pun yang terjadi di Mengantar. Kegagalan di sini tidak membatalkan
     // satu pun dari mereka, dan tidak menggagalkan respons.
     const shipmentCancellation = await cancelPickupFor(order)
-
-    // Mematikan tagihan yang masih hidup. Untuk pesanan yang sudah LUNAS ini otomatis dilewati
-    // (tak ada yang perlu dimatikan), jadi di jalur OMS ia hanya bekerja pada pembatalan pesanan
-    // yang belum dibayar.
-    const invoiceExpiry = await expireInvoiceForCancelledOrder(order)
-
-    // Pesanan LUNAS yang dibatalkan = uang pembeli masih di kita. Ditandai otomatis karena inilah
-    // keadaan yang paling mudah terlupakan: pesanannya tampak selesai, stoknya rapi, penjemputannya
-    // terhapus — tak ada satu pun yang menyisakan pekerjaan terlihat, padahal ada.
-    const perluRefund = order.paymentStatus === 'Lunas'
-    if (perluRefund) await markRefundNeeded(order.orderId)
 
     return NextResponse.json({
       success: true,

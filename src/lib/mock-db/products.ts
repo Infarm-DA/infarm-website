@@ -601,7 +601,7 @@ export async function bulkSetCategory(ids: string[], category: ProductCategory):
 
 // Pesan untuk admin saat produk tak bisa dihapus karena sudah dipakai.
 export const PRODUCT_IN_USE_MESSAGE =
-  'Produk ini sudah pernah dibeli, dipakai di paket, atau dipakai di data lain, jadi tidak bisa dihapus. Arsipkan saja — produk hilang dari toko, riwayat pesanannya tetap utuh.'
+  'Produk ini sudah pernah dibeli, punya ulasan, dipakai di paket/combo, atau dipakai di data lain, jadi tidak bisa dihapus. Arsipkan saja — produk hilang dari toko, riwayat pesanan dan ulasannya tetap utuh.'
 
 // Dilempar bulkDeleteProducts bila database menolak penghapusan karena produknya masih dirujuk.
 export class ProductInUseError extends Error {
@@ -611,8 +611,8 @@ export class ProductInUseError extends Error {
   }
 }
 
-// 23503 = foreign_key_violation. order_items.product_id (dan varian/promo di pesanan) memakai
-// ON DELETE RESTRICT, jadi produk yang PERNAH DIBELI ditolak database — disengaja, itulah yang
+// 23503 = foreign_key_violation. order_items.product_id (dan varian/promo di pesanan), serta sejak
+// 16 Nov 2026 reviews.product_id & product_combo_items.product_id, memakai ON DELETE RESTRICT, jadi produk yang PERNAH DIBELI ditolak database — disengaja, itulah yang
 // menjaga riwayat pesanan. Sampai 2026-10-07 penolakan ini dilaporkan sebagai "tidak ditemukan".
 function isInUseError(error: { code?: string } | null): boolean {
   return error?.code === '23503'

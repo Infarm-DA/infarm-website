@@ -26,6 +26,7 @@ import type {
   OrderPaymentStatus,
   RefundStatus,
 } from '@/types/order'
+import { formatDateTime, formatRupiah } from '@/lib/format'
 
 // Jeda polling sinkronisasi status kurir selama tab OMS dibuka.
 // 90 detik: cukup rapat untuk terasa hidup bagi admin yang sedang memantau, cukup longgar untuk
@@ -576,7 +577,7 @@ function OrdersContent() {
   // data pembeli tidak ikut untuk peran apa pun).
   // `list` = pesanan yang diekspor; bawaan seluruh hasil filter, atau hanya yang dicentang.
   function exportCsv(list: Order[] = orders) {
-    const rows = orderItemExportRows(list, formatDate, warehouseLabel)
+    const rows = orderItemExportRows(list, (iso) => formatDateTime(iso, iso), warehouseLabel)
     if (rows.length === 0) {
       // Hanya mungkin terjadi pada ekspor terpilih: semua yang dicentang berstatus Dibatalkan.
       if (list !== orders) setToast('Pesanan terpilih semuanya Dibatalkan — tidak ada yang diekspor.')
@@ -1103,7 +1104,7 @@ function OrdersContent() {
                       {/* Boleh turun baris (tanggal / jam) — satu baris panjang ini yang paling
                           banyak memaksa tabel digulir ke samping. */}
                       <td className="min-w-[6.5rem] px-3 py-3 text-xs text-gray-500">
-                        {formatDate(order.date)}
+                        {formatDateTime(order.date, order.date)}
                       </td>
                       {/* Aksi: buka modal update status */}
                       <td className="px-3 py-3 text-right">
@@ -1290,14 +1291,6 @@ function formatClock(d: Date): string {
   }).format(d)
 }
 
-// Format angka ke Rupiah
-function formatRupiah(value: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0,
-  }).format(value)
-}
 
 // Pastikan invoice diawali '#'
 function formatInvoice(id: string): string {
@@ -1312,19 +1305,3 @@ function formatPickupDay(date: string): string {
   return new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(d)
 }
 
-// Format ISO date → "24 Mei 2024, 14:20"
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const tanggal = new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(d)
-  const jam = new Intl.DateTimeFormat('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(d)
-  return `${tanggal}, ${jam}`
-}

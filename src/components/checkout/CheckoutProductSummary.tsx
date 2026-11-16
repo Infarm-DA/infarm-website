@@ -2,7 +2,7 @@
 // Seksi ringkasan produk yang sedang dibeli: thumbnail, nama, varian, kuantitas, dan harga.
 
 import ThumbImage from '@/components/ui/ThumbImage'
-import type { CheckoutItem } from '@/lib/data/dummy-checkout'
+import type { CheckoutItem } from '@/types/checkout'
 import { formatRupiah } from '@/lib/format'
 
 // Menampilkan daftar produk dalam pesanan saat ini.

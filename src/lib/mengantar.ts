@@ -2,16 +2,12 @@
 // Helper sisi-klien untuk Mengantar Public API:
 //  - Pencarian alamat → lewat proxy internal (/api/mengantar/address/search) karena endpoint
 //    search tidak mengirim header CORS.
-//  - Cek ongkir (allEstimatePublic) → juga lewat proxy internal
-//    (/api/mengantar/shipping/estimate). Endpoint Mengantar-nya sendiri mengizinkan CORS, tapi
-//    fetch langsung dari browser mustahil di-rate-limit → diproksi agar bisa dibatasi per-IP.
+//  - Cek ongkir → lewat proxy internal /api/mengantar/shipping/options (perbandingan semua
+//    gudang). Endpoint Mengantar-nya sendiri mengizinkan CORS, tapi fetch langsung dari browser
+//    mustahil di-rate-limit → diproksi agar bisa dibatasi per-IP.
 // _id alamat terpilih (destination_id) dipakai sebagai tujuan saat cek ongkir.
 
-import {
-  mapCourierEstimates,
-  type RawCourierEstimate,
-  type ShippingCourier as ShippingCourierType,
-} from '@/lib/mengantar-estimate'
+import { type ShippingCourier as ShippingCourierType } from '@/lib/mengantar-estimate'
 
 // Satu hasil alamat Mengantar (field yang dipakai checkout)
 export type MengantarAddress = {
@@ -60,9 +56,6 @@ export function toTitleCase(text: string): string {
 
 // === Cek ongkir (allEstimatePublic) ===
 
-// Proxy internal cek ongkir (origin_id toko diisi di server, sekaligus titik rate limit per-IP)
-const ESTIMATE_URL = '/api/mengantar/shipping/estimate'
-
 // Endpoint perbandingan ongkir multi-gudang (POST — isi keranjang ikut dikirim)
 const OPTIONS_URL = '/api/mengantar/shipping/options'
 
@@ -93,29 +86,3 @@ export async function fetchShippingOptions(
   return { options: json.options ?? [], reason: json.reason, droppedGiftIds: json.droppedGiftIds }
 }
 
-// Cek ongkir SATU gudang (gudang default) — jalur lama, TANPA pemanggil saat ini.
-// Mengembalikan SEMUA kurir (termasuk unsupported) dan TIDAK menerapkan daftar putih J&T.
-// ⚠️ Jangan pakai ini untuk checkout: hasilnya menawarkan kurir yang booking-nya belum kita dukung.
-// Pakai fetchShippingOptions di atas. Bila kelak dipakai lagi, saring dengan isOfferableCourier()
-// dari @/lib/mengantar-estimate.
-export async function fetchShippingEstimate(
-  destinationId: string,
-  weight: number,
-  signal?: AbortSignal,
-): Promise<ShippingCourierType[]> {
-  const params = new URLSearchParams({
-    destination_id: destinationId,
-    weight: String(weight),
-  })
-
-  const res = await fetch(`${ESTIMATE_URL}?${params.toString()}`, { signal })
-  const json = (await res.json().catch(() => ({}))) as {
-    success?: boolean
-    data?: Record<string, RawCourierEstimate>
-    error?: string
-  }
-  // Pakai pesan dari server bila ada (mis. 429 rate limit)
-  if (!res.ok) throw new Error(json.error ?? 'Gagal memuat ongkos kirim.')
-
-  return mapCourierEstimates(json.data)
-}

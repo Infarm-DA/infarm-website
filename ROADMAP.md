@@ -132,7 +132,7 @@ Search alamat + cek ongkir **sudah jalan**, dan ongkir kini memakai **berat riil
 | Pekerjaan | Detail |
 |---|---|
 | **Cache Components (`use cache`/PPR) belum diaktifkan** di `next.config.ts`. Bila nanti diaktifkan, wrapper `unstable_cache` di `cached-reads.ts` perlu dimigrasi ke `use cache` | `CLAUDE.md` → Caching & Revalidasi |
-| `/api/products/list` (full, tanpa cache) masih dipakai OMS & sebagian storefront lama (checkout/ProductCatalog/ReviewForm) — **kandidat migrasi** ke by-ids/paginasi saat katalog membesar | `CLAUDE.md` → Caching & Revalidasi |
+| `/api/products/list` (full, tanpa cache) masih dipakai OMS & sebagian storefront lama (checkout/ProductCatalog) — **kandidat migrasi** ke by-ids/paginasi saat katalog membesar | `CLAUDE.md` → Caching & Revalidasi |
 | Rate limiting masih in-memory per-instance, **belum terpusat lintas-instance Vercel** — kandidat migrasi ke tabel Supabase atau Redis bila traffic/serangan naik | `CLAUDE.md` → Rate Limiting |
 | Perbandingan ongkir antar gudang di-cache in-memory 10 menit (per-instance, keterbatasan yang sama) | [docs/warehouse.md](docs/warehouse.md) |
 | **Thumbnail foto produk terpisah (±400 px) + kompresi di browser saat upload** — kartu katalog/beranda kini mengunduh foto ukuran penuh (±100 KB) untuk kotak 200 px; thumbnail bisa menekan egress Supabase 5–7×. Belum mendesak selama foto tetap kecil dan paket Supabase Pro dipilih sebelum launch. Kompresi client juga menutup risiko body function Vercel 4,5 MB saat banyak foto 2 MB dikirim sebagai base64 dalam satu JSON (UNVERIFIED) | [docs/oms-dashboard.md](docs/oms-dashboard.md) → Foto Produk |
@@ -149,7 +149,6 @@ Search alamat + cek ongkir **sudah jalan**, dan ongkir kini memakai **berat riil
 | `WHATSAPP_CS_LINK` masih placeholder `/404` — ganti ke `https://wa.me/62…` saat siap | [docs/storefront-pages.md](docs/storefront-pages.md) → Floating WhatsApp CS |
 | Empat dropdown filter di halaman Pesanan (Kurir, Status Pembayaran, Urutkan, arah urut) masih `<select>` native → highlight biru OS masih muncul. `WarehouseMultiFilter` bisa jadi acuan polanya | [docs/warehouse.md](docs/warehouse.md) → Gudang di halaman Pesanan |
 | `src/lib/cart.ts` (helper baca keranjang dari Server Component via `cookies()`) **belum dibuat** | `CLAUDE.md` → Sistem Belanja: Guest Checkout |
-| `ReviewForm.tsx` / `ReviewProductCard.tsx` = **dead code** (flow review by invoice lama, tak di-link) | [docs/checkout-flow.md](docs/checkout-flow.md) → Review terverifikasi |
 
 ---
 
@@ -163,9 +162,9 @@ Butuh keputusan pemilik toko sebelum disentuh (semuanya hasil audit, bukan dugaa
 | ~~Nomor invoice mudah ditebak~~ **selesai** — `generateInvoiceNumber()` kini 8 karakter base32 dari `crypto.randomUUID()` (40 bit). **Sisa**: pesanan lama masih bernomor 4 digit, dan `/checkout/success` masih menerbitkan token pembatalan untuk invoice apa pun | `docs/security/` |
 | `/checkout/success` & `/track` belum di-gate verifikasi no. telepon — `/track` kini juga menampilkan isi belanja & nominal (kartu Produk Dipesan), jadi gate-nya lebih berharga daripada sebelumnya | `docs/security/` |
 | `order_items` masih anon-readable di DB live (schema drift dari migration) | `docs/security/` |
-| No. telepon belum divalidasi ulang di server pada `orders/create` | `docs/security/` |
-| ~~`shippingCost <= 0 → 0` (perlu ditinjau)~~ **selesai** — `orders/create` kini mencocokkan ongkir kiriman client dengan daftar tarif Mengantar yang dihitung server sendiri (cache 10 mnt, dihitung ulang saat miss); tak cocok → `409 SHIPPING_MISMATCH`. **Sisa**: bila Mengantar tak bisa dihubungi DAN cache kosong, nilai client tetap diterima dan hanya dicatat ke log — disengaja agar checkout tak mati total saat Mengantar down | `docs/security/` |
-| `mock-db/*` belum diberi `import 'server-only'` | `docs/security/` |
+| ~~No. telepon belum divalidasi ulang di server pada `orders/create`~~ **selesai** — telepon & email wajib dan divalidasi server (audit U9, PR #135) | `docs/security/` |
+| ~~`shippingCost <= 0 → 0` (perlu ditinjau)~~ **selesai** — `orders/create` kini mencocokkan ongkir kiriman client dengan daftar tarif Mengantar yang dihitung server sendiri (cache 10 mnt, dihitung ulang saat miss); tak cocok → `409 SHIPPING_MISMATCH`. **Sisa**: tidak ada — bila Mengantar tak bisa dihubungi DAN cache kosong, pesanan kini ditolak `503` (sebabnya di hulu, bukan pembeli) alih-alih menerima ongkir dari client | `docs/security/` |
+| ~~`mock-db/*` belum diberi `import 'server-only'`~~ **selesai** — seluruh mock-db + 7 modul server lain (audit U13, PR #135) | `docs/security/` |
 | Duplikat React key pada pilihan kurir (`SAPLite` dst) saat multi-gudang: `courier.id` unik per gudang, bukan lintas gudang. Selain warning React, **kedua kartu kurir yang sama menyala bersamaan** dan `find()` mengambil kecocokan pertama. Perbaikan: identitas gabungan `${warehouseId}::${id}` di `ShippingOptions.tsx` (4 titik) | Dilaporkan 2026-08-14, menunggu keputusan |
 
 ---
@@ -212,8 +211,8 @@ Dipindah dari `CLAUDE.md` → "Domain: Ecommerce & OMS". Daftar ini campuran `[x
 - [~] Halaman legal: Kebijakan Privasi & Syarat/Ketentuan — kode LENGKAP (`LegalPageShell`, tautan
       footer, teks persetujuan checkout) tapi **DINONAKTIFKAN** (`LEGAL_PAGES_ENABLED = false` →
       rute balas 404, semua tautan disembunyikan). Kontak masih PLACEHOLDER di `src/lib/data/legal.ts`
-- [ ] Integrasi Xendit (pembayaran) — masih UI/mock
-- [ ] Mengantar: booking kurir & tracking resi otomatis — masih roadmap
+- [x] Pembayaran Xendit (Payment Sessions) & Midtrans (Snap), dipilih env `PAYMENT_PROVIDER`
+- [x] Mengantar: booking kurir setelah bayar, slot jemput harian, sinkron resi & tanggal terima
 
 ### OMS (Back Office)
 - [x] Login OMS (`/oms/login`) — verifikasi ke tabel `admin_users` (scrypt) + cookie sesi httpOnly

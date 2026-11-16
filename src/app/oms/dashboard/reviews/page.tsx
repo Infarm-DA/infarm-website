@@ -11,6 +11,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { Star, MessageSquare, Clock4, Plus, Trash2 } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import { formatDateTime } from '@/lib/format'
 
 // === Tipe Data ===
 
@@ -43,13 +44,6 @@ const MEDIA_FILTERS: { label: string; value: MediaFilter }[] = [
 
 // === Helper ===
 
-function formatDateTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const tgl = new Intl.DateTimeFormat('id-ID', { day: '2-digit', month: 'short', year: 'numeric' }).format(d)
-  const jam = new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', hour12: false }).format(d)
-  return `${tgl}, ${jam}`
-}
 
 export default function ReviewsPage() {
   // === State ===
@@ -382,7 +376,7 @@ export default function ReviewsPage() {
                         </div>
                       </td>
                       {/* Tanggal */}
-                      <td className="px-5 py-4 whitespace-nowrap text-xs text-gray-500">{formatDateTime(review.date)}</td>
+                      <td className="px-5 py-4 whitespace-nowrap text-xs text-gray-500">{formatDateTime(review.date, review.date)}</td>
                       {/* Aksi */}
                       <td className="px-5 py-4">
                         <div className="flex flex-col gap-2.5">

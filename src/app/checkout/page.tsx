@@ -66,7 +66,7 @@ import {
   clearCheckoutAttemptKey,
   isDefinitiveOrderResponse,
 } from '@/lib/checkout-attempt'
-import type { CheckoutItem } from '@/lib/data/dummy-checkout'
+import type { CheckoutItem } from '@/types/checkout'
 
 // Produk untuk kebutuhan halaman ini: Product + berat (gram) dari OMS. Produk dummy tak punya
 // berat → undefined, dan lib/shipping-weight memakai berat cadangan untuk item seperti itu.

@@ -187,18 +187,6 @@ export function setCheckoutPromo(snapshot: CheckoutPromoSnapshot): void {
   writeCookie(CHECKOUT_PROMO_COOKIE_NAME, snapshot)
 }
 
-// Membaca snapshot promo checkout. null bila belum ada.
-export function getCheckoutPromo(): CheckoutPromoSnapshot | null {
-  if (typeof document === 'undefined') return null
-  const raw = readRawCookie(CHECKOUT_PROMO_COOKIE_NAME)
-  if (!raw) return null
-  try {
-    const bytes = Uint8Array.from(atob(raw), (c) => c.charCodeAt(0))
-    return JSON.parse(new TextDecoder().decode(bytes)) as CheckoutPromoSnapshot
-  } catch {
-    return null
-  }
-}
 
 // Store useSyncExternalStore untuk item checkout (dibaca reaktif di halaman /checkout)
 let checkoutSnapshotCache: CartItem[] | null = null

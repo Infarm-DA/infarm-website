@@ -24,11 +24,10 @@ Lapisan data inti **sudah memakai Supabase** (PostgreSQL):
 > Supabase untuk berjalan di lokal (lihat bagian Environment Variables). Tanpa itu muncul
 > error `supabaseUrl is required.` / `Module not found: @supabase/ssr`.
 
-Integrasi **Mengantar (logistik)** **sudah terpasang sebagian**: pencarian alamat tujuan dan
-**cek ongkir otomatis** di halaman checkout sudah jalan (detail: [docs/checkout-flow.md](docs/checkout-flow.md)
-→ "Mengantar (Logistik)").
-Tracking/booking resi masih roadmap. Integrasi **Xendit (pembayaran)** **belum diimplementasi** —
-masih roadmap; bagian Xendit di bawah adalah **target arsitektur**, bukan kondisi sekarang.
+Integrasi **Mengantar (logistik)** terpasang: pencarian alamat, cek ongkir multi-gudang, booking
+kurir setelah bayar, slot penjemputan harian, dan sinkron resi/tanggal terima (detail:
+[docs/checkout-flow.md](docs/checkout-flow.md) → "Mengantar (Logistik)"). Pembayaran **Xendit dan
+Midtrans** terpasang, dipilih env `PAYMENT_PROVIDER` (lihat "Integrasi yang sudah terpasang").
 Tandai jelas mana yang sudah ada vs masih rencana saat menulis kode.
 
 > Catatan penamaan: folder `src/lib/mock-db/` namanya warisan dari fase mock file-based,
@@ -186,8 +185,8 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
   (`lib/midtrans/reconcile.ts`): yang sudah Settlement ditandai Lunas lewat `handlePaid`, bukan
   dibatalkan; status tak terbaca → dilewati, dicoba besok. Alasannya INV-20261021-S6W6VGX9: Settlement
   di Midtrans, PENDING di DB karena notifikasinya tak pernah terkirim (dashboard tak bisa mengirim ulang).
-- **Logistik / Pengiriman**: Mengantar — **search alamat + cek ongkir di checkout sudah jalan**
-  (client-side via `src/lib/mengantar.ts`). Tracking/booking kurir masih roadmap.
+- **Logistik / Pengiriman**: Mengantar — search alamat + cek ongkir (proxy server, `src/lib/mengantar.ts`
+  di klien), booking kurir setelah bayar (`lib/shipment-booking.ts`), slot jemput harian, sinkron resi.
 - **Analytics**: Google Analytics 4 via `@next/third-parties` — dipasang lewat
   `<GoogleAnalyticsGate>` (`src/components/analytics/`) di `src/app/layout.tsx`: render kondisional
   bila `NEXT_PUBLIC_GA_ID` terisi, dan di-gate agar TIDAK aktif di area `/oms` (tak melacak admin).
@@ -343,12 +342,13 @@ src/
 │   ├── order-cancellation/       # OrderCancellationView (client)
 │   ├── pesanan-saya/             # OrdersView (daftar + tab), OrderCard, CancelOrderSheet, ReviewSheet, HoneypotField
 │   ├── track/                    # Komponen pelacakan (TrackSearchForm, ShippingStepper,
-│   │                             #   TrackingTimeline, OrderItemsCard = kartu produk dipesan)
+│   │                             #   OrderItemsCard = kartu produk dipesan)
 │   ├── oms/                      # Sidebar (mendukung sub-menu), header, ComboForm,
 │   │                             #   PromotionForm, GudangTabs (sub-nav area Gudang),
 │   │                             #   WarehouseStockFields (input stok awal — HANYA form Tambah Produk),
 │   │                             #   RevenueChart (stacked bar pendapatan + tampilan tabel),
 │   │                             #   DashboardPeriodFilter (toggle periode dashboard)
+│   │                             #   pengaturan/ (satu berkas per seksi halaman Pengaturan + SettingCard)
 │   │                             #   (SalesChart DIHAPUS — datanya dummy)
 │   └── ui/                       # UI generik: AppBar (menu+logo+HeaderSearch tengah+cart/profil),
 │                                 #   MenuDrawer (drawer kiri: nav+kategori), ProfileIconLink
@@ -388,7 +388,7 @@ src/
 │   ├── mengantar.ts              # Client: search alamat (via proxy) + cek ongkir (fetch langsung)
 │   ├── order-token.ts            # Token HMAC tautan pembatalan: exp 7 hari + nonce (server-only)
 │   ├── server-secret.ts          # SATU pintu secret HMAC dari env; production fail-fast bila kosong
-│   ├── supabase/                 # Client Supabase: server.ts (admin/SSR) + browser.ts
+│   ├── supabase/                 # Client Supabase: server.ts (admin/SSR/publik); tanpa client browser
 │   ├── mock-db/                  # Akses data Supabase: products, orders, reviews, combos, promotions,
 │   │                             #   admins, variants, settings (store_settings key-value),
 │   │                             #   warehouses (gudang + stok per gudang),
@@ -426,7 +426,7 @@ src/
 #   tampilDiToko()/bisaDibeliSatuan() di src/lib/khusus-paket.ts; jangan menulis `!p.archived` baru di
 #   storefront. Rincian di docs/produk-paket.md.
 # public/images/email/: aset gambar email (mis. logo-infarm.png) — lihat README di folder tsb
-# public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (CategoryGrid resolve fs)
+# public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (daftar CATEGORY_IMAGES di src/lib/home-images.ts)
 # public/images/icons/{cart,user}.png: ikon UI header (512px, PUTIH, transparan — latar header hijau)
 # public/images/couriers/<kode-kurir>.png: logo kurir di checkout (mis. jt.png). Nama file = kode
 #   kurir dari respons Mengantar huruf kecil; peta di src/lib/courier-logo.ts. BERWARNA (kotaknya
@@ -436,13 +436,13 @@ src/
 #   lingkaran latar #E8F5E0 terang; nama file = slug judul, lihat ValuePropositionBanner)
 # public/images/banners/: banner beranda (1080×400, dipakai StoreBanner di bawah Kategori Produk)
 # public/images/hero-background(.webp) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
-#   (desktop landscape 16:9 / mobile portrait 9:16; HeroSection resolve fs, fallback ke desktop)
+#   (desktop landscape 16:9 / mobile portrait 9:16; daftar HERO_IMAGES di src/lib/home-images.ts,
+#   mobile kosong → desktop; foto baru WAJIB didaftarkan, dijaga tests/unit/home-images.test.ts)
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)
 ```
 
-> Folder berikut **belum ada** dan baru dibuat saat integrasi terkait dikerjakan:
-> `src/lib/xendit/`, `src/app/api/webhooks/`, `src/lib/cart.ts`, `src/lib/fetcher.ts`.
-> (`src/proxy.ts` **sudah ada** — guard auth OMS.)
+> Folder berikut **belum ada**: `src/lib/cart.ts`, `src/lib/fetcher.ts`. (`src/lib/xendit/`,
+> `src/lib/midtrans/`, `src/app/api/webhooks/`, dan `src/proxy.ts` sudah ada.)
 > Catatan: logika Mengantar memakai **file** `src/lib/mengantar.ts` (bukan folder `src/lib/mengantar/`).
 
 ---
@@ -508,7 +508,7 @@ Tulis komentar untuk memudahkan maintenance. Ikuti aturan berikut:
 - **Katalog `/products` kini PURE produk OMS** (Supabase) — dummy TIDAK lagi digabung di katalog
   maupun section "Produk Terlaris" homepage.
 - `src/lib/data/dummy-*.ts` masih dipakai sebagai: **fallback** detail produk
-  (`dummy-product-details`, bila id bukan produk OMS), fallback ringkasan checkout, dan sebagai
+  (`dummy-product-details`, bila id bukan produk OMS) dan sebagai
   peta pelengkap saat me-resolve item cookie di keranjang/checkout (produk OMS didahulukan;
   yang diarsipkan dibuang).
 
@@ -598,12 +598,29 @@ WAJIB ikut. Nilai yang keliru membuat seluruh aplikasi lambat tanpa satu pun gal
 
 Paket Hobby hanya boleh SATU region. Cron di berkas yang sama ikut berjalan di region ini.
 
+### Jadwal cron (`vercel.json` → `crons`)
+
+Vercel Cron memanggil `GET` dengan header `Authorization: Bearer $CRON_SECRET` dan **hanya di deployment
+produksi** (preview tak pernah menjalankannya). Jadwal ditulis dalam **UTC**. Kalau toko pindah dari
+Vercel, ketiganya wajib dibuat ulang di penjadwal pengganti (cron VPS, GitHub Actions, dll.) dengan
+header yang sama — tanpa itu stok pesanan tak dibayar tak pernah kembali dan slot jemput tak terbuat.
+
+| Path | Jadwal (UTC) | WIB | Tugas |
+|---|---|---|---|
+| `/api/cron/mengantar-pickup` | `0 23 * * 0-5` | 06.00 Senin–Sabtu | Buat slot penjemputan Mengantar hari itu, satu per alamat jemput |
+| `/api/cron/expire-orders` | `0 * * * *` | tiap jam, menit ke-00 | Tutup pesanan lewat tenggat bayar + kembalikan stok; rapikan status bayar pesanan batal; ulangi stok yang gagal kembali. Midtrans dibaca statusnya dulu |
+| `/api/cron/sync-delivered` | `0 2 * * *` | 09.00 tiap hari | Tanya kurir paket mana yang sudah sampai → isi `orders.delivered_at` (hak ulasan 14 hari) |
+
+`expire-orders` dan `sync-delivered` menerima `?dryRun=1` (laporan saja, tanpa menulis) — aman untuk
+memeriksa penjadwal baru. `mengantar-pickup` TIDAK punya dry run dan membuat slot sungguhan.
+
 ---
 
 ## Supabase (sudah terpasang)
 
 - **Client**: server `src/lib/supabase/server.ts` (`createClient` anon/SSR + `createAdminClient`
-  service_role); browser `src/lib/supabase/browser.ts`
+  service_role, `createPublicClient` anon untuk baca publik). Client browser (`browser.ts`) DIHAPUS
+  16 Nov 2026 karena tak pernah dipakai — semua akses data lewat API Route
 - **Row Level Security (RLS) wajib aktif** di semua tabel. Tabel `orders` (berisi data pribadi)
   dikunci dari publik → semua baca/tulis lewat server (`createAdminClient`)
 - **Skema** dikelola lewat **migration file** di `supabase/migrations/` (sumber kebenaran).
@@ -811,8 +828,8 @@ Detail lengkap: [docs/warehouse.md](docs/warehouse.md)
 
 **Pendapatan WAJIB tetap dipecah per status pembayaran** (Lunas / Pending / Dibatalkan) selama Xendit
 belum terpasang — order baru selalu `PENDING` padahal stok sudah dipotong, jadi satu angka gabungan
-menyesatkan. **Ambang "stok menipis" bukan konstanta**: baca `getLowStockThreshold()` (server) atau
-`GET /api/settings/low-stock-threshold` (client). Notifikasi header dihitung real-time (tanpa tabel
+menyesatkan. **Ambang "stok menipis" bukan konstanta**: persen per gudang dari stok terakhir diisi — baca
+`getLowStockPercent()` / `readLowStockCells()` (server) atau `GET /api/settings/low-stock-percent` (client). Notifikasi header dihitung real-time (tanpa tabel
 `notifications`) dan memakai polling, bukan Supabase Realtime.
 Detail lengkap: [docs/oms-dashboard.md](docs/oms-dashboard.md)
 
@@ -1048,6 +1065,11 @@ MIDTRANS_IS_PRODUCTION           # server-only, OPSIONAL. 'true' = host producti
                                  # ⚠️ Lingkungan TIDAK ditebak dari awalan kunci: akun Midtrans baru memakai
                                  # kunci sandbox tanpa `SB-` (`Mid-server-…`) — menebaknya membuat kunci
                                  # sandbox terkirim ke host production → 401 (terukur 2026-10-21).
+APP_ENV                          # server-only, OPSIONAL — HANYA untuk hosting di LUAR Vercel (VPS,
+                                 # Docker). 'production' | 'preview' | 'development'. Di Vercel diabaikan
+                                 # (VERCEL_ENV menang). Kosong di luar Vercel = 'development': panggilan
+                                 # tulis berbayar ke host/kunci PRODUKSI ditolak. WAJIB 'production' bila
+                                 # toko kelak di-host sendiri. Dibaca HANYA oleh src/lib/deployment-env.ts.
 MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
                                  # keputusan 2026-10-21 (QRIS, e-wallet, kartu, VA):
                                  #   other_qris,gopay,shopeepay,credit_card,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
@@ -1056,7 +1078,7 @@ MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments
                                  # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
                                  #   https://shop.infarm.co.id/api/webhooks/midtrans
-                                 # Deployment PREVIEW (VERCEL_ENV=preview, kunci sandbox) mengirim header
+                                 # Deployment PREVIEW (deploymentEnv()=preview, kunci sandbox) mengirim header
                                  # X-Override-Notification = <preview>/api/webhooks/midtrans per transaksi
                                  # (lib/midtrans/snap.ts previewNotificationUrl), jadi notifikasi pesanan
                                  # preview masuk ke preview itu sendiri, bukan ke production. Preview
@@ -1136,8 +1158,9 @@ dan paket nyata yang akan dijemput kurir.
 ### Tiga lapis penegaknya (jangan dilemahkan tanpa diminta)
 
 1. **Penjaga lingkungan** — `mengantarWriteHost()` di `src/lib/mengantar-host.ts`. Host PRODUKSI
-   Mengantar hanya boleh ditulis dari deployment produksi (`NODE_ENV=production` dan bukan preview
-   Vercel). SETIAP titik `POST /order` / `POST /time` **wajib** lewat fungsi ini; membaca
+   Mengantar hanya boleh ditulis dari deployment produksi (`isProductionDeployment()` di
+   `src/lib/deployment-env.ts`: `NODE_ENV=production` DAN `VERCEL_ENV=production`, atau di luar
+   Vercel `APP_ENV=production`). Penjaga Xendit & Midtrans memakai fungsi yang sama. SETIAP titik `POST /order` / `POST /time` **wajib** lewat fungsi ini; membaca
    `MENGANTAR_BASE_URL` langsung untuk panggilan tulis = memutar balik penjaganya.
    **Sengaja tanpa jalan pintas** — tuas "izinkan sekali ini" selalu berakhir menyala di tempat
    yang salah. Mau menguji booking? Sandbox di lokal, atau di deployment produksi sungguhan.
@@ -1150,11 +1173,13 @@ dan paket nyata yang akan dijemput kurir.
    produksi HANYA di environment variable Vercel, tidak pernah di `.env.local`. Ini lapisan
    terkuat: tanpa kredensial produksi di lokal, tak ada cara menghabiskan uang sungguhan dari sini.
 
-**Lubang yang masih terbuka & sengaja dibiarkan:** `npm run build && npm run start` di mesin lokal
-ber-`NODE_ENV=production` tanpa `VERCEL_ENV`, jadi lapis 1 mengizinkannya menulis ke host produksi.
-Mengetatkannya sampai mewajibkan `VERCEL_ENV=production` akan membuat booking **gagal senyap** bila
-app kelak di-host sendiri (VPS) — pembeli sudah bayar tapi resi tak pernah terbit, jauh lebih buruk.
-Lubang ini ditutup oleh lapis 3, bukan oleh kode.
+**Lubang `next start` lokal sudah DITUTUP (16 Nov 2026).** Dulu `npm run build && npm run start` di
+laptop (NODE_ENV production, tanpa VERCEL_ENV) dianggap produksi dan boleh menulis ke host produksi.
+Sekarang bawaannya MENOLAK: di luar Vercel sebuah mesin hanya dianggap produksi bila operatornya
+menulis `APP_ENV=production`. Di Vercel, `VERCEL_ENV` selalu menang — `APP_ENV=production` yang ikut
+terwariskan ke preview tak mengubahnya jadi produksi. Kekhawatiran lama ("booking gagal senyap di
+VPS") tak terjadi: produksi VPS yang lupa `APP_ENV` mendapat booking `FAILED` beserta alasannya di
+OMS dan penerbitan tagihan yang menolak dengan pesan jelas. Lapis 3 tetap berlaku.
 
 ---
 
