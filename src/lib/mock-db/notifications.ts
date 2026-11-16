@@ -42,6 +42,7 @@ import {
 import { readLowStockCells } from '@/lib/mock-db/low-stock'
 import { readPaketItems } from '@/lib/mock-db/paket'
 import { deriveBundleStockPerWarehouse, paketItemKey } from '@/lib/paket'
+import { formatRupiah } from '@/lib/format'
 
 export type NotificationType = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
 
@@ -74,11 +75,6 @@ export type NotificationPage = {
 // ribuan baris ke memori hanya untuk ditampilkan 10 teratas.
 const SOURCE_LIMIT = 200
 
-// Rupiah tanpa Intl: fungsi ini jalan di server dan hasilnya masuk ke pesan notifikasi,
-// jadi tak boleh bergantung pada locale mesin yang menjalankannya.
-function rupiah(value: number): string {
-  return `Rp${Math.round(value).toLocaleString('id-ID')}`
-}
 
 // Sumber "pesanan baru yang menunggu diproses" DIHAPUS 23 Sep 2026 (lihat catatan di atas).
 // Jangan dihidupkan lagi tanpa keputusan pemilik: satu-satunya fungsinya adalah mengubur
@@ -266,7 +262,7 @@ function buildIssueNotifications(issues: OrderIssue[], maskBuyerNames: boolean):
       id: `issue:${it.kind}:${it.invoice}`,
       type: 'pesanan_bermasalah' as const,
       title: `${meta.label}: ${it.invoice}`,
-      message: `${customer} — ${rupiah(it.total)}`,
+      message: `${customer} — ${formatRupiah(it.total)}`,
       href: meta.href,
       createdAt: it.since,
       unread: false, // diisi pemanggil setelah lastSeen diketahui

@@ -52,6 +52,7 @@ import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import NumberedPagination from '@/components/oms/NumberedPagination'
 import type { ProductCategory, StoredProduct } from '@/types/product'
 import { DEFAULT_LOW_STOCK_PERCENT, type LowStockCell } from '@/lib/low-stock'
+import { formatRupiah } from '@/lib/format'
 
 // === Tipe Data ===
 
@@ -164,14 +165,6 @@ function mapStored(p: StoredProduct): Product {
   }
 }
 
-// Format angka ke Rupiah
-function formatRupiah(value: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0,
-  }).format(value)
-}
 
 // Wrapper: useSearchParams (dipakai ProductsContent) WAJIB dibungkus <Suspense>, kalau tidak
 // build Next.js gagal. Pola sama dengan halaman Pesanan.
