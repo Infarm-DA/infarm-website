@@ -40,7 +40,11 @@ sistem tetap jalan tanpanya, hanya jatuh ke gudang default):
   - `orders.warehouse_id` (nullable) — gudang pemenuh; NULL untuk pesanan sebelum migration.
   - RLS aktif TANPA policy publik di kedua tabel (origin_id & stok per gudang = data operasional).
 - **Kolom stok lama TETAP ADA & tidak boleh dihapus**: `products.stock` dan `product_variants.stok`.
-  Statusnya kini **fallback**, bukan sumber kebenaran. Semua jalur baca/tulis punya penanganan bila
+  Statusnya kini **turunan/fallback**, bukan sumber kebenaran — ditandai lewat komentar kolom di
+  database (migration `20261116120000_kolom_stok_lama_turunan`, fase 3a audit DB) dan dijaga
+  `tests/unit/stock-read-guard.test.ts`: di luar `mock-db/products.ts`/`variants.ts`, tak ada select
+  yang boleh memilih `stock`/`stok`/`*` dari tabel produk, dan tabel `product_stock_per_warehouse`
+  hanya disentuh modul terdaftar. Semua jalur baca/tulis punya penanganan bila
   tabel gudang belum di-apply (kode `PGRST205`/`PGRST204`/`42P01`/`42703` → anggap belum ada).
 - **SATU pintu akses: `src/lib/warehouse.ts`** (server-only). Komponen/route **JANGAN** membaca
   setting mode, `*MENGANTAR_ORIGIN_ID`, atau kolom stok mentah sendiri:
