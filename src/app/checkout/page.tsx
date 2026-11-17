@@ -46,7 +46,6 @@ import {
 } from '@/lib/cart-client'
 import {
   priceLineKey,
-  priceChangedMessage,
   repriceLinesFromFreshProducts,
   PRICE_CHANGED_SINCE_CART_MESSAGE,
   type PriceChangedItem,
@@ -67,6 +66,12 @@ import {
   isDefinitiveOrderResponse,
 } from '@/lib/checkout-attempt'
 import type { CheckoutItem } from '@/types/checkout'
+import {
+  applyChangedPrices,
+  buildOrderPayload,
+  interpretOrderCreateResponse,
+  type OrderCreateResponse,
+} from '@/lib/checkout-submit'
 
 // Produk untuk kebutuhan halaman ini: Product + berat (gram) dari OMS. Produk dummy tak punya
 // berat → undefined, dan lib/shipping-weight memakai berat cadangan untuk item seperti itu.
@@ -733,87 +738,28 @@ export default function CheckoutPage() {
     // Pembeli sudah melihat ongkir baru dan memutuskan bayar → pesannya selesai tugas.
     setShippingNotice(null)
     setPromoNotice(null)
-    // Total baru yang SUDAH dilihat pembeli di pesan PRICE_CHANGED. Dikirim sebagai `acceptedTotal`:
-    // server menerimanya bila sama persis dengan total resminya, jadi pembeli paling banyak sekali
-    // melihat pesan ini — tak pernah tertahan berulang karena selisih hitung kecil di sisi klien.
+    // Total baru yang SUDAH dilihat pembeli di pesan PRICE_CHANGED (lihat buildOrderPayload).
     const acceptedTotal = priceNotice?.newTotal ?? null
     setPriceNotice(null)
 
     try {
       // Isi permintaan TANPA kunci idempotensi — kuncinya diturunkan dari isi ini (audit U3).
-      const payload = {
-        // Nilai sudah divalidasi (telepon = angka bersih 08xx, email sudah huruf kecil)
-        customerName: address.recipientName.trim(),
-        customerPhone: address.phone,
-        // Disimpan ke orders.email. Inilah kunci yang dipakai pembeli untuk melacak pesanannya
-        // di /track-order, jadi ia harus tersimpan persis seperti yang divalidasi di form —
-        // jangan diubah bentuknya lagi di sini.
-        customerEmail: address.email,
-        items: orderItems.map((item) => ({
-          productId: item.id,
-          name: item.name,
-          quantity: item.quantity,
-          // Tak pernah ditagihkan — harga otoritatif diambil dari DB/varian (K-3). Hanya
-          // dibandingkan: bila berbeda, server menolak 409 PRICE_CHANGED (lib/price-change.ts).
-          price: item.price,
-          variantId: item.variantId, // server pakai untuk harga & stok varian (Tahap 4)
-          // Penanda paket. Server memakainya untuk MENCARI harga combo di DB lalu mengalokasikan
-          // ulang sendiri — bukan untuk mempercayai harga di `price` (SEC-033).
-          comboId: item.comboId,
-        })),
-        // Promo yang DITAMPILKAN ke pembeli. Bila salah satunya kuotanya habis, server menolak
-        // (409 PROMO_QUOTA_EXHAUSTED) alih-alih menagih lebih mahal diam-diam — lib/promo-quota.ts
+      // Penanda analitik dibaca SEKARANG, bukan saat halaman dibuka (lihat CheckoutAnalyticsIds).
+      const payload = buildOrderPayload({
+        address,
+        orderItems,
         expectedPromoIds: promos.filter((p) => isPromoEligible(p, subtotal, promoNowMs)).map((p) => p.id),
-        // Total yang DILIHAT pembeli. Server menghitung ulang dari harga DB + ongkir + diskon dan
-        // menolak (409 PRICE_CHANGED) bila hasilnya berbeda — bukan menagih angka lain diam-diam.
-        totalAmount: total,
-        ...(acceptedTotal !== null ? { acceptedTotal } : {}),
-        shippingCost: selectedCourier.price,
-        // service = JENIS LAYANAN, bukan estimasi tiba. Dulu diisi estimatedDate sehingga
-        // kolom jenis_layanan di OMS berisi "2-4 hari" — menyesatkan. Nilai final ditulis ulang
-        // oleh booking kurir dengan SERVICE_CODE dari Mengantar (mis. 'REG'); ini hanya nilai
-        // awal sebelum pembayaran sukses.
-        logistics: { courier: selectedCourier.name, service: 'Reguler' },
-        // Gudang asal tarif yang dipilih buyer + berat yang dipakai saat cek ongkir.
-        // Server memverifikasi ulang gudang ini (aktif & stok cukup) dan, bila gagal, jatuh ke
-        // opsi termurah berikutnya dari perbandingan ongkir yang masih tersimpan di server.
-        warehouseId: selectedCourier.warehouseId,
-        // Kode kurir ('JT', 'spx'): server mencocokkannya dengan tarif sah, lalu dipakai saat booking.
-        courierId: selectedCourier.id,
-        weight: shippingWeight,
-        // client_id GA4 dari cookie `_ga`. Dititipkan ke pesanan supaya webhook Xendit bisa
-        // mengirim event `purchase` atas nama pembeli ini — event itu TAK BISA dikirim dari
-        // browser, karena pembayaran VA/QRIS sering lunas berjam-jam kemudian tanpa pembeli
-        // pernah kembali ke halaman sukses.
-        //
-        // Dibaca DI SINI, bukan saat halaman mount: cookie `_ga` baru ditulis setelah skrip GA4
-        // selesai dimuat, dan pembeli yang langsung mendarat di checkout bisa saja menekan bayar
-        // sebelum itu. `undefined` (GA diblokir / mode privat) otomatis hilang dari JSON.
-        gaClientId: readGaClientId(),
-        // session_id GA4 dari cookie `_ga_<measurement-id>`. Tanpa ini, `purchase` yang dikirim
-        // webhook tak punya sesi untuk ditempeli, dan SELURUH pendapatan mendarat di baris
-        // "Unassigned" laporan Akuisisi traffic — kanal asal pembeli jadi tak bisa diketahui.
-        // Terukur di produksi 24 Sep 2026 sebelum perbaikan ini.
-        //
-        // Dibaca di titik yang sama dengan client_id, dan dengan alasan yang sama: cookie GA4
-        // baru ada setelah skripnya selesai dimuat.
-        gaSessionId: readGaSessionId(),
-        // Penanda Meta Pixel dari cookie `_fbp` (browser) & `_fbc` (klik iklan), alasan dan
-        // waktu pembacaan sama dengan GA4: webhook mengirim `Purchase` ke Meta atas nama
-        // browser ini lewat Conversions API. `undefined` otomatis hilang dari JSON.
-        metaFbp: readMetaFbp(),
-        metaFbc: readMetaFbc(),
-        // Alamat terstruktur dari form + hasil search Mengantar
-        address: {
-          shippingAddress: address.street,
-          provinsi: address.provinceName,
-          kota: address.cityName,
-          kecamatan: address.districtName,
-          kelurahan: address.subdistrictName,
-          kodepos: address.postalCode,
-          destinationId: address.destination_id,
+        total,
+        acceptedTotal,
+        courier: selectedCourier,
+        shippingWeight,
+        analytics: {
+          gaClientId: readGaClientId(),
+          gaSessionId: readGaSessionId(),
+          metaFbp: readMetaFbp(),
+          metaFbc: readMetaFbc(),
         },
-      }
+      })
       const payloadJson = JSON.stringify(payload)
       // Kunci yang sama dipakai lagi hanya bila isinya sama DAN percobaan sebelumnya tak mendapat
       // jawaban pasti (koneksi putus / 5xx): server lalu menjawab invoice yang sama alih-alih
@@ -825,23 +771,18 @@ export default function CheckoutPage() {
         body: JSON.stringify({ ...payload, idempotencyKey }),
       })
 
-      const data = (await res.json().catch(() => ({}))) as {
-        invoice?: string
-        error?: string
-        code?: string
-        items?: PriceChangedItem[]
-        newTotal?: number
-        replayed?: boolean // true = pesanan ini sudah dibuat percobaan sebelumnya (kunci idempotensi)
-      }
+      const data = (await res.json().catch(() => ({}))) as OrderCreateResponse
 
       // Jawaban PASTI (berhasil, atau ditolak 4xx) → kunci dibuang. Tak pasti (5xx, sedang diproses)
       // → kunci disimpan, supaya tekanan berikutnya mendapat pesanan yang sama, bukan pesanan kedua.
       if (isDefinitiveOrderResponse(res.status, data.code)) clearCheckoutAttemptKey()
+      // Arti jawaban server ditetapkan lib/checkout-submit.ts; di sini hanya efeknya.
+      const hasil = interpretOrderCreateResponse(res.status, res.ok, data)
 
       // Percobaan sebelumnya (atau klik kembar) masih diproses server. Tombol bayar diaktifkan lagi:
       // menekannya lagi aman — kuncinya sama, jadi server menjawab invoice yang sama.
-      if (res.status === 409 && data.code === 'ORDER_IN_PROGRESS') {
-        setToast(data.error ?? 'Pesanan Anda sedang diproses. Tunggu beberapa detik lalu tekan Bayar lagi.')
+      if (hasil.kind === 'in-progress') {
+        setToast(hasil.message)
         setIsPaying(false)
         return
       }
@@ -850,22 +791,9 @@ export default function CheckoutPage() {
       // checkout supaya ringkasan & total di layar memakai harga baru, muat ulang produk & promo
       // SEGAR, lalu tampilkan pesan menetap. TIDAK diarahkan ke pembayaran: pembeli menekan bayar
       // lagi setelah melihat angka barunya.
-      if (res.status === 409 && data.code === 'PRICE_CHANGED') {
-        const changed = Array.isArray(data.items) ? data.items : []
-        if (changed.length > 0) {
-          const hargaBaru = new Map(changed.map((it) => [priceLineKey(it), it.newPrice]))
-          setCheckoutItems(
-            getCheckoutItems().map((ci) => {
-              const baru = hargaBaru.get(priceLineKey(ci))
-              return baru === undefined ? ci : { ...ci, price: baru }
-            }),
-          )
-        }
-        setPriceNotice({
-          message: data.error ?? priceChangedMessage(changed.length > 0),
-          items: changed,
-          newTotal: typeof data.newTotal === 'number' ? data.newTotal : null,
-        })
+      if (hasil.kind === 'price-changed') {
+        if (hasil.items.length > 0) setCheckoutItems(applyChangedPrices(getCheckoutItems(), hasil.items))
+        setPriceNotice({ message: hasil.message, items: hasil.items, newTotal: hasil.newTotal })
         setProductsReloadKey((n) => n + 1)
         setPromoReloadKey((n) => n + 1)
         setIsPaying(false)
@@ -875,8 +803,8 @@ export default function CheckoutPage() {
       // Ongkir yang dikirim tak lagi berlaku untuk gudang yang sanggup memenuhi pesanan → muat
       // ulang tarif dan tampilkan pesan menetap di kartu pengiriman (bukan toast). Pilihan kurir
       // dikosongkan supaya tombol bayar terkunci sampai tarif baru tiba dan terpilih otomatis.
-      if (res.status === 409 && (data.code === 'SHIPPING_CHANGED' || data.code === 'SHIPPING_MISMATCH')) {
-        setShippingNotice({ reason: data.code, previousPrice: selectedCourier.price })
+      if (hasil.kind === 'shipping-changed') {
+        setShippingNotice({ reason: hasil.reason, previousPrice: selectedCourier.price })
         setSelectedCourier(null)
         setShippingRefreshKey((n) => n + 1)
         setIsPaying(false)
@@ -885,8 +813,8 @@ export default function CheckoutPage() {
 
       // Kuota promo yang ditampilkan ke pembeli sudah habis → muat ulang promo (total berubah) dan
       // tampilkan pesan menetap. Pembeli menekan bayar lagi bila setuju dengan total barunya.
-      if (res.status === 409 && data.code === 'PROMO_QUOTA_EXHAUSTED') {
-        setPromoNotice(data.error ?? 'Kuota promo sudah habis, total pembayaranmu berubah.')
+      if (hasil.kind === 'promo-quota') {
+        setPromoNotice(hasil.message)
         setPromoReloadKey((n) => n + 1)
         setIsPaying(false)
         return
@@ -894,19 +822,20 @@ export default function CheckoutPage() {
 
       // Domain email terbukti tak bisa menerima surat (lib/email-domain.ts) → arahkan pembeli
       // langsung ke field email, bukan sekadar toast yang mudah terlewat.
-      if (res.status === 422 && data.code === 'EMAIL_DOMAIN_NOT_FOUND') {
-        setToast(data.error ?? 'Domain email tidak ditemukan. Periksa kembali penulisan email Anda.')
+      if (hasil.kind === 'email-domain') {
+        setToast(hasil.message)
         addressFormRef.current?.focusEmail()
         setIsPaying(false)
         return
       }
 
-      if (!res.ok || !data.invoice) {
+      if (hasil.kind === 'failed') {
         // Mis. stok tidak cukup (409) → tampilkan pesan dari server
-        setToast(data.error ?? 'Gagal memproses pesanan. Silakan coba lagi.')
+        setToast(hasil.message)
         setIsPaying(false)
         return
       }
+      const invoice = hasil.invoice
 
       // Pesanan SUDAH tersimpan → draf isian tak lagi punya alasan untuk ada.
       //
@@ -928,7 +857,7 @@ export default function CheckoutPage() {
       setGuestPhone(address.phone)
       setGuestEmail(address.email)
       // Pesanan yang dijawab ulang (replayed) sudah dihitung saat dibuat — jangan dihitung dua kali.
-      if (!data.replayed) incrementActiveOrderCount()
+      if (!hasil.replayed) incrementActiveOrderCount()
 
       // Terbitkan tagihan Xendit lalu bawa pembeli ke halaman pembayarannya.
       //
@@ -946,7 +875,7 @@ export default function CheckoutPage() {
         payRes = await fetch('/api/payments/invoice', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ invoice: data.invoice }),
+          body: JSON.stringify({ invoice }),
         })
         payData = (await payRes.json().catch(() => ({}))) as typeof payData
       } catch (e) {
@@ -974,7 +903,7 @@ export default function CheckoutPage() {
         // "kembali" mendarat di halaman lacak: status pesanannya terbaca di sana, lengkap dengan
         // tombol "Bayar Sekarang" untuk membuka lagi halaman pembayaran.
         // Checkout sendiri tetap tak bisa dikunjungi lagi — keranjangnya memang sudah dikosongkan.
-        const statusUrl = `/track?order=${encodeURIComponent(data.invoice)}`
+        const statusUrl = `/track?order=${encodeURIComponent(invoice)}`
         try {
           window.history.replaceState(null, '', statusUrl)
         } catch {
@@ -996,7 +925,7 @@ export default function CheckoutPage() {
       // isi dan ia melihat keadaan kosong yang membingungkan padahal pesanannya sudah tersimpan.
       console.error('[checkout] gagal menerbitkan tagihan:', payData.error ?? payRes?.status ?? 'jaringan')
       router.replace(
-        `/checkout/success?invoice=${encodeURIComponent(data.invoice)}&pay_error=1`,
+        `/checkout/success?invoice=${encodeURIComponent(invoice)}&pay_error=1`,
       )
     } catch {
       setToast('Gagal memproses pesanan. Periksa koneksi lalu coba lagi.')

@@ -579,8 +579,14 @@ function OrdersContent() {
   function exportCsv(list: Order[] = orders) {
     const rows = orderItemExportRows(list, (iso) => formatDateTime(iso, iso), warehouseLabel)
     if (rows.length === 0) {
-      // Hanya mungkin terjadi pada ekspor terpilih: semua yang dicentang berstatus Dibatalkan.
-      if (list !== orders) setToast('Pesanan terpilih semuanya Dibatalkan — tidak ada yang diekspor.')
+      // Pesanan Dibatalkan tak ikut laporan, jadi tab "Dibatalkan" atau filter yang hanya berisi
+      // pesanan batal menghasilkan 0 baris. Dulu tombol utama berhenti diam-diam di sini dan admin
+      // mengira tombolnya rusak — kini selalu diberi tahu.
+      setToast(
+        list !== orders
+          ? 'Pesanan terpilih semuanya Dibatalkan — tidak ada yang diekspor.'
+          : 'Tidak ada pesanan yang bisa diekspor. Pesanan Dibatalkan tidak ikut laporan.',
+      )
       return
     }
 

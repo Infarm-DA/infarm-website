@@ -395,6 +395,8 @@ src/
 │   │                             #   stock-mutations (riwayat stok), pickup (jadwal pickup harian)
 │   │                             #   — server only
 │   │                             #   + cached-reads.ts (wrapper unstable_cache storefront: revalidate 30s + tags)
+│   │                             #   orders.ts = PINTU TUNGGAL pesanan (re-export); isinya di orders-shared/
+│   │                             #   -read/-write/-shipment/-refund/-sales. Pemanggil selalu impor orders.ts
 │   └── data/                     # Dummy data tampilan pelengkap (dummy-*.ts)
 ├── emails/                       # Template HTML email (order-confirmation.html) — placeholder {{...}}
 ├── hooks/                        # use-debounce.ts, use-media-query.ts (breakpoint reaktif),

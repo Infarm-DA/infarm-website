@@ -19,8 +19,7 @@ import { readProductsByIds } from '@/lib/mock-db/products'
 import { readPromotions } from '@/lib/mock-db/promotions'
 import { parseExpectedPromoIds, planPromoQuota, promoQuotaMessage } from '@/lib/promo-quota'
 import { getComboById } from '@/lib/mock-db/combos'
-import { allocateComboPrices, computeOrderPromos } from '@/lib/promo-cart'
-import { comboMultiplier } from '@/lib/cart-lines'
+import { computeOrderPromos } from '@/lib/promo-cart'
 import { XENDIT_MIN_AMOUNT } from '@/lib/payment-limits'
 import { parseMetaCookie } from '@/lib/meta-cookies'
 import { getVariantsByIds } from '@/lib/mock-db/variants'
@@ -54,30 +53,29 @@ import {
 } from '@/lib/order-fulfillment'
 import type { Warehouse } from '@/types/warehouse'
 import { formatRupiah } from '@/lib/format'
-import {
-  detectPriceChange,
-  priceChangedMessage,
-  type PriceChangedItem,
-  type PriceCheckLine,
-} from '@/lib/price-change'
+import { detectPriceChange, priceChangedMessage, type PriceChangedItem } from '@/lib/price-change'
 import { validateBuyerContact } from '@/lib/buyer-contact-validation'
 import { orderPayloadLimitError } from '@/lib/order-payload-limits'
 import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
-import { isPromotionExpired } from '@/types/promotion'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
-import { bisaDibeliSatuan } from '@/lib/khusus-paket'
 import { claimOrderKey, orderKeyContext, replayIfKnown } from '@/lib/order-create-idempotency'
 import {
   completeOrderIdempotencyKey,
   releaseOrderIdempotencyKey,
 } from '@/lib/mock-db/order-idempotency'
-import type {
-  CreateOrderInput,
-  OrderItem,
-  OrderLogistics,
-  OrderShippingAddress,
-} from '@/types/order'
+import {
+  comboIdOf,
+  isValidPayload,
+  logistikDariBody,
+  teksAlamat,
+} from '@/lib/order-create-payload'
+import {
+  pickFreeProducts,
+  priceOrderLines,
+  type PricingRejection,
+} from '@/lib/order-create-pricing'
+import type { CreateOrderInput, OrderItem } from '@/types/order'
 
 // createAdminClient (Supabase) butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -86,81 +84,6 @@ export const runtime = 'nodejs'
 export const maxDuration = 30
 
 const LOG = '[orders-create]'
-
-// Item keranjang seperti yang DIKIRIM klien. `comboId` hanya ada di payload masuk, tidak di
-// OrderItem yang disimpan — order_items tak punya kolomnya, dan harga hasil alokasi combo sudah
-// tersimpan di kolom price tiap baris.
-type IncomingItem = OrderItem & { comboId?: string }
-
-// Membaca comboId sebuah item dengan aman (payload klien tak bisa dipercaya bentuknya).
-function comboIdOf(item: OrderItem): string | undefined {
-  const raw = (item as IncomingItem).comboId
-  return typeof raw === 'string' && raw.length > 0 ? raw : undefined
-}
-
-// Bagian alamat yang tak diperiksa isValidPayload (provinsi, kota, …). Nilai bukan-string dijadikan
-// kosong alih-alih diteruskan apa adanya ke RPC, dan panjangnya dibatasi supaya satu permintaan tak
-// bisa menyimpan teks raksasa ke kolom yang ikut tampil di OMS dan label kurir.
-const ALAMAT_MAX = 200
-function teksAlamat(raw: unknown): string {
-  return typeof raw === 'string' ? raw.trim().slice(0, ALAMAT_MAX) : ''
-}
-
-// `logistics` dari klien hanya nilai awal nama ekspedisi & jenis layanan (ditulis ulang oleh booking
-// kurir setelah bayar). Diterima hanya bila kedua field berupa string; selain itu diabaikan, dan
-// kolomnya kosong seperti pesanan yang dibuat tanpa field ini.
-const LOGISTIK_MAX = 60
-function logistikDariBody(raw: unknown): OrderLogistics | undefined {
-  if (typeof raw !== 'object' || raw === null) return undefined
-  const { courier, service } = raw as Record<string, unknown>
-  if (typeof courier !== 'string' || typeof service !== 'string') return undefined
-  const c = courier.trim().slice(0, LOGISTIK_MAX)
-  const s = service.trim().slice(0, LOGISTIK_MAX)
-  return c && s ? { courier: c, service: s } : undefined
-}
-
-// Validasi payload di server (jangan percaya input client mentah-mentah)
-function isValidPayload(body: unknown): body is CreateOrderInput {
-  if (typeof body !== 'object' || body === null) return false
-  const b = body as Record<string, unknown>
-
-  const addr = b.address as Partial<OrderShippingAddress> | undefined
-  const addressOk =
-    typeof addr === 'object' &&
-    addr !== null &&
-    typeof addr.shippingAddress === 'string' &&
-    typeof addr.destinationId === 'string' &&
-    addr.destinationId.length > 0
-
-  const itemsOk =
-    Array.isArray(b.items) &&
-    b.items.length > 0 &&
-    b.items.every((item) => {
-      const it = item as OrderItem
-      return (
-        typeof it.productId === 'string' &&
-        typeof it.quantity === 'number' &&
-        it.quantity >= 1 &&
-        typeof it.price === 'number' &&
-        (it.variantId === undefined || it.variantId === null || typeof it.variantId === 'string') &&
-        // comboId opsional. Nilainya TIDAK dipercaya sebagai harga — ia hanya petunjuk paket mana
-        // yang harus dicari ke DB (lihat blok "Harga paket/combo" di bawah).
-        ((item as IncomingItem).comboId === undefined ||
-          typeof (item as IncomingItem).comboId === 'string')
-      )
-    })
-
-  return (
-    typeof b.customerName === 'string' &&
-    b.customerName.trim().length > 0 &&
-    (b.customerEmail === undefined || typeof b.customerEmail === 'string') &&
-    (b.customerPhone === undefined || typeof b.customerPhone === 'string') &&
-    typeof b.totalAmount === 'number' &&
-    b.totalAmount >= 0 &&
-    itemsOk &&
-    addressOk
-  )
-}
 
 // Memverifikasi satu gudang: ada, aktif, dan stoknya CUKUP untuk seluruh kebutuhan pesanan.
 // null bila tidak lolos — pemanggil lanjut ke kandidat berikutnya.
@@ -274,6 +197,41 @@ function priceChangedResponse(items: PriceChangedItem[], clientTotal: number, ne
     { error: priceChangedMessage(items.length > 0), code: 'PRICE_CHANGED', items, newTotal },
     { status: 409 },
   )
+}
+
+// 422 untuk penolakan dari priceOrderLines (lib/order-create-pricing.ts). Teks & bentuknya sama
+// dengan sebelum aturannya dipindah dari berkas ini — checkout bergantung pada `code`-nya.
+function pricingRejectionResponse(rejection: PricingRejection) {
+  switch (rejection.code) {
+    case 'COMBO_INVALID':
+      return NextResponse.json(
+        {
+          error: `Paket ${rejection.comboName} sudah berubah atau tidak lengkap. Muat ulang keranjang lalu coba lagi.`,
+          code: 'COMBO_INVALID',
+        },
+        { status: 422 },
+      )
+    case 'PRODUCT_UNAVAILABLE':
+      return NextResponse.json(
+        { error: 'Salah satu produk tidak tersedia. Muat ulang keranjang lalu coba lagi.' },
+        { status: 422 },
+      )
+    case 'MIN_ORDER_QTY':
+      return NextResponse.json(
+        {
+          error: `Minimal pembelian ${rejection.productName} adalah ${rejection.minOrderQty} pcs.`,
+          code: 'MIN_ORDER_QTY',
+          productId: rejection.productId,
+          minOrderQty: rejection.minOrderQty,
+        },
+        { status: 422 },
+      )
+    case 'VARIANT_INVALID':
+      return NextResponse.json(
+        { error: 'Varian produk tidak valid. Muat ulang halaman lalu coba lagi.' },
+        { status: 422 },
+      )
+  }
 }
 
 // Menyimpan pesanan baru dari checkout
@@ -505,146 +463,18 @@ export async function POST(request: Request) {
     for (const prod of await readProductsByIds(freeProductIds)) byId.set(prod.id, prod)
   }
 
-  // === Harga paket/combo — OTORITATIF dari DB (SEC-033) ===
-  //
-  // Sebelum ini server tak mengenal `comboId` sama sekali, sehingga tiap anggota paket jatuh ke
-  // `prod.promoPrice` di cabang terakhir. Akibatnya pembeli melihat harga paket di layar lalu
-  // DITAGIH harga satuan — arah kerugiannya terbalik dari kebanyakan temuan: yang dirugikan
-  // pembeli, bukan toko.
-  //
-  // Polanya menyalin dua cabang yang sudah terbukti di bawah (promo_price produk & harga varian):
-  // ambil baris otoritatif dari DB, pastikan anak benar-benar milik induknya, baru tetapkan harga.
-  const comboUnitPrice = new Map<string, number>() // kunci: `${comboId}::${productId}`
-
-  // Paket yang diklaim tapi TIDAK lolos verifikasi kini DITOLAK 422, bukan diam-diam dihargai
-  // satuan seperti sebelumnya (SEC-033 lanjutan).
-  //
-  // Kenapa berubah sikap: keranjang dulu membiarkan pembeli menghapus satu anggota paket, dan sisa
-  // itemnya tetap membawa comboId sambil MENAMPILKAN harga alokasi paket (mis. 11.392). Server
-  // menolak pencocokan lalu menagih harga satuan (15.000) — pembeli membayar lebih tanpa
-  // diberi tahu. Sejak keranjang memperlakukan paket sebagai satu kesatuan (stepper dikunci,
-  // menghapus satu anggota mengeluarkan seluruh paket), klien yang sah TIDAK MUNGKIN lagi
-  // mengirim paket rusak. Jadi kalau tetap terjadi, itu cookie basi atau manipulasi — dan
-  // menolak terang-terangan jauh lebih baik daripada menagih lebih diam-diam.
-  const comboRejected = (nama: string) =>
-    NextResponse.json(
-      {
-        error: `Paket ${nama} sudah berubah atau tidak lengkap. Muat ulang keranjang lalu coba lagi.`,
-        code: 'COMBO_INVALID',
-      },
-      { status: 422 },
-    )
-
-  for (const [index, comboId] of claimedComboIds.entries()) {
-    // Sudah diambil bersama pembacaan lain di atas; urutannya sama dengan claimedComboIds.
-    const combo = claimedCombos[index]
-    if (!combo || !combo.isActive) return comboRejected('yang dipilih') // dihapus/dinonaktifkan
-
-    const lines = body.items.filter((it) => comboIdOf(it) === comboId)
-
-    // Isi paket harus berupa KELIPATAN SERAGAM dari definisinya di DB: paket 1-1-1 boleh 3-3-3
-    // (tiga paket) tapi tidak 3-3-2; setiap anggota tepat satu baris, tanpa varian, tanpa produk
-    // asing. Aturannya satu fungsi yang juga dipakai keranjang (lib/cart-lines.ts) — keranjang
-    // tak bisa lagi menyatakan sah sesuatu yang ditolak di sini.
-    //
-    // Sebelumnya hanya N = 1 yang diterima, dan pemeriksaannya bolong: paket A-B yang dikirim
-    // sebagai [A, A] lolos karena jumlah barisnya kebetulan sama dan setiap A cocok.
-    if (comboMultiplier(combo.items, lines) === null) return comboRejected(combo.name)
-
-    // Harga dialokasikan ulang di server dengan fungsi yang SAMA PERSIS dengan yang dipakai klien
-    // saat menyusun keranjang (allocateComboPrices), memakai comboPrice dari DB. Fungsi yang sama
-    // = pembulatan yang sama = total server identik dengan yang dilihat pembeli. Harga di sini
-    // harga SATUAN per produk, jadi N paket otomatis bernilai N × harga paket di loop bawah.
-    for (const alloc of allocateComboPrices(combo.items, combo.comboPrice)) {
-      comboUnitPrice.set(`${comboId}::${alloc.productId}`, alloc.price)
-    }
-  }
-
-  let subtotal = 0
-  const pricedItems: OrderItem[] = []
-  for (const it of body.items) {
-    const prod = byId.get(it.productId)
-    // Produk wajib ada, tidak diarsipkan, dan bukan khusus isi paket (tak dijual satuan); harga
-    // diambil dari DB, bukan dari payload. RPC create_order_with_items menolak hal yang sama.
-    if (!prod || !bisaDibeliSatuan(prod)) {
-      return NextResponse.json(
-        { error: 'Salah satu produk tidak tersedia. Muat ulang keranjang lalu coba lagi.' },
-        { status: 422 },
-      )
-    }
-
-    // === Minimum pembelian per produk (otoritatif dari DB, bukan dari payload) ===
-    // Berlaku PER BARIS keranjang (produk+varian) — konsisten dengan tombol +/− di keranjang.
-    const minQty = prod.minOrderQty ?? 1
-    if (minQty > 1 && it.quantity < minQty) {
-      return NextResponse.json(
-        {
-          error: `Minimal pembelian ${prod.name} adalah ${minQty} pcs.`,
-          code: 'MIN_ORDER_QTY',
-          productId: it.productId,
-          minOrderQty: minQty,
-        },
-        { status: 422 },
-      )
-    }
-
-    // Baris berpaket dihargai dengan alokasi paket. Paket yang TIDAK lolos verifikasi tak pernah
-    // sampai ke sini — permintaannya sudah ditolak 422 COMBO_INVALID di atas (dulu jatuh ke harga
-    // satuan; sikap itu dicabut karena pembeli ditagih lebih tanpa diberi tahu). Baris tanpa
-    // comboId melanjutkan ke harga varian / harga satuan di bawah.
-    const comboPrice = comboIdOf(it)
-      ? comboUnitPrice.get(`${comboIdOf(it)}::${it.productId}`)
-      : undefined
-
-    if (comboPrice !== undefined) {
-      subtotal += comboPrice * it.quantity
-      pricedItems.push({
-        productId: it.productId,
-        name: prod.name,
-        quantity: it.quantity,
-        price: comboPrice, // snapshot harga PAKET hasil alokasi server
-        comboId: comboIdOf(it), // → order_items.combo_id, dasar laporan penjualan paket
-      })
-    } else if (it.variantId) {
-      // === Produk BERVARIAN: harga OTORITATIF dari varian (bukan dari payload) ===
-      const variant = variantMap.get(it.variantId)
-      // Varian wajib ada & benar-benar milik produk ini → cegah manipulasi (harga/varian palsu).
-      if (!variant || variant.productId !== it.productId) {
-        return NextResponse.json(
-          { error: 'Varian produk tidak valid. Muat ulang halaman lalu coba lagi.' },
-          { status: 422 },
-        )
-      }
-      subtotal += variant.price * it.quantity
-      pricedItems.push({
-        productId: it.productId,
-        name: prod.name,
-        quantity: it.quantity,
-        price: variant.price, // snapshot harga VARIAN dari DB
-        variantId: it.variantId,
-      })
-    } else {
-      subtotal += prod.promoPrice * it.quantity
-      pricedItems.push({
-        productId: it.productId,
-        name: prod.name,
-        quantity: it.quantity,
-        price: prod.promoPrice, // snapshot harga jual dari DB
-      })
-    }
-  }
-
-  // Pasangan harga satuan klien ↔ server PER BARIS, untuk deteksi PRICE_CHANGED di bawah. Diambil
-  // di sini karena saat ini `pricedItems` masih tepat satu baris per `body.items` dengan urutan sama
-  // (hadiah promo baru disisipkan sesudahnya, dan tak pernah dibandingkan).
-  const priceCheckLines: PriceCheckLine[] = body.items.map((it, index) => ({
-    productId: it.productId,
-    ...(it.variantId ? { variantId: it.variantId } : {}),
-    ...(comboIdOf(it) ? { comboId: comboIdOf(it) } : {}),
-    name: pricedItems[index].name,
-    clientPrice: it.price,
-    serverPrice: pricedItems[index].price,
-  }))
+  // Harga per baris (paket, varian, satuan) + minimum per produk — aturannya di
+  // lib/order-create-pricing.ts. Penolakan diterjemahkan ke respons yang sama seperti dulu.
+  const harga = priceOrderLines({
+    items: body.items,
+    products: byId,
+    variants: variantMap,
+    claimedComboIds,
+    claimedCombos,
+  })
+  if (!harga.ok) return pricingRejectionResponse(harga.rejection)
+  const { pricedItems, priceCheckLines } = harga.value
+  const subtotal = harga.value.subtotal
 
   // === Minimum TOTAL belanja (store_settings.min_order_amount) — OTORITATIF di server ===
   // Dibandingkan dengan `subtotal` hasil hitung server (harga dari DB), BUKAN angka dari client.
@@ -686,46 +516,12 @@ export async function POST(request: Request) {
     return promoQuotaResponse(quotaPlan.exhaustedExpected.map((p) => p.name))
   }
   const availablePromotions = quotaPlan.available
-  const addedFreeIds = new Set<string>()
-  // Peringatan yang ikut dikirim ke pembeli bersama respons sukses (bukan error — pesanannya tetap
-  // dibuat). Lihat blok hadiah tak tersedia di bawah.
-  const freeProductWarnings: { code: string; promotionId: string; productName: string }[] = []
-  // Promo hadiah yang benar-benar diberikan, untuk orders.promo_terpakai. `value` = harga jual
-  // hadiah SAAT pesanan dibuat — biaya promo bagi toko. Dulu hadiah tak tercatat di sana sama sekali
-  // (hanya order_items.promotion_id, harga 0), sehingga laporan biaya promo hadiah selalu kosong.
-  const freeProductPromos: { id: string; name: string; type: string; value: number }[] = []
-  for (const promo of availablePromotions) {
-    if (promo.type !== 'free_product' || !promo.isActive || !promo.freeProductId) continue
-    if (isPromotionExpired(promo.endAt, nowMs)) continue // sudah kedaluwarsa
-    if (promo.startAt && new Date(promo.startAt).getTime() > nowMs) continue // belum mulai
-    if (subtotal < promo.minPurchase) continue // syarat belanja belum terpenuhi
-    if (addedFreeIds.has(promo.freeProductId)) continue // hindari duplikat produk gratis
-    const prod = byId.get(promo.freeProductId)
-    // Hadiah tak tersedia. Dulu dilewati DIAM-DIAM: pembeli sudah memenuhi syarat, sudah melihat
-    // janji hadiah di keranjang, lalu tak menerimanya tanpa satu pun pesan. Kini dicatat sebagai
-    // peringatan yang ikut dikirim di respons dan ditampilkan di halaman sukses.
-    //
-    // Checkout SENGAJA tidak diblokir: menggagalkan pembelian gara-gara bonus yang kebetulan habis
-    // jauh lebih merugikan pembeli daripada memberitahunya dengan jujur.
-    if (!prod || !bisaDibeliSatuan(prod) || prod.stock <= 0) {
-      freeProductWarnings.push({
-        code: 'FREE_PRODUCT_UNAVAILABLE',
-        promotionId: promo.id,
-        productName: prod?.name ?? promo.freeProductName ?? 'Produk hadiah',
-      })
-      continue
-    }
-    addedFreeIds.add(promo.freeProductId)
-    freeProductPromos.push({ id: promo.id, name: promo.name, type: promo.type, value: prod.promoPrice })
-    pricedItems.push({
-      productId: promo.freeProductId,
-      name: prod.name,
-      quantity: 1, // aturan promo: 1 produk hadiah
-      price: 0, // GRATIS — tak menambah subtotal
-      isPromoItem: true,
-      promotionId: promo.id,
-    })
-  }
+  // Hadiah promo yang berhak diterima (lib/order-create-pricing.ts). Peringatan & daftar promonya
+  // masih bisa berkurang di bawah bila hadiahnya tak bisa ikut dikirim dari satu gudang.
+  const hadiah = pickFreeProducts(availablePromotions, subtotal, byId, nowMs)
+  const freeProductWarnings = hadiah.warnings
+  const freeProductPromos = hadiah.promos
+  pricedItems.push(...hadiah.items)
 
   // === Hadiah yang tak bisa ikut dikirim dari satu gudang bersama barang pesanan ===
   //
