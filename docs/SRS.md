@@ -295,7 +295,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | OPS-01 | Daftar pesanan: filter tanggal, kurir, pembayaran, status, gudang; urut total dan tanggal; tersimpan di URL | ✅ |
 | OPS-08 | Kolom Gudang di daftar pesanan hanya tampil bila ada lebih dari satu gudang aktif | ✅ |
 | OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali | ✅ |
-| OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli | ✅ |
+| OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli. Pesanan Dibatalkan tidak ikut; bila hasilnya kosong (mis. tab Dibatalkan), admin diberi pesan, bukan diam | ✅ |
 | OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
 | OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | ✅ |
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
