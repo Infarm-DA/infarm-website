@@ -309,6 +309,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | RFD-05 | Refund selesai dilaporkan ke GA4 sekali per pesanan | ✅ |
 | RFD-06 | Refund wajib dijalankan dari OMS; refund langsung dari dashboard gateway tak tercatat | ✅ aturan operasional |
 | RFD-07 | Kartu Pengembalian Dana menampilkan tenggat refund otomatis per metode (`lib/refund-deadline.ts`): abu-abu bila aman, kuning ≤2 hari, merah bila lewat dengan petunjuk transfer manual. Tombol otomatis tetap tampil. Angka Midtrans dari tabel resmi Midtrans (DANA & GoPay 45 hari, ShopeePay 365, OVO 7, kartu & Akulaku 180, Kredivo 14); QRIS memakai batas terpendek 7 hari karena dompet pembeli tak tercatat. Dihitung dari tanggal pesanan | 🟡 belum merge |
+| RFD-08 | Refund Midtrans yang ditolak gateway menampilkan pesan jelas: uang belum keluar, transfer manual lalu Catat pengembalian. Untuk DANA ditambah kemungkinan penyebabnya: pembeli membayar setelah pesanan dibatalkan (tagihan DANA tak bisa ditutup lewat API, berlaku ±15 menit). Catatan refund menyebut gateway yang benar | 🟡 belum merge |
 
 ### 5.7 Dashboard, notifikasi, setelan — rincian: [oms-dashboard.md](oms-dashboard.md)
 
