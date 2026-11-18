@@ -308,6 +308,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | RFD-04 | Bisa ditutup sebagai Tidak Perlu dengan catatan | ✅ |
 | RFD-05 | Refund selesai dilaporkan ke GA4 sekali per pesanan | ✅ |
 | RFD-06 | Refund wajib dijalankan dari OMS; refund langsung dari dashboard gateway tak tercatat | ✅ aturan operasional |
+| RFD-07 | Kartu Pengembalian Dana menampilkan tenggat refund otomatis per metode (`lib/refund-deadline.ts`): abu-abu bila aman, kuning ≤2 hari, merah bila lewat dengan petunjuk transfer manual. Tombol otomatis tetap tampil. Tenggat DANA Midtrans 7 hari masih perkiraan (refund 13 hari ditolak 418 pada uji 18 Nov 2026), menunggu konfirmasi Midtrans | 🟡 belum merge |
 
 ### 5.7 Dashboard, notifikasi, setelan — rincian: [oms-dashboard.md](oms-dashboard.md)
 
