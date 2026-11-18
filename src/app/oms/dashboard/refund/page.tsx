@@ -113,17 +113,17 @@ function sedangDiproses(order: RefundWorkItem): boolean {
 }
 
 // Teks & warna tanda tenggat refund otomatis (lib/refund-deadline.ts). Lewat tenggat, tombol TETAP
-// tampil — selama angkanya masih perkiraan, menyembunyikannya bisa menutup refund yang sebenarnya
-// masih diterima gateway. Yang berubah hanya petunjuknya.
+// tampil — tenggat dihitung dari tanggal pesanan (lebih awal dari tanggal settle) dan QRIS memakai
+// batas terpendek, jadi menyembunyikannya bisa menutup refund yang sebenarnya masih diterima gateway.
 function tandaTenggat(order: RefundWorkItem, t: RefundDeadline): { warna: string; judul: string; isi: string } {
   const g = namaGateway(order)
   const tanggal = formatTanggal(t.deadlineIso)
-  const perkiraan = t.provisional ? ` (perkiraan ${t.windowDays} hari, menunggu konfirmasi ${g})` : ''
+  const catatan = t.catatan ? ` ${t.catatan}.` : ''
   if (t.state === 'lewat') {
     return {
       warna: 'border-red-200 bg-red-50 text-red-800',
-      judul: `Tenggat refund otomatis sudah lewat (${tanggal})${perkiraan}`,
-      isi: `${g} kemungkinan menolak. Bila ditolak, transfer manual ke pembeli lalu tekan Catat pengembalian.`,
+      judul: `Tenggat refund otomatis sudah lewat (${tanggal}, batas ${t.windowDays} hari)`,
+      isi: `${g} kemungkinan menolak. Bila ditolak, transfer manual ke pembeli lalu tekan Catat pengembalian.${catatan}`,
     }
   }
   return {
@@ -131,8 +131,8 @@ function tandaTenggat(order: RefundWorkItem, t: RefundDeadline): { warna: string
       t.state === 'segera'
         ? 'border-amber-200 bg-amber-50 text-amber-800'
         : 'border-gray-200 bg-gray-50 text-gray-700',
-    judul: `Refund otomatis bisa sampai ${tanggal} · sisa ${t.daysLeft} hari${perkiraan}`,
-    isi: 'Lewat tanggal itu, pengembalian hanya bisa lewat transfer manual.',
+    judul: `Refund otomatis bisa sampai ${tanggal} · sisa ${t.daysLeft} hari`,
+    isi: `Batas ${g} ${t.windowDays} hari sejak pesanan. Lewat tanggal itu, pengembalian hanya bisa lewat transfer manual.${catatan}`,
   }
 }
 
