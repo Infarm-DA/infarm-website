@@ -181,6 +181,7 @@ wajib dikembalikan.
 | PSN-07 | Pembatalan di `/track` wajib memasukkan email dan telepon pesanan; telepon tak pernah terisi otomatis, dan server memverifikasi ulang | ✅ |
 | PSN-08 | Tautan pembatalan bertoken HMAC berlaku 7 hari | ✅ |
 | PSN-09 | Tautan pembatalan disembunyikan di halaman sukses untuk pesanan yang sudah batal | ✅ |
+| PSN-10 | Tombol "Batalkan Pesanan" di halaman sukses hanya untuk browser pembuat pesanan: `orders/create` menitipkan tiket (cookie httpOnly `infarm_order_owner`, SameSite=Lax, 7 hari, maks. 5 pesanan) berisi token pembatalan bertanda tangan. Pengunjung tanpa tiket (orang lain yang tahu nomor invoice, perangkat/browser lain) diarahkan ke `/track` yang meminta email + telepon (SEC-063) | 🟡 belum merge |
 
 | Keadaan pesanan | Hasil |
 |---|---|

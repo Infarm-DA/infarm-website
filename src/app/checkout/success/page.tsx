@@ -14,7 +14,9 @@ import Link from 'next/link'
 import ThumbImage from '@/components/ui/ThumbImage'
 import { X, Leaf, Clock, MapPin, Star, Ban, ShoppingBag } from 'lucide-react'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
-import { generateCancelToken } from '@/lib/order-token'
+import { cookies } from 'next/headers'
+import { ownerCancelToken } from '@/lib/order-token'
+import { ORDER_OWNER_COOKIE } from '@/lib/order-owner-cookie'
 import { formatRupiah } from '@/lib/format'
 import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import type { Order } from '@/types/order'
@@ -119,8 +121,13 @@ export default async function CheckoutSuccessPage({
         ? 'Terima kasih! Pembayaranmu sedang kami terima.'
         : 'Pesananmu sudah tersimpan. Selesaikan pembayaran agar segera kami proses.'
   const invoiceLabel = data.orderId.startsWith('#') ? data.orderId : `#${data.orderId}`
-  // Token keamanan untuk tautan pembatalan (guest tidak login → tautan dilindungi token)
-  const cancelToken = generateCancelToken(data.orderId)
+  // Token pembatalan HANYA untuk browser pembuat pesanan (tiket cookie dari POST /api/orders/create).
+  // Dulu token diterbitkan untuk siapa pun yang membuka alamat ini — cukup tahu nomor invoice, orang
+  // lain bisa membatalkan pesanan tanpa mengisi apa pun (SEC-063). Tanpa tiket → arahkan ke /track,
+  // yang meminta email + nomor telepon pesanan.
+  const cancelToken = order
+    ? ownerCancelToken((await cookies()).get(ORDER_OWNER_COOKIE)?.value, order.orderId)
+    : null
 
   return (
     <div className="min-h-screen bg-brand-surface">
@@ -371,13 +378,27 @@ export default async function CheckoutSuccessPage({
 
             {/* Pembatalan pesanan (Guest) — tautan dibawa dengan token keamanan. Disembunyikan bila
                 pesanan sudah dibatalkan: tak ada lagi yang bisa dibatalkan. */}
-            {!isCancelled && (
+            {!isCancelled && order && cancelToken && (
               <Link
                 href={`/order-cancellation?id=${encodeURIComponent(data.orderId)}&token=${cancelToken}`}
                 className="flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-rose-600 transition hover:text-rose-700 hover:underline"
               >
                 <Ban className="h-3.5 w-3.5" />
                 Batalkan Pesanan
+              </Link>
+            )}
+            {/* Bukan browser pembuat pesanan (perangkat lain, browser dalam aplikasi, cookie terhapus)
+                → pembatalan tetap bisa, lewat halaman lacak yang memverifikasi email + telepon. */}
+            {!isCancelled && order && !cancelToken && (
+              <Link
+                href={`/track?order=${encodeURIComponent(data.orderId)}`}
+                className="flex flex-col items-center justify-center gap-0.5 py-2 text-center text-xs text-zinc-500 transition hover:text-rose-700"
+              >
+                <span className="flex items-center gap-1.5 font-medium text-rose-600 hover:underline">
+                  <Ban className="h-3.5 w-3.5" />
+                  Batalkan lewat Lacak Pesanan
+                </span>
+                <span>Siapkan email &amp; nomor HP yang dipakai saat memesan.</span>
               </Link>
             )}
           </div>
