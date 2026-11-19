@@ -150,6 +150,7 @@ wajib dikembalikan.
 |---|---|---|
 | BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout | ✅ |
 | BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
+| BYR-14 | Setelah bayar, pembeli dipulangkan ke halaman sukses toko — termasuk pembeli HP yang membayar di aplikasi GoPay/ShopeePay (Snap mengirim `gopay.enable_callback` + `callback_url` dan `shopeepay.callback_url` = URL halaman sukses, sama dengan `callbacks.finish`) | 🟡 belum merge |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
 | BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
 | BYR-13 | Penerbitan tagihan dikunci per pesanan (`orders.invoice_claimed_at`, basi 60 dtk): dari dua permintaan bayar serentak hanya satu yang menerbitkan, yang lain menunggu ±7 dtk lalu memakai tagihan pemenang (atau 409 `INVOICE_IN_PROGRESS`). Tanpa migration → tanpa kunci (perilaku lama) (audit U11) | 🟡 belum merge |
@@ -208,6 +209,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | KRM-02 | Kegagalan booking wajib ditandai `FAILED` beserta alasannya dan tampil di OMS; pesanan tetap ada | ✅ |
 | KRM-03 | Booking idempoten: resi terbit tak pernah diganti, booking ganda dicegah | ✅ |
 | KRM-14 | POST /order mengirim header `idempotencyKey` = invoice (+ `-u<n>`): booking ulang setelah timeout/5xx memakai kunci yang sama sehingga Mengantar mengembalikan order lama, bukan menerbitkan resi kedua. Nomor percobaan (`orders.shipment_attempt`) hanya naik setelah penolakan pasti (4xx, kurir menolak). Terbukti di sandbox 10 Nov 2026: booking ulang mengembalikan resi yang sama | ✅ |
+| KRM-15 | Booking yang terputus di tengah (fungsi mati setelah Lunas) bisa dilanjutkan: webhook & cron jemput diberi batas durasi 60 dtk; kunci `BOOKING` dicap waktu (`orders.shipment_booking_started_at`) dan dianggap basi setelah 10 menit; notifikasi gateway yang dikirim ulang untuk pesanan Lunas tanpa resi (booking belum dimulai atau kunci basi) melanjutkan booking; tombol Booking ulang terbuka untuk kunci basi. Aman dari resi ganda karena kunci idempotensi KRM-14 tetap sama. Tanpa migration → kunci lama tanpa masa berlaku (audit U5) | 🟡 belum merge |
 | KRM-04 | Tanggal jemput: Minggu dan hari libur admin dilewati; lewat cutoff → hari kerja berikutnya. Bawaan jemput 17.00, cutoff 15.00 | ✅ |
 | KRM-05 | Jam jemput dan cutoff bisa diatur per ekspedisi dan per tanggal; jemput 09–18, cutoff ≥ 06.00 dan ≤ jemput − 2 jam | ✅ |
 | KRM-06 | Mengantar hanya menerima jemput H+0 sampai H+2; bila lebih jauh, booking ditunda (`DEFERRED`) dan dijalankan cron saat masuk jendela | ✅ |
@@ -300,7 +302,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | ✅ |
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
 | OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | ✅ |
-| OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING tertinggal tidak bisa dibooking ulang | ✅ |
+| OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING yang belum basi (atau tanpa cap waktu) tidak bisa dibooking ulang; BOOKING basi > 10 menit bisa (KRM-15) | ✅ |
 | OPS-10 | Pilih banyak pesanan dengan kotak centang (per baris + "pilih semua di halaman ini"; pilihan dikosongkan saat filter berubah). Aksi: **Ekspor terpilih** (format sama dengan OPS-03) dan **Batalkan yang belum dibayar** (khusus peran admin, maks. 50 per proses). Batal massal hanya untuk pesanan Menunggu Pembayaran yang belum Lunas dan belum punya pengiriman; lainnya dilewati dengan alasan dan tetap dibatalkan satu per satu lewat tombol Detail. Server menilai ulang tiap pesanan dari database, menulis status compare-and-swap, mengembalikan stok (GDG-10) & kuota promo, menutup tagihan gateway, dan mencatat log aktivitas per pesanan | 🟡 belum merge |
 | RFD-01 | Pembatalan pesanan Lunas wajib memasukkannya ke halaman Pengembalian Dana | ✅ |
 | RFD-02 | Refund dari OMS hanya peran admin; baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
@@ -308,6 +310,8 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | RFD-04 | Bisa ditutup sebagai Tidak Perlu dengan catatan | ✅ |
 | RFD-05 | Refund selesai dilaporkan ke GA4 sekali per pesanan | ✅ |
 | RFD-06 | Refund wajib dijalankan dari OMS; refund langsung dari dashboard gateway tak tercatat | ✅ aturan operasional |
+| RFD-07 | Kartu Pengembalian Dana menampilkan tenggat refund otomatis per metode (`lib/refund-deadline.ts`): abu-abu bila aman, kuning ≤2 hari, merah bila lewat dengan petunjuk transfer manual. Tombol otomatis tetap tampil. Angka Midtrans dari tabel resmi Midtrans (DANA & GoPay 45 hari, ShopeePay 365, OVO 7, kartu & Akulaku 180, Kredivo 14); QRIS memakai batas terpendek 7 hari karena dompet pembeli tak tercatat. Dihitung dari tanggal pesanan | 🟡 belum merge |
+| RFD-08 | Refund Midtrans yang ditolak gateway menampilkan pesan jelas: uang belum keluar, transfer manual lalu Catat pengembalian. Untuk DANA ditambah kemungkinan penyebabnya: pembeli membayar setelah pesanan dibatalkan (tagihan DANA tak bisa ditutup lewat API, berlaku ±15 menit). Catatan refund menyebut gateway yang benar | 🟡 belum merge |
 
 ### 5.7 Dashboard, notifikasi, setelan — rincian: [oms-dashboard.md](oms-dashboard.md)
 

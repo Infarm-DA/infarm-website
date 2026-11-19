@@ -39,6 +39,10 @@ import {
 // createAdminClient (Supabase) + node:crypto butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
 
+// Alasan sama dengan webhook Midtrans (audit U5): callback Lunas menunggu booking kurir, GA4, dan
+// Meta sebelum membalas, jadi batas durasinya ditetapkan eksplisit.
+export const maxDuration = 60
+
 // Prefix log seragam supaya mudah di-grep di log Vercel
 const LOG = '[xendit-webhook]'
 

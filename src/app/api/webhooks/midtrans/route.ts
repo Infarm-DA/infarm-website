@@ -38,6 +38,12 @@ import type { Order } from '@/types/order'
 // node:crypto + Supabase butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
 
+// Notifikasi Lunas menunggu Get Status Midtrans, booking kurir, purchase GA4, dan Meta CAPI sebelum
+// membalas. Tanpa batas eksplisit, fungsi bisa dihentikan di tengah booking dan pesanan tertinggal
+// Lunas tanpa resi (audit U5). Jumlah timeout terburuknya ±40 dtk (status 12 + POST /time 8 +
+// POST /order 12 + GA4 4 + Meta 4) ditambah query database, jadi 60 dtk masih menyisakan ruang.
+export const maxDuration = 60
+
 const LOG = '[midtrans-webhook]'
 
 export async function POST(request: Request) {

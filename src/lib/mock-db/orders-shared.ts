@@ -99,6 +99,7 @@ export type OrderRow = {
   shipment_status?: string | null
   shipment_error?: string | null
   shipment_booked_at?: string | null
+  shipment_booking_started_at?: string | null // migration 20261119120000 (audit U5)
   // Jadwal penjemputan kurir saat booking (migration 20261009120000) — optional, alasan sama.
   pickup_date?: string | null // YYYY-MM-DD (WIB)
   pickup_time_id?: string | null
@@ -380,6 +381,7 @@ export function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: M
   }
   if (row.shipment_error) order.shipmentError = row.shipment_error
   if (row.shipment_booked_at) order.shipmentBookedAt = row.shipment_booked_at
+  if (row.shipment_booking_started_at) order.shipmentBookingStartedAt = row.shipment_booking_started_at
   if (row.pickup_date) order.pickupDate = row.pickup_date
   if (row.delivered_at) order.deliveredAt = row.delivered_at
   if (row.mengantar_order_object_id) order.mengantarObjectId = row.mengantar_order_object_id

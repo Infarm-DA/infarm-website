@@ -18,6 +18,7 @@ const db = {
   paymentStatus: 'Menunggu' as Order['paymentStatus'],
   status: 'Menunggu Pembayaran' as Order['status'],
   paymentMethod: undefined as string | undefined,
+  shipmentStatus: undefined as Order['shipmentStatus'],
 }
 
 // Satu putaran event loop: memberi callback kembar kesempatan menyela di antara baca dan tulis.
@@ -30,10 +31,15 @@ const snapshot = (): Order =>
     paymentStatus: db.paymentStatus,
     status: db.status,
     paymentMethod: db.paymentMethod,
+    shipmentStatus: db.shipmentStatus,
     items: [],
   }) as unknown as Order
 
-const booking = vi.fn(async () => ({ status: 'FAILED', reason: 'courier-rejected', detail: '-' }))
+// Seperti aslinya, booking yang gagal menulis shipment_status FAILED ke pesanan.
+const booking = vi.fn(async () => {
+  db.shipmentStatus = 'FAILED'
+  return { status: 'FAILED', reason: 'courier-rejected', detail: '-' }
+})
 const purchase = vi.fn(async () => undefined)
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }))
@@ -107,6 +113,7 @@ describe('webhook Xendit — dua callback serentak untuk satu pembayaran', () =>
     db.paymentStatus = 'Menunggu'
     db.status = 'Menunggu Pembayaran'
     db.paymentMethod = undefined
+    db.shipmentStatus = undefined
     booking.mockClear()
     purchase.mockClear()
   })
@@ -140,5 +147,18 @@ describe('webhook Xendit — dua callback serentak untuk satu pembayaran', () =>
     await POST(callback(sessionCompleted))
 
     expect(booking).toHaveBeenCalledTimes(1)
+  })
+
+  it('callback ulangan untuk pesanan Lunas yang booking-nya tak pernah dimulai → booking dilanjutkan (audit U5)', async () => {
+    const { POST } = await import('@/app/api/webhooks/xendit/route')
+    // Fungsi pertama mati setelah menandai Lunas, sebelum memasang kunci booking.
+    db.paymentStatus = 'Lunas'
+    db.status = 'Diproses'
+
+    const res = await POST(callback(sessionCompleted))
+
+    expect(res.status).toBe(200)
+    expect(booking).toHaveBeenCalledTimes(1)
+    expect(purchase).not.toHaveBeenCalled()
   })
 })

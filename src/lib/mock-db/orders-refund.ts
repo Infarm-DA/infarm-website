@@ -257,6 +257,9 @@ export async function releaseRefundClaim(
   orderId: string,
   claimReference: string,
   alasan: string,
+  // Gateway yang menolak — dulu tertulis mati "Xendit", sehingga penolakan Midtrans ikut tercatat
+  // sebagai penolakan Xendit.
+  gateway: 'Xendit' | 'Midtrans' = 'Xendit',
 ): Promise<boolean> {
   const supabase = createAdminClient()
   const { error } = await supabase
@@ -267,7 +270,7 @@ export async function releaseRefundClaim(
       refund_at: null,
       refund_by: null,
       refund_amount: null,
-      refund_note: `Percobaan pengembalian ditolak Xendit: ${alasan}`.slice(0, 1000),
+      refund_note: `Percobaan pengembalian ditolak ${gateway}: ${alasan}`.slice(0, 1000),
     })
     .eq('nomor_invoice', orderId)
     .eq('refund_reference', claimReference)

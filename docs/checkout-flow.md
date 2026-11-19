@@ -635,6 +635,17 @@ Penanganan kegagalan (poin penting — uang pembeli sudah masuk):
      booking tetap jalan tanpa kunci (dicatat di log).
   Pemeriksaan "sudah Lunas?" dari baris yang dibaca lebih dulu BUKAN penjaga — dua callback
   serentak sama-sama lolos dari sana.
+- **Booking yang terputus dilanjutkan (audit U5, 19 Nov 2026).** Webhook membooking kurir SEBELUM
+  membalas gateway; bila fungsinya mati di tengah, pesanan tertinggal Lunas tanpa resi. Tiga lapis:
+  1. `maxDuration = 60` di kedua webhook dan cron `mengantar-pickup` (timeout terburuk ±40 dtk).
+  2. Kunci `BOOKING` dicap waktu (`shipment_booking_started_at`, migration `20261119120000`) dan
+     basi setelah 10 menit (`SHIPMENT_BOOKING_STALE_MS`, `lib/shipment-actions.ts`).
+  3. Notifikasi ulang gateway untuk pesanan yang sudah Lunas tapi `needsBookingResume` (Diproses,
+     tanpa resi, shipment NULL atau BOOKING) memanggil booking lagi; kunci yang masih baru ditolak.
+     Tombol Booking ulang juga terbuka untuk kunci basi.
+  Mengambil alih kunci basi aman: kunci idempotensi `POST /order` (invoice + `shipment_attempt`)
+  sama dengan percobaan yang mati, jadi Mengantar mengembalikan order yang sudah terbentuk.
+  Yang TIDAK dilanjutkan: event `purchase` GA4/Meta yang belum sempat terkirim (risiko ganda).
 - **Penolakan kurir ber-`success: true`** (item `status: "error"` tanpa `cnote_no`) → alasan
   `courier-rejected`, `_id` dan alasannya disimpan di `shipment_error`
   (`src/lib/mengantar-booking-response.ts`). Saldo tidak terpotong untuk kiriman seperti ini.

@@ -264,6 +264,13 @@ describe('buildSnapPayload', () => {
     expect(p.page_expiry).toEqual({ duration: 1440, unit: 'minutes' })
   })
 
+  it('pembeli GoPay/ShopeePay dari HP dipulangkan aplikasi dompet ke halaman sukses yang sama', () => {
+    const p = buildSnapPayload(order, 'https://shop.infarm.co.id', { now })
+    const sukses = 'https://shop.infarm.co.id/checkout/success?invoice=INV-20261021-ABCD1234'
+    expect(p.gopay).toEqual({ enable_callback: true, callback_url: sukses })
+    expect(p.shopeepay).toEqual({ callback_url: sukses })
+  })
+
   it('enabled_payments hanya dikirim bila env terisi', () => {
     expect(buildSnapPayload(order, 'https://x.id', { now })).not.toHaveProperty('enabled_payments')
     expect(buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['gopay', 'other_qris'] }).enabled_payments).toEqual([

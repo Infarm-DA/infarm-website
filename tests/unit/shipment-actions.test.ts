@@ -7,7 +7,10 @@ import { describe, expect, it } from 'vitest'
 import {
   canRebook,
   canRecordManualShipment,
+  isBookingLockStale,
   manualShipmentBlockReason,
+  needsBookingResume,
+  SHIPMENT_BOOKING_STALE_MS,
   rebookBlockReason,
   validateManualShipment,
   type ShipmentActionInput,
@@ -54,13 +57,37 @@ describe('rebookBlockReason', () => {
     expect(rebookBlockReason(pesanan({ shipmentStatus: 'DEFERRED' }))).toMatch(/cron/)
   })
 
-  it('kunci BOOKING tertinggal → ditolak, arahkan ke catat manual', () => {
+  it('kunci BOOKING tanpa cap waktu (sebelum migration) → ditolak, arahkan ke catat manual', () => {
     expect(rebookBlockReason(pesanan({ shipmentStatus: 'BOOKING' }))).toMatch(/catat manual/)
+  })
+
+  it('kunci BOOKING masih baru → ditolak; sudah basi (> 10 menit) → boleh dibooking ulang', () => {
+    const mulai = '2026-11-19T03:00:00.000Z'
+    const t = Date.parse(mulai)
+    const kunci = pesanan({ shipmentStatus: 'BOOKING', shipmentBookingStartedAt: mulai })
+    expect(rebookBlockReason(kunci, t + 9 * 60_000)).toMatch(/Tunggu 10 menit/)
+    expect(rebookBlockReason(kunci, t + SHIPMENT_BOOKING_STALE_MS + 1)).toBeNull()
+    expect(isBookingLockStale(kunci, t + SHIPMENT_BOOKING_STALE_MS)).toBe(false)
   })
 
   it('BOOKED / CANCELLED → ditolak', () => {
     expect(canRebook(pesanan({ shipmentStatus: 'BOOKED' }))).toBe(false)
     expect(canRebook(pesanan({ shipmentStatus: 'CANCELLED' }))).toBe(false)
+  })
+})
+
+describe('needsBookingResume (callback ulangan setelah fungsi mati, audit U5)', () => {
+  it('Lunas tanpa resi, booking belum pernah dimulai atau masih BOOKING → lanjutkan', () => {
+    expect(needsBookingResume(pesanan({ shipmentStatus: undefined }))).toBe(true)
+    expect(needsBookingResume(pesanan({ shipmentStatus: 'BOOKING' }))).toBe(true)
+  })
+
+  it('FAILED / DEFERRED / sudah ber-resi / bukan Diproses / belum lunas → tidak', () => {
+    expect(needsBookingResume(pesanan({ shipmentStatus: 'FAILED' }))).toBe(false)
+    expect(needsBookingResume(pesanan({ shipmentStatus: 'DEFERRED' }))).toBe(false)
+    expect(needsBookingResume(pesanan({ shipmentStatus: undefined, trackingNumber: 'JX1' }))).toBe(false)
+    expect(needsBookingResume(pesanan({ shipmentStatus: undefined, status: 'Dikirim' }))).toBe(false)
+    expect(needsBookingResume(pesanan({ shipmentStatus: undefined, paymentStatus: 'Menunggu' }))).toBe(false)
   })
 })
 
