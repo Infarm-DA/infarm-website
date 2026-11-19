@@ -283,7 +283,9 @@ export default function QuickSearchPanel() {
 
                 {data.truncated && (
                   <p className="px-1 text-xs text-gray-500">
-                    Hanya 20 pesanan terbaru yang ditampilkan. Perjelas nama atau gunakan nomor pesanan.
+                    {data.mode === 'orders'
+                      ? 'Hanya 20 pesanan terbaru yang ditampilkan. Ketik potongan nomor yang lebih panjang.'
+                      : 'Hanya 20 pesanan terbaru yang ditampilkan. Perjelas nama atau gunakan nomor pesanan.'}
                   </p>
                 )}
 

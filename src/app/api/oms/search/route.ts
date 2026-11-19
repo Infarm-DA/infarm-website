@@ -17,11 +17,12 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { getAdminIdentity, requireAdmin } from '@/lib/oms-guard'
 import { maskNameForRole } from '@/lib/oms-pii'
-import { parseOmsSearchQuery } from '@/lib/oms-search-query'
+import { OMS_SEARCH_PARTIAL_MIN, parseOmsSearchQuery } from '@/lib/oms-search-query'
 import {
   OMS_SEARCH_RESULT_LIMIT,
   searchOrdersByCustomerName,
   searchOrdersByInvoiceOrTracking,
+  searchOrdersByInvoiceOrTrackingFragment,
   searchOrdersByPhone,
 } from '@/lib/mock-db/orders'
 import { enforceRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
@@ -89,7 +90,35 @@ export async function GET(request: NextRequest) {
     )
     const notFound = query.tokens.filter((t) => !found.has(t.toUpperCase()))
 
-    const body: OmsSearchResponse = { mode: 'orders', results, notFound, truncated: false }
+    // === Cadangan: potongan nomor ===
+    // Admin sering hanya mengingat/menyalin bagian akhir nomor dari chat pembeli ("GK8RF44F"). Nomor
+    // yang tak cocok persis dicari ulang sebagai POTONGAN ("mengandung"), minimal 4 karakter. Pencocokan
+    // persis tetap didahulukan: daftar serah terima yang ditempel utuh tak berubah perilakunya.
+    const fragments = notFound.filter((t) => t.length >= OMS_SEARCH_PARTIAL_MIN)
+    let truncated = false
+    if (fragments.length > 0) {
+      const sudahAda = new Set(results.map((r) => r.orderId))
+      const potongan = await searchOrdersByInvoiceOrTrackingFragment(fragments)
+      truncated = potongan.truncated
+      results.push(
+        ...[
+          ...potongan.byInvoice.map((r) => ({ ...r, matchedBy: 'invoice' as const })),
+          ...potongan.byTracking.map((r) => ({ ...r, matchedBy: 'resi' as const })),
+        ]
+          .filter((r) => !sudahAda.has(r.orderId))
+          .map((r) => ({ ...r, customerName: maskNameForRole(r.customerName, identity.role) })),
+      )
+    }
+    // Nomor dianggap ketemu bila ada hasil yang invoice/resinya sama persis ATAU memuat potongannya.
+    const memuat = (t: string) =>
+      results.some(
+        (r) =>
+          r.orderId.toUpperCase().includes(t.toUpperCase()) ||
+          (r.trackingNumber ?? '').toUpperCase().includes(t.toUpperCase()),
+      )
+    const masihKosong = notFound.filter((t) => !memuat(t))
+
+    const body: OmsSearchResponse = { mode: 'orders', results, notFound: masihKosong, truncated }
     return NextResponse.json(body)
   }
 

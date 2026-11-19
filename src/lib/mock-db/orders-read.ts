@@ -669,6 +669,54 @@ export async function searchOrdersByInvoiceOrTracking(
   return { byInvoice, byTracking }
 }
 
+// Pesanan yang nomor invoice ATAU resinya MENGANDUNG salah satu `fragments` (tanpa beda huruf
+// besar/kecil), terbaru dulu — mis. "GK8RF44F" atau "20261119" menemukan INV-20261119-GK8RF44F.
+// Cadangan setelah pencocokan persis tak menemukan apa pun; pemanggil menyaring potongan < 4 karakter.
+//
+// Wildcard di-escape (pola SEC-023) walau potongan sudah tervalidasi huruf/angka/tanda hubung — dua
+// lapis supaya perubahan validasi kelak tak diam-diam membuat "%" mencocokkan semua pesanan.
+// `%teks%` tak bisa memakai indeks btree; dengan ribuan pesanan masih hitungan milidetik. Bila kelak
+// lambat: indeks trigram (pg_trgm) pada nomor_invoice & no_tracking, tanpa mengubah kode ini.
+export async function searchOrdersByInvoiceOrTrackingFragment(
+  fragments: string[],
+): Promise<{ byInvoice: OmsSearchRowResult[]; byTracking: OmsSearchRowResult[]; truncated: boolean }> {
+  if (fragments.length === 0) return { byInvoice: [], byTracking: [], truncated: false }
+  const supabase = createAdminClient()
+  const escape = (s: string) => s.replace(/[\\%_*]/g, (ch) => `\\${ch}`)
+  const cari = (kolom: 'nomor_invoice' | 'no_tracking', f: string) =>
+    supabase
+      .from('orders')
+      .select(OMS_SEARCH_COLUMNS)
+      .ilike(kolom, `%${escape(f)}%`)
+      .order('created_at', { ascending: false })
+      .limit(OMS_SEARCH_RESULT_LIMIT + 1)
+
+  const hasil = await Promise.all(fragments.flatMap((f) => [cari('nomor_invoice', f), cari('no_tracking', f)]))
+  const invoiceRows = new Map<string, OmsSearchRow>()
+  const trackingRows = new Map<string, OmsSearchRow>()
+  hasil.forEach((res, i) => {
+    if (res.error) {
+      console.error('Gagal mencari pesanan (potongan invoice/resi):', res.error.message)
+      return
+    }
+    const tujuan = i % 2 === 0 ? invoiceRows : trackingRows
+    for (const row of (res.data as unknown as OmsSearchRow[] | null) ?? []) tujuan.set(row.nomor_invoice, row)
+  })
+  // Pesanan yang cocok lewat keduanya cukup muncul sekali, sebagai hasil invoice.
+  for (const inv of invoiceRows.keys()) trackingRows.delete(inv)
+
+  const urut = (rows: OmsSearchRow[]) =>
+    rows.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0))
+  const semua = [...urut([...invoiceRows.values()]), ...urut([...trackingRows.values()])]
+  const truncated = semua.length > OMS_SEARCH_RESULT_LIMIT
+  const dipakai = semua.slice(0, OMS_SEARCH_RESULT_LIMIT)
+  const dariInvoice = dipakai.filter((r) => invoiceRows.has(r.nomor_invoice))
+  const dariResi = dipakai.filter((r) => !invoiceRows.has(r.nomor_invoice))
+
+  const [byInvoice, byTracking] = await Promise.all([toSearchResults(dariInvoice), toSearchResults(dariResi)])
+  return { byInvoice, byTracking, truncated }
+}
+
 // Pesanan milik satu nomor HP (sudah dinormalisasi 08xxxxxxxxxx), terbaru dulu.
 // Mengambil satu baris lebih dari batas supaya pemanggil tahu hasilnya terpotong.
 export async function searchOrdersByPhone(phone: string): Promise<OmsSearchRowResult[]> {
