@@ -34,6 +34,11 @@ import { timingSafeEqual } from 'node:crypto'
 // createAdminClient (Supabase) + node:crypto butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
 
+// Membuat slot jemput per alamat lalu membooking pesanan DEFERRED satu per satu (tiap booking bisa
+// ±12 dtk). Dengan batas bawaan, fungsi bisa berhenti di tengah booking dan meninggalkan kunci
+// BOOKING (audit U5).
+export const maxDuration = 60
+
 // Hasil cron tak boleh di-cache: setiap pemanggilan harus benar-benar mengeksekusi.
 export const dynamic = 'force-dynamic'
 

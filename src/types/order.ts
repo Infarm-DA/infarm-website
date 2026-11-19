@@ -192,6 +192,7 @@ export type Order = {
   shipmentStatus?: "DEFERRED" | "BOOKING" | "BOOKED" | "FAILED" | "CANCELLED" | "CANCEL_FAILED"
   shipmentError?: string // alasan kegagalan terakhir (untuk admin OMS)
   shipmentBookedAt?: string // ISO, kapan resi terbit
+  shipmentBookingStartedAt?: string // ISO, kapan kunci BOOKING dipasang (audit U5; basi > 10 menit)
   // Tanggal (WIB, YYYY-MM-DD) kurir DIJADWALKAN mengambil paket dari gudang — slot pickup Mengantar
   // yang dipakai saat booking (lib/pickup-schedule.ts: hari kerja, cutoff 15.00, Minggu & libur
   // dilompati). Sumber kartu jadwal di halaman Pesanan dan alarm "tidak dijemput sesuai jadwal".

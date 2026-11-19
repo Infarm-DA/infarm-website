@@ -10,7 +10,9 @@ import {
   OrderRow,
   PAYMENT_TO_DB,
   STATUS_TO_DB,
+  isUnknownColumnError,
 } from '@/lib/mock-db/orders-shared'
+import { SHIPMENT_BOOKING_STALE_MS } from '@/lib/shipment-actions'
 import {
   getOrderByOrderId,
 } from '@/lib/mock-db/orders-read'
@@ -184,6 +186,16 @@ export async function recordManualShipment(
 //                 jalur webhook, dan menahan booking pesanan yang sudah dibayar jauh lebih mahal.
 export type ShipmentBookingClaim = 'CLAIMED' | 'TAKEN' | 'UNAVAILABLE'
 
+// Filter PostgREST: pesanan boleh dikunci/ditunda bila belum pernah dibooking, gagal, ditunda, atau
+// kunci BOOKING-nya sudah basi. Kunci tanpa cap waktu (sebelum migration) TIDAK termasuk.
+function bookingClaimableFilter(nowMs: number): string {
+  const basi = new Date(nowMs - SHIPMENT_BOOKING_STALE_MS).toISOString()
+  return (
+    'shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED,' +
+    `and(shipment_status.eq.BOOKING,shipment_booking_started_at.lt."${basi}")`
+  )
+}
+
 // Mengunci pesanan untuk booking kurir: shipment_status → 'BOOKING', hanya bila belum ber-resi dan
 // belum pernah dibooking (NULL), gagal sebelumnya (FAILED, booking ulang), atau ditunda (DEFERRED,
 // dibooking cron setelah tanggal jemputnya masuk jendela Mengantar).
@@ -194,16 +206,37 @@ export type ShipmentBookingClaim = 'CLAIMED' | 'TAKEN' | 'UNAVAILABLE'
 //
 // Pesanan yang tertinggal di BOOKING (fungsi mati di tengah panggilan) tetap terlihat: daftar
 // masalah OMS menandai pesanan lunas tanpa resi yang bukan FAILED sebagai "lunas_tanpa_resi".
-export async function claimShipmentBooking(orderId: string): Promise<ShipmentBookingClaim> {
+//
+// ── Masa berlaku kunci (audit U5, migration 20261119120000) ──
+// Kunci dicap waktu (shipment_booking_started_at). Kunci BOOKING yang lebih tua dari
+// SHIPMENT_BOOKING_STALE_MS boleh diambil alih — oleh webhook kiriman ulang atau tombol Booking ulang.
+// Tanpa itu pesanan yang fungsinya mati di tengah booking terkunci selamanya. Mengambil alih aman dari
+// resi ganda: POST /order memakai kunci idempotensi invoice + shipment_attempt, dan nomor percobaan
+// hanya naik setelah penolakan PASTI, jadi pengambil alih mengirim kunci yang sama dengan pemanggil
+// yang mati dan Mengantar mengembalikan order yang sudah terbentuk.
+export async function claimShipmentBooking(orderId: string, nowMs: number = Date.now()): Promise<ShipmentBookingClaim> {
   const supabase = createAdminClient()
-  const { data, error } = await supabase
+  let { data, error } = await supabase
     .from('orders')
-    .update({ shipment_status: 'BOOKING' })
+    .update({ shipment_status: 'BOOKING', shipment_booking_started_at: new Date(nowMs).toISOString() })
     .eq('nomor_invoice', orderId)
     .is('no_tracking', null)
-    .or('shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED')
+    .or(bookingClaimableFilter(nowMs))
     .select('id')
     .maybeSingle()
+
+  // Kolom belum di-migrate → kunci lama tanpa masa berlaku (perilaku sebelum U5).
+  if (error && isUnknownColumnError(error)) {
+    console.warn(`[orders] shipment_booking_started_at belum di-migrate (${error.message}) — kunci booking tanpa masa berlaku`)
+    ;({ data, error } = await supabase
+      .from('orders')
+      .update({ shipment_status: 'BOOKING' })
+      .eq('nomor_invoice', orderId)
+      .is('no_tracking', null)
+      .or('shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED')
+      .select('id')
+      .maybeSingle())
+  }
 
   if (error) {
     // 23514 = constraint belum mengenal 'BOOKING' → migration 20261005120000 belum dijalankan.
@@ -267,16 +300,23 @@ export type ShipmentDeferral = 'DEFERRED' | 'TAKEN' | 'UNAVAILABLE'
 //
 // 'UNAVAILABLE' = constraint belum mengenal DEFERRED (migration 20261103120000 belum dijalankan) atau
 // galat lain → pemanggil melanjutkan booking seperti biasa, perilaku sebelum perbaikan ini.
-export async function deferShipment(orderId: string, pickupDate: string): Promise<ShipmentDeferral> {
+// Kunci BOOKING yang basi ikut boleh ditunda (bookingClaimableFilter), supaya pengambil alih kunci
+// yang tanggal jemputnya di luar jendela tidak terjebak di BOOKING.
+export async function deferShipment(orderId: string, pickupDate: string, nowMs: number = Date.now()): Promise<ShipmentDeferral> {
   const supabase = createAdminClient()
-  const { data, error } = await supabase
-    .from('orders')
-    .update({ shipment_status: 'DEFERRED', pickup_date: pickupDate, shipment_error: null })
-    .eq('nomor_invoice', orderId)
-    .is('no_tracking', null)
-    .or('shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED')
-    .select('id')
-    .maybeSingle()
+  const tulis = (filter: string) =>
+    supabase
+      .from('orders')
+      .update({ shipment_status: 'DEFERRED', pickup_date: pickupDate, shipment_error: null })
+      .eq('nomor_invoice', orderId)
+      .is('no_tracking', null)
+      .or(filter)
+      .select('id')
+      .maybeSingle()
+  let { data, error } = await tulis(bookingClaimableFilter(nowMs))
+  if (error && isUnknownColumnError(error)) {
+    ;({ data, error } = await tulis('shipment_status.is.null,shipment_status.eq.FAILED,shipment_status.eq.DEFERRED'))
+  }
 
   if (error) {
     if (error.code === '23514') {

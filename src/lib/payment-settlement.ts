@@ -25,6 +25,7 @@ import { getComboById } from '@/lib/mock-db/combos'
 import { sendPurchaseEvent, type ProductMeta } from '@/lib/analytics-server'
 import { sendMetaPurchase } from '@/lib/meta-capi'
 import { bookShipmentForPaidOrder } from '@/lib/shipment-booking'
+import { needsBookingResume } from '@/lib/shipment-actions'
 import type { Order } from '@/types/order'
 
 // === Pembayaran berhasil ===
@@ -43,7 +44,20 @@ export async function handlePaid(
   // Pemeriksaan cepat dari baris yang sudah dibaca — menangani callback ulangan yang tiba jauh
   // setelahnya tanpa menulis apa pun. BUKAN penjaga balapan: dua callback serentak sama-sama lolos
   // dari sini. Yang memutuskan adalah claimPaidTransition di bawah.
-  if (order.paymentStatus === 'Lunas') return respondAlreadyPaid(order, invoice, log, paymentMethod)
+  if (order.paymentStatus === 'Lunas') {
+    // Callback ulangan untuk pesanan Lunas yang booking kurirnya tak pernah selesai: fungsi pemanggil
+    // pertama mati setelah menandai Lunas (audit U5). Gateway mengirim ulang KARENA tak mendapat
+    // balasan, jadi inilah kesempatan pertama — dan sering satu-satunya — untuk melanjutkannya.
+    // Kunci booking (claimShipmentBooking) tetap yang memutuskan: kunci yang masih baru ditolak.
+    if (needsBookingResume(order)) {
+      console.log(`${log} invoice=${invoice} sudah Lunas tapi belum ber-resi — melanjutkan booking kurir`)
+      const shipment = await bookShipmentForPaidOrder(order, log)
+      const jawab = await respondAlreadyPaid(order, invoice, log, paymentMethod)
+      const isi = (await jawab.json()) as Record<string, unknown>
+      return NextResponse.json({ ...isi, shipment }, { status: jawab.status })
+    }
+    return respondAlreadyPaid(order, invoice, log, paymentMethod)
+  }
   if (order.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod)
 
   // Hanya SATU callback yang bisa memindahkan pesanan ke Lunas — syaratnya dinilai database.

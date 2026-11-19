@@ -10,8 +10,44 @@ import type { Order } from '@/types/order'
 // langsung dinilai tanpa dipetakan dulu.
 export type ShipmentActionInput = Pick<
   Order,
-  'status' | 'paymentStatus' | 'trackingNumber' | 'shipmentStatus'
+  'status' | 'paymentStatus' | 'trackingNumber' | 'shipmentStatus' | 'shipmentBookingStartedAt'
 >
+
+// === Masa berlaku kunci booking (audit U5) ===
+
+// Kunci BOOKING yang lebih tua dari ini dianggap milik pemanggil yang sudah mati. Jauh di atas batas
+// durasi webhook (maxDuration 60 dtk) dan timeout POST /order Mengantar (±12 dtk), jadi pemegang
+// kunci yang masih hidup tak mungkin disalip.
+export const SHIPMENT_BOOKING_STALE_MS = 10 * 60_000
+
+// true bila kunci BOOKING pesanan ini sudah basi. Kunci tanpa waktu (dipasang sebelum migration
+// 20261119120000) TIDAK dianggap basi: umurnya tak diketahui, jadi tetap ditangani manual.
+export function isBookingLockStale(
+  order: Pick<Order, 'shipmentStatus' | 'shipmentBookingStartedAt'>,
+  nowMs: number = Date.now(),
+): boolean {
+  if (order.shipmentStatus !== 'BOOKING' || !order.shipmentBookingStartedAt) return false
+  const mulai = Date.parse(order.shipmentBookingStartedAt)
+  return Number.isFinite(mulai) && nowMs - mulai > SHIPMENT_BOOKING_STALE_MS
+}
+
+// === Melanjutkan booking dari callback ulangan (audit U5) ===
+
+// true bila pesanan Lunas & Diproses belum ber-resi dan booking-nya tak pernah tuntas: belum pernah
+// dimulai (fungsi mati di antara tanda Lunas dan kunci booking) atau masih terkunci BOOKING. FAILED
+// dan DEFERRED sengaja TIDAK: yang pertama menunggu keputusan admin (Booking ulang), yang kedua
+// dibooking cron pagi. Dipanggil webhook pembayaran HANYA untuk callback yang datang setelah pesanan
+// Lunas — bukan dari cabang kalah-balapan, di mana callback kembarnya sedang membooking saat itu juga.
+export function needsBookingResume(
+  order: Pick<Order, 'paymentStatus' | 'status' | 'trackingNumber' | 'shipmentStatus'>,
+): boolean {
+  return (
+    order.paymentStatus === 'Lunas' &&
+    order.status === 'Diproses' &&
+    !order.trackingNumber?.trim() &&
+    (order.shipmentStatus === undefined || order.shipmentStatus === 'BOOKING')
+  )
+}
 
 // === Booking ulang ===
 
@@ -23,11 +59,13 @@ export type ShipmentActionInput = Pick<
 // Yang sengaja TIDAK boleh:
 //   - DEFERRED: cron mengantar-pickup membookingnya sendiri saat tanggal jemput masuk jendela H+2;
 //     membooking lebih awal justru ditolak Mengantar (MGT-85).
-//   - BOOKING: pemicu lain sedang memegang kunci. Bila kuncinya tertinggal (fungsi mati di tengah
-//     panggilan), resinya mungkin SUDAH terbit di Mengantar — booking lagi berisiko resi ganda dan
-//     saldo terpotong dua kali. Jalan keluarnya: cek dashboard Mengantar, lalu catat resinya manual.
+//   - BOOKING yang masih baru: pemicu lain sedang memegang kunci. Kunci yang sudah BASI (fungsi mati
+//     di tengah panggilan, lihat isBookingLockStale) BOLEH dibooking ulang: resinya mungkin sudah
+//     terbit di Mengantar, tapi POST /order memakai kunci idempotensi yang sama sehingga Mengantar
+//     mengembalikan order itu alih-alih menerbitkan resi kedua. Kunci tanpa waktu (sebelum
+//     migration 20261119120000) tetap ditolak: cek dashboard Mengantar, lalu catat resinya manual.
 //   - Pesanan belum Lunas: booking memotong saldo Mengantar untuk paket yang belum dibayar.
-export function rebookBlockReason(order: ShipmentActionInput): string | null {
+export function rebookBlockReason(order: ShipmentActionInput, nowMs: number = Date.now()): string | null {
   if (order.paymentStatus !== 'Lunas') return 'Pesanan belum lunas.'
   if (order.status === 'Dibatalkan') return 'Pesanan sudah dibatalkan.'
   if (order.trackingNumber?.trim()) return 'Pesanan sudah punya resi.'
@@ -36,10 +74,12 @@ export function rebookBlockReason(order: ShipmentActionInput): string | null {
   if (order.shipmentStatus === 'DEFERRED') {
     return 'Booking ditunda sampai tanggal jemput masuk jendela Mengantar; resi terbit otomatis lewat cron pagi.'
   }
-  if (order.shipmentStatus === 'BOOKING') {
-    return 'Booking sedang/pernah berjalan dan belum selesai. Cek dashboard Mengantar dulu; bila resinya sudah ada, catat manual.'
+  if (order.shipmentStatus === 'BOOKING' && !isBookingLockStale(order, nowMs)) {
+    return order.shipmentBookingStartedAt
+      ? 'Booking sedang berjalan. Tunggu 10 menit; bila resi belum terbit, tombol Booking ulang bisa dipakai.'
+      : 'Booking sedang/pernah berjalan dan belum selesai. Cek dashboard Mengantar dulu; bila resinya sudah ada, catat manual.'
   }
-  if (order.shipmentStatus && order.shipmentStatus !== 'FAILED') {
+  if (order.shipmentStatus && order.shipmentStatus !== 'FAILED' && order.shipmentStatus !== 'BOOKING') {
     return `Status pengiriman "${order.shipmentStatus}" tidak bisa dibooking ulang.`
   }
   return null
