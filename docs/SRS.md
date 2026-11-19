@@ -150,6 +150,7 @@ wajib dikembalikan.
 |---|---|---|
 | BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout | ✅ |
 | BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
+| BYR-14 | Setelah bayar, pembeli dipulangkan ke halaman sukses toko — termasuk pembeli HP yang membayar di aplikasi GoPay/ShopeePay (Snap mengirim `gopay.enable_callback` + `callback_url` dan `shopeepay.callback_url` = URL halaman sukses, sama dengan `callbacks.finish`) | 🟡 belum merge |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
 | BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
 | BYR-13 | Penerbitan tagihan dikunci per pesanan (`orders.invoice_claimed_at`, basi 60 dtk): dari dua permintaan bayar serentak hanya satu yang menerbitkan, yang lain menunggu ±7 dtk lalu memakai tagihan pemenang (atau 409 `INVOICE_IN_PROGRESS`). Tanpa migration → tanpa kunci (perilaku lama) (audit U11) | 🟡 belum merge |

@@ -172,6 +172,13 @@ export function buildSnapPayload(order: Order, origin: string, opts: SnapPayload
     // 3-D Secure untuk kartu kredit — wajib untuk merchant baru di Indonesia.
     credit_card: { secure: true },
     callbacks: { finish },
+    // Pembeli dari HP membayar di APLIKASI GoPay/ShopeePay (deeplink), bukan di halaman Snap, jadi
+    // `callbacks.finish` saja tak membawanya pulang: setelah bayar ia tertinggal di aplikasi dompet.
+    // Dua objek ini memberi tahu aplikasi dompet ke mana kembali (docs Snap: gopay.enable_callback +
+    // callback_url, shopeepay.callback_url). GoPay hanya menghormati URL dari request API, bukan
+    // dari dashboard. Tujuannya sama dengan `finish` — halaman yang membaca status dari database.
+    gopay: { enable_callback: true, callback_url: finish },
+    shopeepay: { callback_url: finish },
     // `expiry` = umur TRANSAKSI, dihitung dari saat tagihan dibuat (bukan saat pembeli memilih metode —
     // tanpa start_time, Midtrans menghitungnya dari pemilihan metode dan tenggat cron kita jadi meleset).
     // `page_expiry` = umur HALAMAN Snap; disamakan supaya tautan yang tersimpan mati bersamaan.
