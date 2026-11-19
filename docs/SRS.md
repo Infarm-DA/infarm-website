@@ -228,6 +228,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | ID | Kebutuhan | Status |
 |---|---|---|
 | AUT-01 | Login ke tabel `admin_users` (scrypt), sesi di cookie httpOnly bertanda tangan HMAC, 12 jam atau 30 hari dengan "Ingat Saya" | ✅ |
+| AUT-10 | Form login OMS bisa disimpan & diisi otomatis oleh pengelola sandi browser (`name` + `autoComplete="username"`/`"current-password"`); dengan "Ingat Saya", email terakhir terisi lagi setelah Keluar (localStorage, hanya email — kata sandi tak pernah disimpan aplikasi) | 🟡 belum merge |
 | AUT-02 | Halaman `/oms/dashboard/*` dijaga `proxy.ts`; tiap endpoint OMS wajib menjaga dirinya sendiri (`requireAdmin`) | ✅ |
 | AUT-03 | Peran dibaca ulang dari database tiap permintaan, tidak disimpan di cookie | ✅ |
 | AUT-04 | Permintaan lintas situs ditolak 403 `CROSS_SITE_DENIED` | ✅ |
