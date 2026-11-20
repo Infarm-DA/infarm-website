@@ -96,6 +96,12 @@ Dibuat (stok dipotong) ──bayar──▶ Lunas + Diproses ──booking──
 Kombinasi **Lunas + Dibatalkan** sah dan berarti uang sudah diterima untuk pesanan batal, sehingga
 wajib dikembalikan.
 
+**Dibatalkan adalah status akhir** (`lib/order-status-machine.ts`: `Dibatalkan: []`) — admin pun tak
+bisa menghidupkannya kembali. Pembatalan sudah mengembalikan stok, melepas kuota promo, menutup
+tagihan gateway, dan menghapus penjemputan kurir; dan Midtrans menolak `order_id` yang pernah dipakai,
+jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (keputusan pemilik
+19 Nov 2026, sejalan dengan praktik marketplace). Ide pendukung: tombol "Beli Lagi" (Notion Ideas).
+
 ## 3. Kebutuhan Fungsional: Toko
 
 ### 3.1 Katalog dan produk — rincian: [storefront-pages.md](storefront-pages.md)
@@ -149,7 +155,8 @@ wajib dikembalikan.
 | ID | Kebutuhan | Status |
 |---|---|---|
 | BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout | ✅ |
-| BYR-02 | Pembeli memilih metode di halaman gateway. Metode: QRIS, GoPay, ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, VA | ✅ |
+| BYR-02 | Pembeli memilih metode di halaman gateway. Metode (keputusan 2026-11-20): QRIS, GoPay, ShopeePay, OVO, DANA, VA — tanpa kartu kredit. Status per deployment terlihat di OMS → Pengaturan → Koneksi (OPS-13) | ✅ |
+| BYR-15 | Webhook Xendit dipensiunkan permanen: `POST /api/webhooks/xendit` selalu membalas 410 `XENDIT_RETIRED` tanpa membaca body, walau env Xendit terpasang lagi (SEC-057). Bila Xendit dipakai lagi, webhook wajib dibangun ulang dengan membaca ulang status sesi dari API Xendit | 🟡 belum merge |
 | BYR-14 | Setelah bayar, pembeli dipulangkan ke halaman sukses toko — termasuk pembeli HP yang membayar di aplikasi GoPay/ShopeePay (Snap mengirim `gopay.enable_callback` + `callback_url` dan `shopeepay.callback_url` = URL halaman sukses, sama dengan `callbacks.finish`) | 🟡 belum merge |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
 | BYR-04 | Satu pesanan satu tagihan; menekan bayar lagi memakai tagihan yang masih hidup | ✅ |
@@ -181,6 +188,8 @@ wajib dikembalikan.
 | PSN-07 | Pembatalan di `/track` wajib memasukkan email dan telepon pesanan; telepon tak pernah terisi otomatis, dan server memverifikasi ulang | ✅ |
 | PSN-08 | Tautan pembatalan bertoken HMAC berlaku 7 hari | ✅ |
 | PSN-09 | Tautan pembatalan disembunyikan di halaman sukses untuk pesanan yang sudah batal | ✅ |
+| PSN-11 | `/track?order=` dibatasi lajunya dengan ember yang sama dengan `GET /api/orders/get` (30 / 15 mnt per IP; 10 nomor TIDAK ditemukan / 15 mnt per IP). Lewat batas → pesan "Terlalu banyak percobaan", tanpa membaca database (SEC-067) | 🟡 belum merge |
+| PSN-10 | Tombol "Batalkan Pesanan" di halaman sukses hanya untuk browser pembuat pesanan: `orders/create` menitipkan tiket (cookie httpOnly `infarm_order_owner`, SameSite=Lax, 7 hari, maks. 5 pesanan) berisi token pembatalan bertanda tangan. Pengunjung tanpa tiket (orang lain yang tahu nomor invoice, perangkat/browser lain) diarahkan ke `/track` yang meminta email + telepon (SEC-063) | 🟡 belum merge |
 
 | Keadaan pesanan | Hasil |
 |---|---|
@@ -228,6 +237,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | ID | Kebutuhan | Status |
 |---|---|---|
 | AUT-01 | Login ke tabel `admin_users` (scrypt), sesi di cookie httpOnly bertanda tangan HMAC, 12 jam atau 30 hari dengan "Ingat Saya" | ✅ |
+| AUT-10 | Form login OMS bisa disimpan & diisi otomatis oleh pengelola sandi browser (`name` + `autoComplete="username"`/`"current-password"`); dengan "Ingat Saya", email terakhir terisi lagi setelah Keluar (localStorage, hanya email — kata sandi tak pernah disimpan aplikasi) | 🟡 belum merge |
 | AUT-02 | Halaman `/oms/dashboard/*` dijaga `proxy.ts`; tiap endpoint OMS wajib menjaga dirinya sendiri (`requireAdmin`) | ✅ |
 | AUT-03 | Peran dibaca ulang dari database tiap permintaan, tidak disimpan di cookie | ✅ |
 | AUT-04 | Permintaan lintas situs ditolak 403 `CROSS_SITE_DENIED` | ✅ |
@@ -299,6 +309,9 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali | ✅ |
 | OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli. Pesanan Dibatalkan tidak ikut; bila hasilnya kosong (mis. tab Dibatalkan), admin diberi pesan, bukan diam | ✅ |
 | OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
+| OPS-11 | Endpoint data internal khusus admin (SEC-066): `promotions/list` (promo nonaktif + kuota), `products/sales-count`, `products/check-sku`, dan `products/list?fresh=1` (katalog lengkap, no-store). `products/list` tanpa `fresh` = versi publik: hanya produk tampil di toko, field ringkas, cache CDN. `reviews/reviewed` (tanpa pemakai) dihapus | 🟡 belum merge |
+| OPS-12 | Pencarian cepat menerima POTONGAN nomor invoice/resi (≥4 karakter, mis. "GK8RF44F"): pencocokan persis didahulukan, nomor yang tak cocok dicari ulang sebagai "mengandung", maks. 20 hasil terbaru. Nama yang memuat angka ("testing 60") dikenali sebagai nama (khusus admin), bukan nomor invoice | 🟡 belum merge |
+| OPS-13 | OMS menampilkan lingkungan layanan deployment yang sedang berjalan (baca saja, tanpa isi kunci): tab **Pengaturan → Koneksi** (deployment, gateway bayar + SANDBOX/PRODUCTION/BELUM DIATUR/DIBLOKIR, daftar metode dari `MIDTRANS_ENABLED_PAYMENTS` dengan metode di luar kesepakatan bertanda merah, host Mengantar) dan **label kuning di header** selama ada yang belum production sungguhan. Status dihitung dari penentu yang sama dengan kode bayar/kurir (`lib/service-environment.ts`, `GET /api/oms/environment`, admin) | 🟡 belum merge |
 | OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | ✅ |
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
 | OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | ✅ |

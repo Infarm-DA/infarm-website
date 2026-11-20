@@ -272,7 +272,9 @@ export function rateLimitResponse(rule: RateRule, key?: string): NextResponse {
 //
 // Menutup separuh temuan SEC-010 (audit: "percaya X-Forwarded-For mentah"). Perbaikan di sini
 // berlaku untuk SELURUH pemakai rate limit, bukan hanya login OMS.
-export function getClientIp(request: Request): string {
+// Menerima objek ber-`headers` apa pun — Request di Route Handler, atau `{ headers: await headers() }`
+// di Server Component (mis. /track, SEC-067).
+export function getClientIp(request: { headers: { get(name: string): string | null } }): string {
   const vercel = request.headers.get('x-vercel-forwarded-for')
   if (vercel) {
     const first = vercel.split(',')[0]?.trim()

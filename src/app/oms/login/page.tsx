@@ -6,13 +6,17 @@
 // Autentikasi diverifikasi di SERVER lewat POST /api/oms/login (cek tabel admin_users di Supabase),
 // yang lalu men-set cookie sesi httpOnly bertanda tangan. Tak ada kredensial di sisi client.
 
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 // Diimpor dari @/lib/oms-redirect, BUKAN @/lib/oms-auth — berkas ini 'use client', dan
 // oms-auth.ts membawa penanda tangan sesi admin. Lihat catatan SEC-016 di oms-redirect.ts.
 import { sanitizeOmsRedirect } from '@/lib/oms-redirect'
+
+// Email terakhir yang login dengan "Ingat Saya" — HANYA email, tak pernah kata sandi. Menyimpan
+// kata sandi adalah tugas pengelola sandi browser (lihat atribut name/autoComplete di form).
+const REMEMBERED_EMAIL_KEY = 'infarm_oms_email'
 
 export default function OmsLoginPage() {
   const router = useRouter()
@@ -29,6 +33,33 @@ export default function OmsLoginPage() {
 
   // Error autentikasi umum (kredensial salah) — tampil di atas tombol login
   const [authError, setAuthError] = useState<string | null>(null)
+
+  // Setelah Keluar, email terakhir ("Ingat Saya") terisi lagi. Dibaca di effect, bukan di
+  // initializer useState, supaya render server dan render pertama di browser sama (tanpa
+  // hydration mismatch). localStorage bisa melempar (mode privat/diblokir) → abaikan.
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(REMEMBERED_EMAIL_KEY)
+      if (saved) {
+        // Sinkron sekali dari sumber eksternal (localStorage) saat mount — tak ada render beruntun.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setEmail(saved)
+        setRememberMe(true)
+      }
+    } catch {
+      // penyimpanan browser tak tersedia — form tetap kosong seperti biasa
+    }
+  }, [])
+
+  // Simpan/hapus email yang diingat sesuai centang "Ingat Saya" saat login berhasil.
+  function rememberEmail(value: string, remember: boolean) {
+    try {
+      if (remember) window.localStorage.setItem(REMEMBERED_EMAIL_KEY, value)
+      else window.localStorage.removeItem(REMEMBERED_EMAIL_KEY)
+    } catch {
+      // abaikan — hanya kenyamanan
+    }
+  }
 
   // === Validasi sederhana sisi frontend ===
   // Mengembalikan map error; kosong berarti valid. Validasi penuh tetap wajib di server.
@@ -65,6 +96,7 @@ export default function OmsLoginPage() {
 
       if (res.ok) {
         // Cookie sesi sudah di-set server (httpOnly). Balik ke tujuan awal (?redirect=) bila aman.
+        rememberEmail(email.trim(), rememberMe)
         const params = new URLSearchParams(window.location.search)
         const target = sanitizeOmsRedirect(params.get('redirect'))
         router.replace(target)
@@ -147,10 +179,15 @@ export default function OmsLoginPage() {
                 <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
                   <MailIcon />
                 </span>
+                {/* name + autoComplete="username" (bukan "email") = petunjuk yang dibutuhkan pengelola
+                    sandi Chrome/Edge untuk mengenali form LOGIN dan menawarkan "Simpan sandi?". Dengan
+                    "email" + tanpa name, Chrome menganggapnya kolom email biasa dan tak pernah mengisi
+                    otomatis setelah Keluar (laporan pemilik 19 Nov 2026). */}
                 <input
                   id="email"
+                  name="username"
                   type="email"
-                  autoComplete="email"
+                  autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="nama@infarm.id"
@@ -175,6 +212,7 @@ export default function OmsLoginPage() {
                 </span>
                 <input
                   id="password"
+                  name="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   value={password}

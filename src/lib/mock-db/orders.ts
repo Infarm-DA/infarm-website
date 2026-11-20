@@ -43,6 +43,7 @@ export {
   readTrackingSyncCandidates,
   searchOrdersByCustomerName,
   searchOrdersByInvoiceOrTracking,
+  searchOrdersByInvoiceOrTrackingFragment,
   searchOrdersByPhone,
 } from '@/lib/mock-db/orders-read'
 export type {

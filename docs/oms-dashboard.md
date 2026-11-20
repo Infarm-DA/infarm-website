@@ -15,6 +15,23 @@ diambil dari `GET /api/oms/me`**. Teks hardcode "Admin Utama / Manager Operasion
 dua jabatan itu tak pernah ada di sistem peran (`admin_users.role` hanya `admin` | `staff`).
 Prop `notificationCount={3}` yang di-hardcode di 10 halaman juga dihapus (lencana palsu).
 
+### Label lingkungan & tab Koneksi (2026-11-20)
+
+Nama env sandbox dan production SAMA (`MIDTRANS_SERVER_KEY`, `MENGANTAR_API_KEY`), kunci sandbox Midtrans akun baru
+berbentuk persis seperti production (`Mid-server-…`), dan env Sensitive Vercel tak bisa dilihat ulang. Supaya pemilik
+tak perlu menebak, OMS menampilkan lingkungan deployment yang sedang berjalan:
+
+- **`EnvironmentBadge`** di header (kiri ikon gear): pita kuning `PREVIEW · Midtrans SANDBOX · Mengantar SANDBOX`.
+  Tampil selama ADA yang belum production sungguhan — termasuk deployment production yang masih berkunci sandbox —
+  dan hilang sendiri setelah ketiganya production. Klik → `/oms/dashboard/pengaturan?tab=koneksi`.
+- **Pengaturan → Koneksi** (`KoneksiSection`, baca saja): deployment, gateway + status, daftar metode bayar yang
+  dikirim ke gateway (metode di luar kesepakatan 2026-11-20 bertanda merah, mis. kartu kredit), host Mengantar,
+  dan peringatan bila kunci kosong / DIBLOKIR.
+- Sumber: `GET /api/oms/environment` (`requireAdmin`, `no-store`) → `describeServiceEnvironment()` di
+  `src/lib/service-environment.ts`, yang memakai penentu SAMA dengan kode bayar/kurir (`deploymentEnv`,
+  `parseIsProduction`, `isLiveKey`, pola host Mengantar). **Isi kunci tak pernah dikembalikan** (dijaga unit test).
+  Klien memuatnya sekali per muatan halaman (`lib/service-environment-client.ts`). SRS OPS-13.
+
 ### Pencarian cepat di header (2026-09-17)
 
 Search bar `OmsHeader` kini berfungsi (dulu hanya kolom tanpa handler). Hasil tampil di

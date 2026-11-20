@@ -2,7 +2,8 @@
 
 // src/components/oms/OmsHeader.tsx
 // Header atas OMS yang reusable: tombol menu mobile, judul halaman dinamis,
-// search bar pencarian cepat (hasil di QuickSearchPanel), pengaturan, notifikasi, dan profil admin.
+// search bar pencarian cepat (hasil di QuickSearchPanel), label lingkungan sandbox (EnvironmentBadge),
+// pengaturan, notifikasi, dan profil admin.
 //
 // Nama & peran admin diambil dari /api/oms/me (sesi cookie HMAC), BUKAN teks hardcode.
 // Sebelumnya header menampilkan "Admin Utama / Manager Operasional" untuk siapa pun yang login —
@@ -14,6 +15,7 @@ import { Search, Settings, Menu } from 'lucide-react'
 import { useSidebar } from './SidebarContext'
 import { useQuickSearch } from './QuickSearchContext'
 import NotificationBell from './NotificationBell'
+import EnvironmentBadge from './EnvironmentBadge'
 
 type OmsHeaderProps = {
   // Judul halaman yang ditampilkan di sisi kiri header (mis. "Dashboard")
@@ -123,8 +125,9 @@ export default function OmsHeader({ title }: OmsHeaderProps) {
         />
       </form>
 
-      {/* === Aksi kanan: pengaturan, notifikasi, profil === */}
+      {/* === Aksi kanan: label lingkungan (hanya bila belum produksi), pengaturan, notifikasi, profil === */}
       <div className="flex items-center gap-2 sm:gap-3">
+        <EnvironmentBadge />
         <Link
           href="/oms/dashboard/pengaturan"
           aria-label="Pengaturan"

@@ -8,6 +8,10 @@
 //   4. Hari Libur         → store_settings.pickup_holidays (gudang tutup, kurir tak dijadwalkan)
 //   5. Jam Penjemputan    → store_settings.pickup_schedule (jam jemput & batas pesanan, rutin dan
 //                           khusus per tanggal, untuk semua ekspedisi atau per ekspedisi)
+//   6. Koneksi            → BACA SAJA: pembayaran & kurir tersambung ke sandbox/production
+//                           (GET /api/oms/environment, dari env Vercel). Bisa dibuka langsung
+//                           lewat ?tab=koneksi — tautan label kuning di header OMS.
+//                           (?tab= berlaku untuk semua tab: profil|stok|minimum|libur|jam|koneksi)
 //
 // AKSES: halaman ini terbuka untuk sesi OMS apa pun perannya (staff perlu melihat aturan yang
 // berlaku), tapi TOMBOL SIMPAN hanya untuk peran 'admin'. Penyembunyian tombol BUKAN penjagaan —
@@ -15,16 +19,17 @@
 //
 // Operasi data via API Route (bukan server action) sesuai aturan CLAUDE.md.
 
-import { useEffect, useState } from 'react'
-import { CalendarOff, CheckCircle2, Clock, Lock, Store, TriangleAlert, Wallet } from 'lucide-react'
+import { use, useEffect, useState } from 'react'
+import { CalendarOff, CheckCircle2, Clock, Lock, PlugZap, Store, TriangleAlert, Wallet } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
 import { ProfilTokoSection } from '@/components/oms/pengaturan/ProfilTokoSection'
 import { ThresholdStokSection } from '@/components/oms/pengaturan/ThresholdStokSection'
 import { MinimumBelanjaSection } from '@/components/oms/pengaturan/MinimumBelanjaSection'
 import { HariLiburSection } from '@/components/oms/pengaturan/HariLiburSection'
 import { JamPenjemputanSection } from '@/components/oms/pengaturan/JamPenjemputanSection'
+import { KoneksiSection } from '@/components/oms/pengaturan/KoneksiSection'
 
-type TabKey = 'profil' | 'stok' | 'minimum' | 'libur' | 'jam'
+type TabKey = 'profil' | 'stok' | 'minimum' | 'libur' | 'jam' | 'koneksi'
 
 const TABS: { key: TabKey; label: string; icon: typeof Store }[] = [
   { key: 'profil', label: 'Profil Toko', icon: Store },
@@ -32,10 +37,21 @@ const TABS: { key: TabKey; label: string; icon: typeof Store }[] = [
   { key: 'minimum', label: 'Minimum Belanja', icon: Wallet },
   { key: 'libur', label: 'Hari Libur', icon: CalendarOff },
   { key: 'jam', label: 'Jam Penjemputan', icon: Clock },
+  { key: 'koneksi', label: 'Koneksi', icon: PlugZap },
 ]
 
-export default function PengaturanPage() {
-  const [tab, setTab] = useState<TabKey>('profil')
+// Tab awal dari ?tab= (mis. tautan label lingkungan di header → ?tab=koneksi); nilai lain → Profil.
+function initialTab(raw: string | string[] | undefined): TabKey {
+  const wanted = Array.isArray(raw) ? raw[0] : raw
+  return TABS.find((t) => t.key === wanted)?.key ?? 'profil'
+}
+
+export default function PengaturanPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ [key: string]: string | string[] | undefined }>
+}) {
+  const [tab, setTab] = useState<TabKey>(initialTab(use(searchParams).tab))
   const [canEdit, setCanEdit] = useState(false)
   const [roleLoaded, setRoleLoaded] = useState(false)
   const [toast, setToast] = useState('')
@@ -109,6 +125,7 @@ export default function PengaturanPage() {
         {tab === 'minimum' && <MinimumBelanjaSection canEdit={canEdit} onSaved={setToast} />}
         {tab === 'libur' && <HariLiburSection canEdit={canEdit} onSaved={setToast} />}
         {tab === 'jam' && <JamPenjemputanSection canEdit={canEdit} onSaved={setToast} />}
+        {tab === 'koneksi' && <KoneksiSection />}
       </div>
 
       {/* Toast sukses */}

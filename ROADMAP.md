@@ -159,9 +159,9 @@ Butuh keputusan pemilik toko sebelum disentuh (semuanya hasil audit, bukan dugaa
 | Temuan | Catatan |
 |---|---|
 | `GET /api/orders/get` — IDOR (temuan S-2); route-nya dead code, kandidat dihapus | `docs/security/` |
-| ~~Nomor invoice mudah ditebak~~ **selesai** — `generateInvoiceNumber()` kini 8 karakter base32 dari `crypto.randomUUID()` (40 bit). **Sisa**: pesanan lama masih bernomor 4 digit, dan `/checkout/success` masih menerbitkan token pembatalan untuk invoice apa pun | `docs/security/` |
-| `/checkout/success` & `/track` belum di-gate verifikasi no. telepon — `/track` kini juga menampilkan isi belanja & nominal (kartu Produk Dipesan), jadi gate-nya lebih berharga daripada sebelumnya | `docs/security/` |
-| `order_items` masih anon-readable di DB live (schema drift dari migration) | `docs/security/` |
+| ~~Nomor invoice mudah ditebak~~ **selesai** — `generateInvoiceNumber()` kini 8 karakter base32 dari `crypto.randomUUID()` (40 bit). **Sisa**: pesanan lama masih bernomor 4 digit. Token pembatalan di `/checkout/success` kini hanya untuk browser pembuat pesanan (SEC-063, 19 Nov 2026) | `docs/security/` |
+| `/track` belum di-gate verifikasi no. telepon — tetap terbuka by nomor invoice (data sudah disamarkan), tapi sejak 20 Nov 2026 dibatasi lajunya bersama `orders/get` (SEC-067). Pembatalan di `/track` tetap wajib email + telepon | `docs/security/` |
+| ~~`order_items` masih anon-readable di DB live~~ **selesai** — RLS aktif sejak 14 Sep 2026 (SEC-017 Verified); audit 19 Nov 2026 mengonfirmasi anon ditolak 401 di preview | `docs/security/` |
 | ~~No. telepon belum divalidasi ulang di server pada `orders/create`~~ **selesai** — telepon & email wajib dan divalidasi server (audit U9, PR #135) | `docs/security/` |
 | ~~`shippingCost <= 0 → 0` (perlu ditinjau)~~ **selesai** — `orders/create` kini mencocokkan ongkir kiriman client dengan daftar tarif Mengantar yang dihitung server sendiri (cache 10 mnt, dihitung ulang saat miss); tak cocok → `409 SHIPPING_MISMATCH`. **Sisa**: tidak ada — bila Mengantar tak bisa dihubungi DAN cache kosong, pesanan kini ditolak `503` (sebabnya di hulu, bukan pembeli) alih-alih menerima ongkir dari client | `docs/security/` |
 | ~~`mock-db/*` belum diberi `import 'server-only'`~~ **selesai** — seluruh mock-db + 7 modul server lain (audit U13, PR #135) | `docs/security/` |

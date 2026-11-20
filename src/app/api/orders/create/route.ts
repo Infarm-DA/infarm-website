@@ -60,6 +60,7 @@ import { EMAIL_DOMAIN_NOT_FOUND_MESSAGE } from '@/lib/email'
 import { checkEmailDomain } from '@/lib/email-domain'
 import { courierDisplayName } from '@/lib/mengantar-estimate'
 import { claimOrderKey, orderKeyContext, replayIfKnown } from '@/lib/order-create-idempotency'
+import { attachOrderOwnerCookie } from '@/lib/order-token'
 import {
   completeOrderIdempotencyKey,
   releaseOrderIdempotencyKey,
@@ -274,7 +275,12 @@ export async function POST(request: Request) {
   if ('response' in kunci) return kunci.response
   const orderKey = kunci.context
   const replay = await replayIfKnown(orderKey)
-  if (replay) return replay
+  if (replay) {
+    // Permintaan ulang dari browser yang sama → tiket pemilik ikut diperbarui (SEC-063).
+    const invoice = ((await replay.clone().json().catch(() => ({}))) as { invoice?: unknown }).invoice
+    if (typeof invoice === 'string') attachOrderOwnerCookie(replay, request, invoice)
+    return replay
+  }
 
   // === Identitas pembeli divalidasi BENTUKNYA di server (menutup SEC-022) ===
   //
@@ -935,7 +941,7 @@ export async function POST(request: Request) {
     // Hanya nomor invoice yang dikembalikan — checkout cukup memakainya untuk menerbitkan tagihan
     // dan membuka halaman status. Seluruh objek pesanan (alamat, telepon, rincian internal) dulu ikut
     // terkirim tanpa dipakai siapa pun (audit U12); halaman sukses & lacak membaca dari server.
-    return NextResponse.json(
+    const created = NextResponse.json(
       {
         success: true,
         invoice: saved.orderId,
@@ -945,6 +951,10 @@ export async function POST(request: Request) {
       },
       { status: 201 },
     )
+    // Tiket pemilik: hanya browser ini yang mendapat tombol "Batalkan Pesanan" langsung di halaman
+    // sukses; orang lain yang tahu nomor invoicenya diarahkan ke /track (SEC-063).
+    attachOrderOwnerCookie(created, request, saved.orderId)
+    return created
   } catch (e) {
     // Pesanan tak jadi dibuat → lepaskan klaim supaya pembeli bisa mencoba lagi dengan kunci yang
     // sama. Klaim yang sudah berinvoice tak tersentuh (lihat releaseOrderIdempotencyKey).
