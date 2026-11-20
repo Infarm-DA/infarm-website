@@ -547,6 +547,9 @@ Cache Components (`use cache`/PPR) **belum aktif** → pakai caching klasik Next
   menggantikan ini: ia cache data DI DALAM fungsi, fungsinya tetap dijalankan.
   **`?fresh=1` = lolos cache** (`private, no-store`): WAJIB dipakai OMS (`/api/products/list?fresh=1`)
   dan checkout saat memuat ulang promo setelah 409 `PROMO_QUOTA_EXHAUSTED` (`freshUrl()`).
+  ⚠️ Sejak 20 Nov 2026 (SEC-066) `products/list?fresh=1` **khusus admin** (401 tanpa sesi) dan
+  memuat katalog lengkap; `products/list` tanpa `fresh` hanya produk tampil di toko dengan field
+  ringkas. `promotions/list`, `products/sales-count`, `products/check-sku` juga khusus admin.
   **Endpoint publik baru** yang isinya sama untuk semua orang → pakai `publicCacheHeaders`; yang
   bergantung sesi/cookie atau galat (4xx/5xx) → JANGAN. Cek: dua `curl -I` berturut-turut ke
   production harus MISS → HIT.
@@ -564,8 +567,8 @@ Cache Components (`use cache`/PPR) **belum aktif** → pakai caching klasik Next
   **Kalau nambah titik mutasi baru, WAJIB tambah `revalidateTag` yang sesuai** (kalau bolong → data basi).
 - **Resolusi produk hemat**: keranjang pakai `GET /api/products/by-ids?ids=` (cached), autocomplete
   hero pakai `GET /api/products/search?q=` (cached, maks 8) — BUKAN lagi tarik seluruh katalog via
-  `/api/products/list`. `/api/products/list` (full, tanpa cache) tetap dipakai OMS & sebagian storefront
-  lama (checkout/ProductCatalog/ReviewForm) — kandidat migrasi ke by-ids/paginasi saat katalog membesar.
+  `/api/products/list`. Storefront tak lagi memanggil `/api/products/list`; OMS memakai versi
+  `?fresh=1` (khusus admin, lengkap), dan versi publiknya tinggal dipakai uji e2e checkout.
 - **Storage**: upload gambar baru pakai `cacheControl: '3600'` (`mock-db/products.ts`); efek hanya untuk upload baru.
 - **Catatan**: `revalidate`/`revalidateTag`/`x-vercel-cache` hanya efektif di **production Vercel**
   (bukan `next dev`). API route handler selalu `x-vercel-cache: MISS` (tak di-CDN-cache) walau data
@@ -876,6 +879,14 @@ ada di tempat aslinya; ROADMAP.md adalah indeks + penunjuknya.
   - `fix: perbaiki kalkulasi ongkir Mengantar`
 - Jangan push langsung ke branch utama — gunakan PR, merge commit (bukan squash), supaya satu
   perbaikan di PR gabungan masih bisa dibatalkan sendiri
+- **`master` hanya berubah lewat Pull Request yang CI-nya hijau — tanpa pengecualian, termasuk untuk
+  asisten AI.** Dilarang `git push origin master`, `git commit` lalu push di `master`, force-push ke
+  `master`, atau merge lokal ke `master` lalu push. Semua kerja di branch (`feat/…`, `fix/…`,
+  `chore/…`), lalu PR. ⚠️ GitHub TIDAK menegakkan aturan ini untuk kita: repo private di akun gratis
+  tak bisa memasang *branch protection* / *rulesets* (butuh GitHub Pro; dicek 19 Nov 2026 — itu
+  sebabnya notifikasi "Protect your branch" terus muncul). Satu-satunya pagar adalah kebiasaan ini,
+  jadi perlakukan sebagai aturan keras. Bila kelak pindah ke GitHub Pro/Team, pasang branch
+  protection untuk `master`: wajib PR + status check CI hijau.
 
 ### Jalur Uji & PR — Hemat Build Vercel (keputusan pemilik 2026-11-06)
 
@@ -967,7 +978,9 @@ GA_API_SECRET                    # server-only, OPSIONAL. API secret Measurement
                                  # Dipasangkan dengan NEXT_PUBLIC_GA_ID di atas — keduanya harus ada.
 
 # Sudah dipakai sekarang (Webhook Xendit)
-XENDIT_CALLBACK_TOKEN            # server-only, WAJIB. Dibandingkan waktu-konstan dengan header
+XENDIT_CALLBACK_TOKEN            # ⚠️ TIDAK DIPAKAI LAGI sejak 20 Nov 2026: webhook Xendit dipensiunkan
+                                 # permanen dan selalu membalas 410 (SEC-057). Catatan di bawah = sejarah.
+                                 # server-only, WAJIB. Dibandingkan waktu-konstan dengan header
                                  # `x-callback-token` di POST /api/webhooks/xendit. Xendit TIDAK
                                  # menandatangani body-nya (tak ada HMAC seperti Stripe), jadi token
                                  # ini satu-satunya pembeda callback asli vs palsu. Ambil dari

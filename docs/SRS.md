@@ -96,6 +96,12 @@ Dibuat (stok dipotong) ──bayar──▶ Lunas + Diproses ──booking──
 Kombinasi **Lunas + Dibatalkan** sah dan berarti uang sudah diterima untuk pesanan batal, sehingga
 wajib dikembalikan.
 
+**Dibatalkan adalah status akhir** (`lib/order-status-machine.ts`: `Dibatalkan: []`) — admin pun tak
+bisa menghidupkannya kembali. Pembatalan sudah mengembalikan stok, melepas kuota promo, menutup
+tagihan gateway, dan menghapus penjemputan kurir; dan Midtrans menolak `order_id` yang pernah dipakai,
+jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (keputusan pemilik
+19 Nov 2026, sejalan dengan praktik marketplace). Ide pendukung: tombol "Beli Lagi" (Notion Ideas).
+
 ## 3. Kebutuhan Fungsional: Toko
 
 ### 3.1 Katalog dan produk — rincian: [storefront-pages.md](storefront-pages.md)
@@ -303,7 +309,8 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | OPS-02 | Admin mengubah status pesanan; membatalkan mengembalikan stok dan menandai refund bila Lunas. Permintaan yang kalah dari perubahan status lain ditolak 409, sehingga efek pembatalan berjalan sekali | ✅ |
 | OPS-03 | Ekspor CSV per baris produk, tanpa data pribadi pembeli. Pesanan Dibatalkan tidak ikut; bila hasilnya kosong (mis. tab Dibatalkan), admin diberi pesan, bukan diam | ✅ |
 | OPS-04 | Pencarian cepat: invoice/resi untuk semua peran, nama/telepon hanya admin | ✅ |
-| OPS-10 | Pencarian cepat menerima POTONGAN nomor invoice/resi (≥4 karakter, mis. "GK8RF44F"): pencocokan persis didahulukan, nomor yang tak cocok dicari ulang sebagai "mengandung", maks. 20 hasil terbaru. Nama yang memuat angka ("testing 60") dikenali sebagai nama (khusus admin), bukan nomor invoice | 🟡 belum merge |
+| OPS-11 | Endpoint data internal khusus admin (SEC-066): `promotions/list` (promo nonaktif + kuota), `products/sales-count`, `products/check-sku`, dan `products/list?fresh=1` (katalog lengkap, no-store). `products/list` tanpa `fresh` = versi publik: hanya produk tampil di toko, field ringkas, cache CDN. `reviews/reviewed` (tanpa pemakai) dihapus | 🟡 belum merge |
+| OPS-12 | Pencarian cepat menerima POTONGAN nomor invoice/resi (≥4 karakter, mis. "GK8RF44F"): pencocokan persis didahulukan, nomor yang tak cocok dicari ulang sebagai "mengandung", maks. 20 hasil terbaru. Nama yang memuat angka ("testing 60") dikenali sebagai nama (khusus admin), bukan nomor invoice | 🟡 belum merge |
 | OPS-05 | Kolom Pembayaran menampilkan status refund di bawah badge Lunas; yang masih perlu tindakan tertaut ke Pengembalian Dana | ✅ |
 | OPS-06 | Booking gagal dan penjemputan yang gagal dihapus terlihat di baris pesanan, dengan tombol coba hapus lagi dan "Sudah dihapus manual" | ✅ |
 | OPS-07 | "Catat resi manual" (khusus peran admin) untuk pesanan Diproses + Lunas tanpa resi yang dibooking di luar sistem (kurir menolak rute, saldo Mengantar kurang, Mengantar bermasalah, kunci booking tertinggal): kurir, layanan, resi, tanggal jemput & _id Mengantar opsional. Status tetap Diproses, shipment_status jadi BOOKED; tak menimpa resi yang sudah ada | ✅ |
