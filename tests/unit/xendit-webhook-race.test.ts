@@ -1,27 +1,46 @@
 // tests/unit/xendit-webhook-race.test.ts
-// Dua callback Xendit untuk SATU pembayaran yang tiba serentak hanya boleh membooking kurir sekali.
+// Dua notifikasi pembayaran untuk SATU pesanan yang tiba serentak hanya boleh membooking kurir sekali,
+// dan notifikasi ulangan untuk pesanan Lunas yang booking-nya terputus harus melanjutkannya (U5).
 //
-// Terukur 2026-10-05 (INV-20261005-YV2GX0NS): `payment_session.completed` dan `payment.capture`
-// tiba 0,17 detik berselisih, keduanya membaca "belum Lunas", dan keduanya memanggil POST /order.
+// Asal kasusnya: 2026-10-05 (INV-20261005-YV2GX0NS) dua callback Xendit tiba 0,17 detik berselisih,
+// keduanya membaca "belum Lunas", dan keduanya memanggil POST /order. Webhook Xendit sudah
+// dipensiunkan (SEC-057), tapi penjaganya ada di lib/payment-settlement.ts (handlePaid) yang dipakai
+// webhook Midtrans — Midtrans pun menyatakan notifikasi bisa terkirim ganda. Jadi yang diuji di sini
+// langsung handlePaid, persis seperti yang dipanggil webhook.
 //
-// Database di sini diganti tiruan dalam memori. Yang diuji adalah KONTRAK yang dipakai webhook:
-// claimPaidTransition menilai syaratnya saat menulis (atomik — di tiruan ini, bagian sinkron setelah
-// `await`), sedangkan getOrderByOrderId bisa mengembalikan baris yang sudah basi.
+// Database diganti tiruan dalam memori. Kontrak yang diuji: claimPaidTransition menilai syaratnya saat
+// menulis (atomik — di tiruan ini, bagian sinkron setelah `await`), sedangkan getOrderByOrderId bisa
+// mengembalikan baris yang sudah basi.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Order } from '@/types/order'
+import { getOrderByOrderId } from '@/lib/mock-db/orders'
+import { handlePaid } from '@/lib/payment-settlement'
+import { POST as xenditWebhook } from '@/app/api/webhooks/xendit/route'
 
 const INVOICE = 'INV-20261005-YV2GX0NS'
 const TOTAL = 75120
+const LOG = '[uji-webhook]'
 
-const db = {
-  paymentStatus: 'Menunggu' as Order['paymentStatus'],
-  status: 'Menunggu Pembayaran' as Order['status'],
-  paymentMethod: undefined as string | undefined,
-  shipmentStatus: undefined as Order['shipmentStatus'],
-}
+// vi.hoisted: modul yang diuji diimpor statis di atas, jadi tiruan & keadaan DB harus sudah ada
+// SEBELUM pabrik vi.mock dijalankan (vi.mock diangkat ke puncak berkas).
+const { db, booking, purchase } = vi.hoisted(() => {
+  const db = {
+    paymentStatus: 'Menunggu' as 'Lunas' | 'Menunggu' | 'Gagal',
+    status: 'Menunggu Pembayaran' as string,
+    paymentMethod: undefined as string | undefined,
+    shipmentStatus: undefined as string | undefined,
+  }
+  // Seperti aslinya, booking yang gagal menulis shipment_status FAILED ke pesanan.
+  const booking = vi.fn(async () => {
+    db.shipmentStatus = 'FAILED'
+    return { status: 'FAILED', reason: 'courier-rejected', detail: '-' }
+  })
+  const purchase = vi.fn(async () => undefined)
+  return { db, booking, purchase }
+})
 
-// Satu putaran event loop: memberi callback kembar kesempatan menyela di antara baca dan tulis.
+// Satu putaran event loop: memberi notifikasi kembar kesempatan menyela di antara baca dan tulis.
 const yieldTurn = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 const snapshot = (): Order =>
@@ -34,13 +53,6 @@ const snapshot = (): Order =>
     shipmentStatus: db.shipmentStatus,
     items: [],
   }) as unknown as Order
-
-// Seperti aslinya, booking yang gagal menulis shipment_status FAILED ke pesanan.
-const booking = vi.fn(async () => {
-  db.shipmentStatus = 'FAILED'
-  return { status: 'FAILED', reason: 'courier-rejected', detail: '-' }
-})
-const purchase = vi.fn(async () => undefined)
 
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn(), revalidateTag: vi.fn() }))
 vi.mock('@/lib/shipment-booking', () => ({ bookShipmentForPaidOrder: booking }))
@@ -66,50 +78,18 @@ vi.mock('@/lib/mock-db/orders', () => ({
     db.paymentMethod = method
     return true
   },
-  settleRefundByReference: vi.fn(),
+  recordPaymentAfterCancel: vi.fn(),
 }))
 
-const sessionCompleted = {
-  event: 'payment_session.completed',
-  business_id: 'biz',
-  created: '2026-10-05T06:34:16Z',
-  data: {
-    payment_session_id: 'ps-1',
-    reference_id: INVOICE,
-    status: 'COMPLETED',
-    amount: String(TOTAL),
-    currency: 'IDR',
-    payment_request_id: 'pr-1',
-    payment_id: 'py-1',
-  },
+// Satu notifikasi "pembayaran berhasil" — persis urutan yang dilakukan webhook: baca pesanan, lalu
+// serahkan ke handlePaid. `metode` hanya dibawa sebagian notifikasi (mis. capture, bukan sesi).
+async function notifikasiLunas(transactionId: string, metode?: string) {
+  const order = (await getOrderByOrderId(INVOICE))!
+  return handlePaid(order, INVOICE, LOG, transactionId, metode)
 }
 
-const paymentCapture = {
-  event: 'payment.capture',
-  business_id: 'biz',
-  created: '2026-10-05T06:34:16Z',
-  data: {
-    payment_id: 'py-1',
-    payment_request_id: 'pr-1',
-    reference_id: INVOICE,
-    status: 'SUCCEEDED',
-    request_amount: String(TOTAL),
-    currency: 'IDR',
-    channel_code: 'MANDIRI_DIRECT_DEBIT',
-    captures: [{ capture_id: 'cap-1', capture_amount: String(TOTAL), capture_timestamp: '2026-10-05T06:34:16Z' }],
-  },
-}
-
-const callback = (body: unknown) =>
-  new Request('http://localhost/api/webhooks/xendit', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-callback-token': 'token-uji' },
-    body: JSON.stringify(body),
-  })
-
-describe('webhook Xendit — dua callback serentak untuk satu pembayaran', () => {
+describe('handlePaid — notifikasi pembayaran kembar & ulangan', () => {
   beforeEach(() => {
-    process.env.XENDIT_CALLBACK_TOKEN = 'token-uji'
     db.paymentStatus = 'Menunggu'
     db.status = 'Menunggu Pembayaran'
     db.paymentMethod = undefined
@@ -118,10 +98,8 @@ describe('webhook Xendit — dua callback serentak untuk satu pembayaran', () =>
     purchase.mockClear()
   })
 
-  it('hanya satu yang membooking kurir dan mengirim purchase GA4', async () => {
-    const { POST } = await import('@/app/api/webhooks/xendit/route')
-
-    const [a, b] = await Promise.all([POST(callback(sessionCompleted)), POST(callback(paymentCapture))])
+  it('dua notifikasi serentak: hanya satu yang membooking kurir dan mengirim purchase GA4', async () => {
+    const [a, b] = await Promise.all([notifikasiLunas('ps-1'), notifikasiLunas('py-1', 'MANDIRI_DIRECT_DEBIT')])
 
     expect(a.status).toBe(200)
     expect(b.status).toBe(200)
@@ -130,35 +108,40 @@ describe('webhook Xendit — dua callback serentak untuk satu pembayaran', () =>
     expect(db.paymentStatus).toBe('Lunas')
   })
 
-  it('callback yang kalah tetap melengkapi metode bayar yang hanya dibawanya', async () => {
-    const { POST } = await import('@/app/api/webhooks/xendit/route')
-
-    // Sesi menang (tanpa channel_code); capture kalah tapi membawa metodenya.
-    await Promise.all([POST(callback(sessionCompleted)), POST(callback(paymentCapture))])
-
+  it('notifikasi yang kalah tetap melengkapi metode bayar yang hanya dibawanya', async () => {
+    await Promise.all([notifikasiLunas('ps-1'), notifikasiLunas('py-1', 'MANDIRI_DIRECT_DEBIT')])
     expect(db.paymentMethod).toBe('MANDIRI_DIRECT_DEBIT')
   })
 
-  it('callback ulangan yang tiba belakangan tak membooking lagi', async () => {
-    const { POST } = await import('@/app/api/webhooks/xendit/route')
-
-    await POST(callback(sessionCompleted))
-    await POST(callback(paymentCapture))
-    await POST(callback(sessionCompleted))
-
+  it('notifikasi ulangan yang tiba belakangan tak membooking lagi', async () => {
+    await notifikasiLunas('ps-1')
+    await notifikasiLunas('py-1', 'MANDIRI_DIRECT_DEBIT')
+    await notifikasiLunas('ps-1')
     expect(booking).toHaveBeenCalledTimes(1)
   })
 
-  it('callback ulangan untuk pesanan Lunas yang booking-nya tak pernah dimulai → booking dilanjutkan (audit U5)', async () => {
-    const { POST } = await import('@/app/api/webhooks/xendit/route')
+  it('notifikasi ulangan untuk pesanan Lunas yang booking-nya tak pernah dimulai → booking dilanjutkan (audit U5)', async () => {
     // Fungsi pertama mati setelah menandai Lunas, sebelum memasang kunci booking.
     db.paymentStatus = 'Lunas'
     db.status = 'Diproses'
 
-    const res = await POST(callback(sessionCompleted))
+    const res = await notifikasiLunas('ps-1')
 
     expect(res.status).toBe(200)
     expect(booking).toHaveBeenCalledTimes(1)
     expect(purchase).not.toHaveBeenCalled()
+  })
+})
+
+describe('webhook Xendit dipensiunkan (SEC-057)', () => {
+  it('selalu 410, tanpa membaca body atau menyentuh pesanan — walau token terpasang', async () => {
+    process.env.XENDIT_CALLBACK_TOKEN = 'token-uji'
+    db.paymentStatus = 'Menunggu'
+    booking.mockClear()
+    const res = await xenditWebhook()
+    expect(res.status).toBe(410)
+    expect(await res.json()).toMatchObject({ code: 'XENDIT_RETIRED' })
+    expect(booking).not.toHaveBeenCalled()
+    expect(db.paymentStatus).toBe('Menunggu')
   })
 })
