@@ -1,7 +1,7 @@
 // src/app/api/warehouses/list/route.ts
 // Daftar gudang untuk halaman OMS "Kelola Gudang".
 //
-// ADMIN ONLY. Berbeda dengan /api/products/list yang publik: baris gudang memuat
+// ADMIN ONLY. Berbeda dengan /api/products/list versi publik: baris gudang memuat
 // mengantar_origin_id (alamat asal kirim) dan koordinat gudang — data operasional yang tak perlu
 // diketahui pembeli. Storefront tidak pernah membaca endpoint ini; ia hanya melihat hasil akhirnya
 // (ongkir & stok) lewat lapisan src/lib/warehouse.ts.

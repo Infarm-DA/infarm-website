@@ -9,7 +9,7 @@
 //
 // FILTER: state disimpan di URL query params (pola sama dengan halaman Pesanan) agar bisa
 // di-bookmark & di-share, tapi PENYARINGANNYA di client atas data yang sudah dimuat —
-// /api/products/list juga dipakai storefront, jadi endpoint itu sengaja tidak disentuh.
+// /api/products/list?fresh=1 = versi KHUSUS ADMIN (lengkap, tanpa cache); versi publik tanpa fresh hanya produk tayang (SEC-066).
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'

@@ -10,6 +10,8 @@
 // sama — mengambilnya dari klien berarti dua panggilan untuk satu halaman.
 
 import type { Metadata } from 'next'
+import { headers } from 'next/headers'
+import { RATE_LIMITS, RATE_LIMIT_MESSAGE, getClientIp, isOverLimit, recordAttempt } from '@/lib/rate-limit'
 import Link from 'next/link'
 import Image from 'next/image'
 import { Phone, MapPin, Package, Clock } from 'lucide-react'
@@ -45,8 +47,28 @@ type TrackPageProps = {
 export default async function TrackPage({ searchParams }: TrackPageProps) {
   const { order } = await searchParams
   const hasQuery = typeof order === 'string' && order.trim().length > 0
+
+  // === Pembatas laju (SEC-067) ===
+  // Halaman ini menjawab "nomor invoice ini ada atau tidak" untuk siapa pun, dan tiap kunjungan
+  // ber-resi juga memanggil API pelacakan Mengantar. Ember SAMA dengan GET /api/orders/get (kunci
+  // order-get:*): ancamannya sama — menebak nomor invoice — jadi jatahnya tak boleh bisa dipecah ke
+  // dua pintu. Lapis meleset hanya menghitung nomor yang TIDAK ditemukan, supaya pembeli yang
+  // memuat ulang halaman pesanannya sendiri tak pernah tertahan.
+  let limited = false
+  let kunciMeleset = ''
+  if (hasQuery) {
+    const ip = getClientIp({ headers: await headers() })
+    const kunciUmum = `order-get:ip:${ip}`
+    kunciMeleset = `order-get:ip-miss:${ip}`
+    limited =
+      isOverLimit(kunciUmum, RATE_LIMITS.ORDER_GET_IP) ||
+      isOverLimit(kunciMeleset, RATE_LIMITS.ORDER_GET_IP_MISS)
+    if (!limited) recordAttempt(kunciUmum, RATE_LIMITS.ORDER_GET_IP)
+  }
+
   // Ambil order REAL dari Supabase (buang '#' di depan bila ada)
-  const found = hasQuery ? await getOrderByOrderId(order!.trim().replace(/^#/, '')) : null
+  const found = hasQuery && !limited ? await getOrderByOrderId(order!.trim().replace(/^#/, '')) : null
+  if (hasQuery && !limited && !found) recordAttempt(kunciMeleset, RATE_LIMITS.ORDER_GET_IP_MISS)
 
   return (
     <div className="flex min-h-screen flex-col bg-brand-surface pt-14 text-zinc-900">
@@ -72,7 +94,7 @@ export default async function TrackPage({ searchParams }: TrackPageProps) {
         {found ? (
           <TrackResult order={found} />
         ) : (
-          <SearchState hasQuery={hasQuery} query={order} />
+          <SearchState hasQuery={hasQuery} query={order} limited={limited} />
         )}
       </main>
     </div>
@@ -287,7 +309,7 @@ async function TrackResult({ order }: { order: Order }) {
 
 // === State pencarian / tidak ditemukan ===
 
-function SearchState({ hasQuery, query }: { hasQuery: boolean; query?: string }) {
+function SearchState({ hasQuery, query, limited }: { hasQuery: boolean; query?: string; limited?: boolean }) {
   return (
     // max-w-md dipertahankan di sini: form pencarian tak ikut melebar walau <main> kini max-w-5xl
     // di lg+ (pelebaran itu hanya untuk layout dua kolom hasil pelacakan).
@@ -303,7 +325,11 @@ function SearchState({ hasQuery, query }: { hasQuery: boolean; query?: string })
         {hasQuery && (
           <div role="alert" className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertIcon />
-            <span>Nomor pesanan tidak ditemukan. Periksa kembali nomor pada email konfirmasi / nota belanja Anda.</span>
+            <span>
+              {limited
+                ? RATE_LIMIT_MESSAGE
+                : 'Nomor pesanan tidak ditemukan. Periksa kembali nomor pada email konfirmasi / nota belanja Anda.'}
+            </span>
           </div>
         )}
 
