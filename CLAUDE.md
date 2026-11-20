@@ -1086,9 +1086,11 @@ APP_ENV                          # server-only, OPSIONAL — HANYA untuk hosting
                                  # tulis berbayar ke host/kunci PRODUKSI ditolak. WAJIB 'production' bila
                                  # toko kelak di-host sendiri. Dibaca HANYA oleh src/lib/deployment-env.ts.
 MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
-                                 # keputusan 2026-10-21 (QRIS, e-wallet, kartu, VA):
-                                 #   other_qris,gopay,shopeepay,credit_card,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
-                                 # (echannel = Mandiri Bill; tambah dana,ovo bila akun menyediakannya).
+                                 # keputusan 2026-11-20 (QRIS, e-wallet, VA — TANPA kartu kredit):
+                                 #   other_qris,gopay,shopeepay,ovo,dana,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
+                                 # (echannel = Mandiri Bill). Di production isi HANYA metode yang sudah
+                                 # aktif di akun Midtrans production. Cek hasilnya di OMS → Pengaturan →
+                                 # Koneksi (metode di luar kesepakatan tampil merah).
                                  # KOSONG = semua metode yang aktif di akun tampil. Set di Production &
                                  # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
@@ -1101,10 +1103,10 @@ MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments
                                  # Automation" (VERCEL_AUTOMATION_BYPASS_SECRET otomatis ikut di URL).
 ```
 
-> **Metode bayar yang dipakai (keputusan pemilik 2026-10-21, menggantikan keputusan 2026-10-20):**
-> **QRIS**; e-wallet **GoPay, ShopeePay** (+ **OVO, DANA** bila tersedia di akun Midtrans); **kartu
-> kredit**; dan **Virtual Account** (BARU — BCA, BNI, BRI, Mandiri, Permata, CIMB, bank lain). Direct
-> debit, gerai retail, dan paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
+> **Metode bayar yang dipakai (keputusan 2026-11-20, dikonfirmasi tertulis tim marketing; menggantikan
+> keputusan 2026-10-21):** **QRIS**; e-wallet **GoPay, ShopeePay, OVO, DANA**; dan **Virtual Account**
+> (BCA, BNI, BRI, Mandiri, Permata, CIMB, bank lain). **Kartu kredit**, direct debit, gerai retail, dan
+> paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
 > `MIDTRANS_ENABLED_PAYMENTS` (kode `enabled_payments`, lihat env di bawah); di Xendit lewat
 > `XENDIT_ALLOWED_CHANNELS`.
 > ⚠️ **VA tidak bisa direfund lewat API** (Xendit maupun Midtrans — refund Midtrans hanya kartu,

@@ -60,7 +60,7 @@ Disimpulkan dari keputusan yang ada. Urutan dan targetnya perlu ditetapkan pemil
 
 ### Termasuk
 - Katalog, pencarian, keranjang, checkout tanpa akun
-- Pembayaran online lewat gateway: QRIS, e-wallet, kartu kredit, VA
+- Pembayaran online lewat gateway: QRIS, e-wallet (GoPay, ShopeePay, OVO, DANA), VA — tanpa kartu kredit (keputusan 2026-11-20)
 - Pengiriman J&T dan Shopee Express lewat Mengantar, booking otomatis setelah bayar
 - Lacak, batalkan, dan ulas pesanan tanpa akun
 - Produk paket, combo, dan promo

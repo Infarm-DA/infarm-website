@@ -39,12 +39,12 @@ const LOG = '[midtrans-snap]'
 const REQUEST_TIMEOUT_MS = 12_000
 
 // Env daftar metode bayar yang boleh tampil di halaman Snap, dipisah koma, kode `enabled_payments`
-// Midtrans (mis. `gopay,shopeepay,other_qris,credit_card`).
+// Midtrans (mis. `other_qris,gopay,shopeepay,ovo,dana,bca_va`).
 //
 // KOSONG = tidak dikirim = semua metode yang aktif di akun tampil (sumber kebenarannya dashboard
 // Midtrans). Sengaja opsional dengan alasan yang sama seperti XENDIT_ALLOWED_CHANNELS: kode yang
-// belum aktif di akun bisa membuat Snap menolak. Kesepakatan metode bayar 2026-10-20: e-wallet
-// ShopeePay/GoPay/OVO/DANA, QRIS, kartu kredit.
+// belum aktif di akun bisa membuat Snap menolak. Kesepakatan metode bayar 2026-11-20: QRIS,
+// GoPay/ShopeePay/OVO/DANA, VA — tanpa kartu kredit (lihat CLAUDE.md → "Metode bayar yang dipakai").
 export const ENABLED_PAYMENTS_ENV = 'MIDTRANS_ENABLED_PAYMENTS'
 
 export function enabledPaymentsFromEnv(raw: string | undefined): string[] | undefined {
@@ -169,7 +169,9 @@ export function buildSnapPayload(order: Order, origin: string, opts: SnapPayload
       ...(phone ? { phone } : {}),
     },
     ...(opts.enabledPayments && opts.enabledPayments.length > 0 ? { enabled_payments: opts.enabledPayments } : {}),
-    // 3-D Secure untuk kartu kredit — wajib untuk merchant baru di Indonesia.
+    // 3-D Secure untuk kartu kredit — wajib untuk merchant baru di Indonesia. Kartu tak dipakai sejak
+    // 2026-11-20 (tak ada di MIDTRANS_ENABLED_PAYMENTS), tapi dibiarkan supaya bila kelak diaktifkan
+    // lagi transaksinya tetap aman.
     credit_card: { secure: true },
     callbacks: { finish },
     // Pembeli dari HP membayar di APLIKASI GoPay/ShopeePay (deeplink), bukan di halaman Snap, jadi

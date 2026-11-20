@@ -1032,10 +1032,10 @@ migration + perubahan client tanpa manfaat.
 - **`allowed_payment_channels` hanya bila `XENDIT_ALLOWED_CHANNELS` diisi.** Kosong = semua kanal
   aktif di akun tampil (perilaku lama). Kanal yang disebut tapi belum aktif di akun membuat Xendit
   menolak SELURUH sesi (`INVALID_PAYMENT_CHANNEL`) — checkout mati total. Isi hanya bila daftar
-  di dashboard sudah pasti. **Metode bayar terbaru — keputusan pemilik 2026-10-21 (berlaku juga untuk
-  Midtrans):** QRIS, e-wallet GoPay/ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, dan **VA**
-  (kembali dipakai; refund VA tetap manual). Menggantikan keputusan 2026-10-20 (tanpa VA) dan
-  kesepakatan 2026-09-28. Lihat CLAUDE.md → "Metode bayar yang dipakai".
+  di dashboard sudah pasti. **Metode bayar terbaru — keputusan 2026-11-20 (berlaku juga untuk
+  Midtrans):** QRIS, e-wallet GoPay/ShopeePay/OVO/DANA, dan **VA** (refund VA tetap manual). Kartu
+  kredit TIDAK dipakai. Menggantikan keputusan 2026-10-21 (masih dengan kartu kredit), 2026-10-20
+  (tanpa VA), dan kesepakatan 2026-09-28. Lihat CLAUDE.md → "Metode bayar yang dipakai".
   Batas refund QRIS lewat `POST /refunds` = 7 hari sejak bayar (docs.xendit.co/qr-codes; terbukti
   2026-10-20: INV-20261009-GF0NDJSZ ditolak `INELIGIBLE_TRANSACTION` di hari ke-11, sedangkan
   INV-20261020-STKV9YEJ di hari yang sama berhasil sampai SUDAH_REFUND).
