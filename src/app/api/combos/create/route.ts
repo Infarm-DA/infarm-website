@@ -4,7 +4,7 @@
 import { NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/oms-guard'
-import { createCombo } from '@/lib/mock-db/combos'
+import { COMBO_PERIOD_MIGRATION_MESSAGE, createCombo } from '@/lib/mock-db/combos'
 import { validateComboInput } from '@/lib/combo-validation'
 import { logAdminActivity } from '@/lib/admin-activity'
 
@@ -28,13 +28,28 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: result.error }, { status: 422 })
   }
 
-  const combo = await createCombo(result.value)
+  let combo
+  try {
+    combo = await createCombo(result.value)
+  } catch (e) {
+    // Satu-satunya galat yang pesannya layak dibaca admin: periode diisi tapi kolomnya belum ada.
+    if (e instanceof Error && e.message === COMBO_PERIOD_MIGRATION_MESSAGE) {
+      return NextResponse.json({ error: e.message }, { status: 503 })
+    }
+    throw e
+  }
   await logAdminActivity({
     action: 'combo.create',
     entityType: 'combo',
     entityId: combo.id,
     entityLabel: combo.name,
-    details: { comboPrice: combo.comboPrice, isActive: combo.isActive, items: combo.items },
+    details: {
+      comboPrice: combo.comboPrice,
+      isActive: combo.isActive,
+      startAt: combo.startAt,
+      endAt: combo.endAt,
+      items: combo.items,
+    },
   })
   // Invalidasi cache combo storefront (rekomendasi paket di detail produk)
   revalidateTag('combos', 'max')

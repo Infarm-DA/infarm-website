@@ -35,6 +35,8 @@ const paketAB: ProductCombo = {
   comboPrice: 25_000,
   isActive: true,
   createdAt: '2026-11-01T00:00:00Z',
+  startAt: null,
+  endAt: null,
   items: [
     { productId: 'a', name: 'A', unitPrice: 10_000, quantity: 1, isPrimary: true, dealPrice: 8_000 },
     { productId: 'b', name: 'B', unitPrice: 20_000, quantity: 1, isPrimary: false, dealPrice: 17_000 },
@@ -136,6 +138,29 @@ describe('priceOrderLines', () => {
         claimedCombos: [paketAB],
       }),
     ).toEqual({ ok: false, rejection: { code: 'COMBO_INVALID', comboName: 'Paket AB' } })
+  })
+
+  it('paket di luar periode ditolak COMBO_OUT_OF_PERIOD; di dalam periode lolos', () => {
+    const lines = [baris('a', 1, { comboId: 'c1' }), baris('b', 1, { comboId: 'c1' })]
+    const sekarang = Date.parse('2026-11-23T05:00:00Z') // 12.00 WIB
+    const periode = (startAt: string | null, endAt: string | null) =>
+      harga(lines, {
+        claimedComboIds: ['c1'],
+        claimedCombos: [{ ...paketAB, startAt, endAt }],
+        nowMs: sekarang,
+      })
+
+    // Belum mulai & sudah berakhir → ditolak dengan nama paket, bukan jatuh ke harga satuan
+    expect(periode('2026-11-24T00:00:00+07:00', null)).toEqual({
+      ok: false,
+      rejection: { code: 'COMBO_OUT_OF_PERIOD', comboName: 'Paket AB' },
+    })
+    expect(periode(null, '2026-11-22T23:59:59+07:00')).toMatchObject({
+      rejection: { code: 'COMBO_OUT_OF_PERIOD' },
+    })
+    // Hari terakhir periode masih berlaku sampai 23.59.59 WIB
+    expect(periode('2026-11-01T00:00:00+07:00', '2026-11-23T23:59:59+07:00').ok).toBe(true)
+    expect(periode(null, null).ok).toBe(true)
   })
 
   it('paket diperiksa lebih dulu daripada produk di baris mana pun', () => {

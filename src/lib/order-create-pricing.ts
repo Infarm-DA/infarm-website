@@ -14,13 +14,14 @@ import type { PriceCheckLine } from '@/lib/price-change'
 import type { OrderItem } from '@/types/order'
 import type { StoredProduct } from '@/types/product'
 import type { ProductVariant } from '@/types/variant'
-import type { ProductCombo } from '@/types/combo'
+import { comboPeriodStatus, type ProductCombo } from '@/types/combo'
 
 // === Harga per baris ===
 
 // Alasan penolakan. Route menerjemahkannya menjadi respons 422 dengan teks yang sama seperti dulu.
 export type PricingRejection =
   | { code: 'COMBO_INVALID'; comboName: string }
+  | { code: 'COMBO_OUT_OF_PERIOD'; comboName: string }
   | { code: 'PRODUCT_UNAVAILABLE' }
   | { code: 'MIN_ORDER_QTY'; productId: string; productName: string; minOrderQty: number }
   | { code: 'VARIANT_INVALID' }
@@ -39,6 +40,9 @@ export type PriceOrderInput = {
   // Paket yang diklaim keranjang; claimedCombos[i] = hasil baca DB untuk claimedComboIds[i]
   claimedComboIds: string[]
   claimedCombos: (ProductCombo | null)[]
+  // "Sekarang" untuk memeriksa periode paket. Disuntik agar fungsi tetap murni & bisa diuji;
+  // route mengisi Date.now().
+  nowMs?: number
 }
 
 // Menetapkan harga tiap baris pesanan dari data DB dan menjumlahkan subtotalnya. Penolakan pertama
@@ -47,6 +51,7 @@ export function priceOrderLines(
   input: PriceOrderInput,
 ): { ok: true; value: PricedOrder } | { ok: false; rejection: PricingRejection } {
   const { items, products, variants, claimedComboIds, claimedCombos } = input
+  const nowMs = input.nowMs ?? Date.now()
 
   // === Harga paket/combo — OTORITATIF dari DB (SEC-033) ===
   //
@@ -73,6 +78,12 @@ export function priceOrderLines(
     const combo = claimedCombos[index]
     if (!combo || !combo.isActive) {
       return { ok: false, rejection: { code: 'COMBO_INVALID', comboName: 'yang dipilih' } }
+    }
+    // Di luar periode berlaku (belum mulai / sudah berakhir). Pembeli bisa saja masih menyimpannya
+    // di keranjang dari sebelum batasnya lewat — ditolak dengan alasan sendiri supaya ia tahu
+    // paketnya berakhir, bukan "berubah". Tak jatuh ke harga satuan, sama seperti COMBO_INVALID.
+    if (comboPeriodStatus(combo, nowMs) !== 'running') {
+      return { ok: false, rejection: { code: 'COMBO_OUT_OF_PERIOD', comboName: combo.name } }
     }
 
     const lines = items.filter((it) => comboIdOf(it) === comboId)
