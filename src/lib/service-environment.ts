@@ -45,6 +45,7 @@ export type ServiceEnvironment = {
 
 // Kesepakatan metode bayar 20 Nov 2026 (dikonfirmasi tertulis tim marketing): QRIS, GoPay,
 // ShopeePay, OVO, DANA, dan Virtual Account. Kartu kredit & direct debit TIDAK dipakai.
+// 23 Nov 2026: VA BSI & SeaBank ditambahkan (diajukan aktivasinya di akun Midtrans production).
 // Metode di env yang tak ada di daftar ini ditandai `agreed: false` supaya terlihat di OMS.
 const MIDTRANS_METHOD_LABEL: Record<string, { label: string; agreed: boolean }> = {
   other_qris: { label: 'QRIS', agreed: true },
@@ -58,6 +59,8 @@ const MIDTRANS_METHOD_LABEL: Record<string, { label: string; agreed: boolean }> 
   echannel: { label: 'VA Mandiri (Bill)', agreed: true },
   permata_va: { label: 'VA Permata', agreed: true },
   cimb_va: { label: 'VA CIMB', agreed: true },
+  bsi_va: { label: 'VA BSI', agreed: true },
+  seabank_va: { label: 'VA SeaBank', agreed: true },
   other_va: { label: 'VA bank lain', agreed: true },
   credit_card: { label: 'Kartu kredit', agreed: false },
 }

@@ -23,6 +23,10 @@ export type ProductCombo = {
   isActive: boolean
   items: ComboItem[]
   createdAt: string // ISO date, untuk urutan terbaru
+  // Periode berlaku (opsional, masing-masing boleh kosong). null = tanpa batas di sisi itu.
+  // Paket tayang & bisa dibeli hanya bila isActive DAN berada di dalam periode (isComboLive).
+  startAt: string | null
+  endAt: string | null
 }
 
 // Payload dari form OMS untuk membuat / memperbarui combo (sebelum disimpan).
@@ -31,6 +35,38 @@ export type ComboInput = {
   comboPrice: number
   isActive: boolean
   items: ComboItem[]
+  startAt: string | null
+  endAt: string | null
+}
+
+// === Periode berlaku ===
+//
+// Status periode TIDAK disimpan di DB — dihitung dari startAt/endAt terhadap "sekarang", sama seperti
+// promo. Tombol aktif/nonaktif tetap rem manual: paket nonaktif tak tayang walau periodenya berjalan.
+
+export type ComboPeriodStatus = 'scheduled' | 'running' | 'ended'
+
+// Posisi "sekarang" terhadap periode paket. Tanpa periode sama sekali = selalu 'running'.
+// Tanggal yang tak bisa dibaca diabaikan (dianggap tak ada batas) — data rusak tak boleh
+// menyembunyikan paket diam-diam; validasi simpan mencegahnya masuk sejak awal.
+export function comboPeriodStatus(
+  combo: Pick<ProductCombo, 'startAt' | 'endAt'>,
+  nowMs: number,
+): ComboPeriodStatus {
+  const start = combo.startAt ? new Date(combo.startAt).getTime() : NaN
+  const end = combo.endAt ? new Date(combo.endAt).getTime() : NaN
+  if (Number.isFinite(start) && start > nowMs) return 'scheduled'
+  if (Number.isFinite(end) && end < nowMs) return 'ended'
+  return 'running'
+}
+
+// Paket boleh ditawarkan & dibeli: aktif DAN periodenya sedang berjalan. Dipakai storefront
+// (daftar paket) dan checkout (penolakan otoritatif) — satu aturan untuk keduanya.
+export function isComboLive(
+  combo: Pick<ProductCombo, 'isActive' | 'startAt' | 'endAt'>,
+  nowMs: number,
+): boolean {
+  return combo.isActive && comboPeriodStatus(combo, nowMs) === 'running'
 }
 
 // Total harga normal sebuah combo: jumlah (harga satuan × quantity) semua item.

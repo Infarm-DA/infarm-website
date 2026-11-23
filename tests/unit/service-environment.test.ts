@@ -71,12 +71,14 @@ describe('describeServiceEnvironment', () => {
   it('metode bayar diberi label; kartu kredit ditandai di luar kesepakatan 20 Nov', () => {
     const env = describeServiceEnvironment({
       ...SANDBOX_PREVIEW,
-      MIDTRANS_ENABLED_PAYMENTS: 'other_qris, credit_card ,echannel',
+      MIDTRANS_ENABLED_PAYMENTS: 'other_qris, credit_card ,echannel,bsi_va,seabank_va',
     })
     expect(env.payment.methods).toEqual([
       { code: 'other_qris', label: 'QRIS', agreed: true },
       { code: 'credit_card', label: 'Kartu kredit', agreed: false },
       { code: 'echannel', label: 'VA Mandiri (Bill)', agreed: true },
+      { code: 'bsi_va', label: 'VA BSI', agreed: true },
+      { code: 'seabank_va', label: 'VA SeaBank', agreed: true },
     ])
   })
 

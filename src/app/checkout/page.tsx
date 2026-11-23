@@ -1111,7 +1111,7 @@ export default function CheckoutPage() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-zinc-800">Metode Pembayaran</p>
               <p className="text-xs leading-relaxed text-zinc-500">
-                QRIS, e-wallet, kartu kredit, atau Virtual Account — dipilih di halaman pembayaran
+                QRIS, e-wallet, atau Virtual Account — dipilih di halaman pembayaran
                 setelah ini.
               </p>
             </div>

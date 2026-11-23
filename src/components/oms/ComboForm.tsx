@@ -32,6 +32,7 @@ import {
   type ProductCombo,
 } from '@/types/combo'
 import type { StoredProduct } from '@/types/product'
+import { promoEndIso, promoStartIso, toWibDateInput, todayWib } from '@/types/promotion'
 
 type Mode = 'create' | 'edit'
 
@@ -47,6 +48,9 @@ export default function ComboForm({
   // === State form (controlled) ===
   const [name, setName] = useState(initialCombo?.name ?? '')
   const [isActive, setIsActive] = useState(initialCombo?.isActive ?? true)
+  // Periode berlaku (opsional) sebagai tanggal kalender WIB "YYYY-MM-DD"; kosong = tanpa batas.
+  const [startDate, setStartDate] = useState(toWibDateInput(initialCombo?.startAt ?? null))
+  const [endDate, setEndDate] = useState(toWibDateInput(initialCombo?.endAt ?? null))
   const [items, setItems] = useState<ComboItem[]>(initialCombo?.items ?? [])
 
   // === State produk (sumber pilihan) ===
@@ -110,8 +114,22 @@ export default function ComboForm({
         ? 'Total harga paket harus lebih murah dari harga gabungan'
         : null
 
+  // Periode (opsional, masing-masing berdiri sendiri). Satu hari yang sama boleh: mulai 00.00 WIB,
+  // berakhir 23.59 WIB. Larangan "di masa lalu" hanya untuk paket BARU — saat edit, paket yang
+  // sedang berjalan wajar punya tanggal mulai yang sudah lewat.
+  const todayStr = todayWib()
+  const isCreate = mode === 'create'
+  const periodError =
+    startDate && endDate && endDate < startDate
+      ? 'Tanggal berakhir tidak boleh sebelum tanggal mulai'
+      : isCreate && startDate && startDate < todayStr
+        ? 'Tanggal mulai tidak boleh di masa lalu'
+        : isCreate && endDate && endDate < todayStr
+          ? 'Tanggal berakhir tidak boleh di masa lalu'
+          : null
+
   // Form valid → gating tombol simpan
-  const isValid = !nameError && !utamaError && !companionError && !priceError
+  const isValid = !nameError && !utamaError && !companionError && !priceError && !periodError
 
   // === Aksi item ===
 
@@ -177,7 +195,9 @@ export default function ComboForm({
           ? 'companions'
           : priceError
             ? 'price'
-            : null
+            : periodError
+              ? 'period'
+              : null
     if (firstBad) {
       document
         .getElementById(`combo-${firstBad}`)
@@ -192,6 +212,10 @@ export default function ComboForm({
       // Dikirim untuk transparansi; server MENGHITUNG ULANG dari items dan memakai hitungannya.
       comboPrice,
       items,
+      // Tanggal dikirim sebagai batas hari WIB yang eksplisit (00.00 / 23.59.59 +07:00), sama
+      // dengan promo — tanpa zona, Postgres membacanya UTC dan batasnya bergeser 7 jam.
+      startAt: startDate ? promoStartIso(startDate) : null,
+      endAt: endDate ? promoEndIso(endDate) : null,
       ...(mode === 'edit' && initialCombo ? { id: initialCombo.id } : {}),
     }
 
@@ -281,6 +305,58 @@ export default function ComboForm({
                 </button>
               </div>
             </div>
+          </section>
+
+          {/* --- Seksi 1b: Periode Paket (opsional) --- */}
+          <section id="combo-period" className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+            <h3 className="text-base font-bold text-gray-900">Periode Paket</h3>
+            <p className="mt-1 text-sm text-gray-500">
+              Opsional. Kosongkan untuk paket tanpa batas waktu. Paket hanya tampil di toko selama periode
+              ini <span className="font-medium text-gray-600">dan</span> statusnya Aktif.
+            </p>
+
+            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label="Tanggal Mulai">
+                <input
+                  type="date"
+                  value={startDate}
+                  min={isCreate ? todayStr : undefined}
+                  onChange={(e) => setStartDate(e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+              {/* Error periode langsung tampil begitu tanggal diisi — tombol Simpan nonaktif selama salah. */}
+              <Field label="Tanggal Berakhir" error={attempted || startDate || endDate ? periodError : null}>
+                <input
+                  type="date"
+                  value={endDate}
+                  min={startDate || (isCreate ? todayStr : undefined)}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className={inputClass}
+                />
+              </Field>
+            </div>
+            {(startDate || endDate) && (
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500">
+                <span>
+                  {startDate && endDate
+                    ? `Berlaku ${startDate} 00.00 – ${endDate} 23.59 WIB.`
+                    : startDate
+                      ? `Mulai tampil ${startDate} 00.00 WIB, tanpa tanggal berakhir.`
+                      : `Berlaku sampai ${endDate} 23.59 WIB.`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStartDate('')
+                    setEndDate('')
+                  }}
+                  className="font-semibold text-emerald-700 hover:underline"
+                >
+                  Hapus periode
+                </button>
+              </div>
+            )}
           </section>
 
           {productNotice && (

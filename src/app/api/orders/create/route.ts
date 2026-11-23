@@ -212,6 +212,14 @@ function pricingRejectionResponse(rejection: PricingRejection) {
         },
         { status: 422 },
       )
+    case 'COMBO_OUT_OF_PERIOD':
+      return NextResponse.json(
+        {
+          error: `Paket ${rejection.comboName} sedang tidak berlaku (di luar periode paket). Hapus paket itu dari keranjang lalu coba lagi.`,
+          code: 'COMBO_OUT_OF_PERIOD',
+        },
+        { status: 422 },
+      )
     case 'PRODUCT_UNAVAILABLE':
       return NextResponse.json(
         { error: 'Salah satu produk tidak tersedia. Muat ulang keranjang lalu coba lagi.' },
@@ -477,6 +485,7 @@ export async function POST(request: Request) {
     variants: variantMap,
     claimedComboIds,
     claimedCombos,
+    nowMs: Date.now(),
   })
   if (!harga.ok) return pricingRejectionResponse(harga.rejection)
   const { pricedItems, priceCheckLines } = harga.value

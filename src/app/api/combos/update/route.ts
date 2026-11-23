@@ -4,7 +4,7 @@
 import { NextResponse } from 'next/server'
 import { revalidateTag } from 'next/cache'
 import { requireAdmin } from '@/lib/oms-guard'
-import { getComboById, updateCombo } from '@/lib/mock-db/combos'
+import { COMBO_PERIOD_MIGRATION_MESSAGE, getComboById, updateCombo } from '@/lib/mock-db/combos'
 import { validateComboInput } from '@/lib/combo-validation'
 import { diffFields, logAdminActivity } from '@/lib/admin-activity'
 
@@ -35,7 +35,16 @@ export async function PATCH(request: Request) {
   // Versi sebelum diubah — hanya untuk log aktivitas.
   const before = await getComboById(body.id)
 
-  const combo = await updateCombo(body.id, result.value)
+  let combo
+  try {
+    combo = await updateCombo(body.id, result.value)
+  } catch (e) {
+    // Periode diisi tapi kolomnya belum ada di database ini — pesan jelas, bukan 500 polos.
+    if (e instanceof Error && e.message === COMBO_PERIOD_MIGRATION_MESSAGE) {
+      return NextResponse.json({ error: e.message }, { status: 503 })
+    }
+    throw e
+  }
   if (!combo) {
     return NextResponse.json({ error: 'Combo tidak ditemukan.' }, { status: 404 })
   }

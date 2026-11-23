@@ -155,7 +155,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | ID | Kebutuhan | Status |
 |---|---|---|
 | BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout | ✅ |
-| BYR-02 | Pembeli memilih metode di halaman gateway. Metode (keputusan 2026-11-20): QRIS, GoPay, ShopeePay, OVO, DANA, VA — tanpa kartu kredit. Status per deployment terlihat di OMS → Pengaturan → Koneksi (OPS-13) | ✅ |
+| BYR-02 | Pembeli memilih metode di halaman gateway. Metode (keputusan 2026-11-20): QRIS, GoPay, ShopeePay, OVO, DANA, VA (BCA, BNI, BRI, Mandiri, Permata, CIMB, BSI, SeaBank; BSI & SeaBank 2026-11-23) — tanpa kartu kredit. Status per deployment terlihat di OMS → Pengaturan → Koneksi (OPS-13) | ✅ |
 | BYR-15 | Webhook Xendit dipensiunkan permanen: `POST /api/webhooks/xendit` selalu membalas 410 `XENDIT_RETIRED` tanpa membaca body, walau env Xendit terpasang lagi (SEC-057). Bila Xendit dipakai lagi, webhook wajib dibangun ulang dengan membaca ulang status sesi dari API Xendit | 🟡 belum merge |
 | BYR-14 | Setelah bayar, pembeli dipulangkan ke halaman sukses toko — termasuk pembeli HP yang membayar di aplikasi GoPay/ShopeePay (Snap mengirim `gopay.enable_callback` + `callback_url` dan `shopeepay.callback_url` = URL halaman sukses, sama dengan `callbacks.finish`) | 🟡 belum merge |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |
@@ -280,6 +280,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | CMB-03 | Isi atau jumlah tak cocok dengan combo → pesanan ditolak 422 `COMBO_INVALID` (dulu jatuh ke harga satuan; dicabut karena pembeli ditagih lebih tanpa diberi tahu) | ✅ |
 | CMB-05 | Combo yang pernah terjual ditolak dihapus (409 `COMBO_IN_USE`, "Nonaktifkan saja") agar hitungan terjual tak terputus | 🟡 belum merge |
 | CMB-04 | Performa Paket: terjual, pesanan, omzet; hanya pesanan Lunas yang tidak batal | ✅ |
+| CMB-06 | Periode berlaku combo opsional (tanggal mulai dan/atau berakhir, batas hari WIB 00.00–23.59). Combo tayang dan bisa dibeli hanya bila Aktif **dan** dalam periode; di luar periode pesanan ditolak 422 `COMBO_OUT_OF_PERIOD` (tak jatuh ke harga satuan). OMS menandai Terjadwal / Berakhir. Etalase bisa terlambat ±1–2 menit dari batas karena cache; checkout selalu tepat waktu | 🟡 belum merge |
 | PRM-01 | Jenis promo: gratis ongkir, hadiah produk, diskon nominal, diskon persen; dengan minimum belanja dan periode | ✅ |
 | PRM-02 | Kuota pemakaian opsional, dan kuota habis ditolak saat checkout | ✅ |
 | PRM-03 | Status kedaluwarsa dihitung dari tanggal akhir, tidak disimpan | ✅ |
@@ -354,7 +355,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | `product_stock_per_warehouse` | Stok per gudang | Sumber kebenaran stok; kolom stok lama hanya cerminan |
 | `warehouses` | Gudang | Hanya boleh satu default |
 | `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email`. `order_items.product_name`/`variant_name` = potret nama saat beli (trigger), dipakai riwayat pesanan |
-| `product_combos`, `product_combo_items` | Combo | Potret nama dan harga |
+| `product_combos`, `product_combo_items` | Combo | Potret nama dan harga; `start_at`/`end_at` periode berlaku opsional (migration 20261123120000) |
 | `promotions` | Promo | Kuota di `usage_limit` / `usage_count` |
 | `reviews` | Ulasan | Unik per pesanan × produk; FK produk `RESTRICT` (produk berulasan tak bisa dihapus) |
 | `stock_mutations` | Riwayat stok | FK `SET NULL` + potret nama |
