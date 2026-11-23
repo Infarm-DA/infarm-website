@@ -831,9 +831,9 @@ Detail lengkap: [docs/warehouse.md](docs/warehouse.md)
 
 ## OMS: Header, Dashboard & Halaman Produk → `docs/oms-dashboard.md`
 
-**Pendapatan WAJIB tetap dipecah per status pembayaran** (Lunas / Pending / Dibatalkan) selama Xendit
-belum terpasang — order baru selalu `PENDING` padahal stok sudah dipotong, jadi satu angka gabungan
-menyesatkan. **Ambang "stok menipis" bukan konstanta**: persen per gudang dari stok terakhir diisi — baca
+**Pendapatan WAJIB tetap dipecah per status pembayaran** (Lunas / Pending / Dibatalkan) — order baru
+`PENDING` sampai webhook gateway masuk padahal stok sudah dipotong, dan yang tak dibayar dibatalkan
+cron, jadi satu angka gabungan menyesatkan. **Ambang "stok menipis" bukan konstanta**: persen per gudang dari stok terakhir diisi — baca
 `getLowStockPercent()` / `readLowStockCells()` (server) atau `GET /api/settings/low-stock-percent` (client). Notifikasi header dihitung real-time (tanpa tabel
 `notifications`) dan memakai polling, bukan Supabase Realtime.
 Detail lengkap: [docs/oms-dashboard.md](docs/oms-dashboard.md)

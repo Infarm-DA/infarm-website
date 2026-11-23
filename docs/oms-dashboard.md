@@ -186,8 +186,10 @@ tidak terduplikasi: `src/lib/dashboard-period.ts` (periode/granularity) dan
 
 ### Kenapa pendapatan WAJIB dipecah per status pembayaran
 
-Selama Xendit belum terpasang, checkout menyimpan pesanan sebagai `PENDING` dan **langsung**
-memotong stok. Satu angka "Total Pendapatan" gabungan karena itu menyesatkan — admin bisa
+Checkout menyimpan pesanan sebagai `PENDING` dan **langsung** memotong stok; status baru Lunas
+saat webhook payment gateway masuk, dan yang tak dibayar sampai tenggat dibatalkan cron
+`expire-orders`. (Data 2026-08-12 di bawah berasal dari masa sebelum gateway terpasang, saat
+pelunasan masih ditandai manual.) Satu angka "Total Pendapatan" gabungan karena itu menyesatkan — admin bisa
 menganggap uangnya sudah masuk. Kondisi data per 2026-08-12: **`Lunas` Rp0, `Pending`
 Rp5.376.699 (37 pesanan), `Dibatalkan` Rp634.300 (8 pesanan)**. **Jangan gabungkan kembali.**
 
@@ -206,9 +208,8 @@ Rp5.376.699 (37 pesanan), `Dibatalkan` Rp634.300 (8 pesanan)**. **Jangan gabungk
   akan terlipat/terpotong. Jumlah kartu genap sehingga tahap 2 kolom pun tetap rapi (2×2), tak
   pernah ada kartu menggantung sendirian di baris terakhir. Lebar kartu terukur: 388px @1920 ·
   268px @1440 · 228px @1280 (masih muat, tanpa teks meluber).
-- ⚠️ **Lunas & Pending TIDAK lagi punya kartu sendiri.** Konsekuensinya harus disadari: selama
-  Xendit belum terpasang, kartu "Total Pendapatan" menampilkan uang yang sebagian besar **belum
-  diterima** (per 2026-08-13: Lunas Rp0, Pending Rp1.413.755) — persis salah-baca yang dulu
+- ⚠️ **Lunas & Pending TIDAK lagi punya kartu sendiri.** Konsekuensinya harus disadari: kartu
+  "Total Pendapatan" ikut memuat uang Pending yang **belum tentu diterima** (per 2026-08-13: Lunas Rp0, Pending Rp1.413.755) — persis salah-baca yang dulu
   dicegah oleh breakdown. Peredamnya: pemecahan Lunas vs Pending **masih hidup di chart Tren
   Pendapatan + tampilan Tabel-nya**, dan `TOTAL_REVENUE_TOOLTIP` menunjuk ke sana.
   **Jangan hapus chart atau tampilan Tabel-nya** — sejak perubahan ini keduanya satu-satunya
