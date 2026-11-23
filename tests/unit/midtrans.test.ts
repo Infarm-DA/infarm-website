@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   expectedSignature,
+  midtransTimeToIso,
   parseTransaction,
   paymentMethodOf,
   resolveMidtransOutcome,
@@ -148,6 +149,25 @@ describe('parseTransaction', () => {
 
   it('gross_amount tak terbaca → 0 (tertangkap sebagai kurang bayar)', () => {
     expect(parseTransaction({ order_id: 'X', transaction_status: 'settlement', gross_amount: 'abc' })!.grossAmount).toBe(0)
+  })
+
+  it('settlement_time dibaca sebagai WIB (+07:00), bukan UTC → orders.paid_at', () => {
+    const t = parseTransaction({
+      order_id: 'INV-1',
+      transaction_status: 'settlement',
+      gross_amount: '1000.00',
+      settlement_time: '2026-11-01 00:10:00',
+    })!
+    expect(t.settlementTime).toBe('2026-11-01T00:10:00+07:00')
+    // Dibayar 00.10 WIB 1 Nov = 17.10 UTC 31 Okt. Tanpa +07:00 pembayaran ini pindah bulan.
+    expect(new Date(t.settlementTime!).toISOString()).toBe('2026-10-31T17:10:00.000Z')
+  })
+
+  it('tanpa settlement_time (mis. pending) atau bentuk asing → tak ada settlementTime', () => {
+    expect(parseTransaction({ order_id: 'X', transaction_status: 'pending' })!.settlementTime).toBeUndefined()
+    expect(midtransTimeToIso('2026-11-01T00:10:00Z')).toBeUndefined()
+    expect(midtransTimeToIso('2026-13-45 99:99:99')).toBeUndefined()
+    expect(midtransTimeToIso(12345)).toBeUndefined()
   })
 })
 

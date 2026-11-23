@@ -180,7 +180,7 @@ export async function GET(request: Request) {
         // webhook — kunci "Lunas sekali" di dalamnya tetap menjaga dari booking ganda.
         console.warn(`${LOG} invoice=${invoice} SUDAH DIBAYAR di Midtrans tapi PENDING di DB — ditandai Lunas, bukan dibatalkan`)
         const tx = check.transaction
-        const res = await handlePaid(order, invoice, LOG, tx.transactionId, paymentMethodOf(tx))
+        const res = await handlePaid(order, invoice, LOG, tx.transactionId, paymentMethodOf(tx), tx.settlementTime)
         if (res.status >= 500) failed++
         else paidLate.push(invoice)
         continue
@@ -233,6 +233,8 @@ export async function GET(request: Request) {
         const recorded = await recordPaymentAfterCancel(invoice, {
           ...(tx.transactionId ? { transactionId: tx.transactionId } : {}),
           ...(paymentMethodOf(tx) ? { paymentMethod: paymentMethodOf(tx) } : {}),
+          // Waktu settlement dari Midtrans, bukan jam cron — cron bisa menemukannya berjam-jam kemudian.
+          ...(tx.settlementTime ? { paidAt: tx.settlementTime } : {}),
         })
         console.error(
           `${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — ` +

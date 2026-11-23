@@ -58,6 +58,18 @@ describe('handlePaid — pesanan sudah Dibatalkan', () => {
     expect(await res.json()).toMatchObject({ handled: true, reason: 'ORDER_CANCELLED' })
   })
 
+  it('waktu settlement gateway diteruskan sebagai paidAt (tanggal uang masuk untuk laporan refund)', async () => {
+    const { handlePaid } = await import('@/lib/payment-settlement')
+
+    await handlePaid(cancelled, INVOICE, '[test]', 'tx-1', 'DANA', '2026-11-05T11:33:24+07:00')
+
+    expect(recordPaymentAfterCancel).toHaveBeenCalledWith(INVOICE, {
+      transactionId: 'tx-1',
+      paymentMethod: 'DANA',
+      paidAt: '2026-11-05T11:33:24+07:00',
+    })
+  })
+
   it('notifikasi kembar (sudah tercatat) → 200 tanpa efek ulang', async () => {
     recordPaymentAfterCancel.mockResolvedValueOnce('no-row')
     const { handlePaid } = await import('@/lib/payment-settlement')

@@ -857,6 +857,14 @@ tidak perlu berubah saat skema DB berganti.
   dibayar / kedaluwarsa / pesanan sebelum migration, **bukan** "datanya hilang". Tanpa CHECK daftar
   nilai: Xendit menambah channel kapan saja, dan constraint yang ketinggalan akan menggagalkan
   penyimpanan status LUNAS pesanan yang uangnya sudah masuk. **Tanpa backfill.**
+- **`orders.paid_at`** (migration `20261123130000_orders_paid_at.sql`, SRS BYR-16) — kapan uang
+  masuk, untuk laporan bulanan & rekonsiliasi tim FAT. Ditulis bersama status Lunas di
+  `claimPaidTransition` / `recordPaymentAfterCancel` (ikut syarat compare-and-swap, jadi callback
+  kembar tak menggesernya). Nilainya `settlement_time` Midtrans (format `YYYY-MM-DD HH:mm:ss` dalam
+  WIB, dibaca `midtransTimeToIso` → `+07:00`); bila tak ada, waktu server. Ini penting untuk cron
+  `expire-orders`, yang bisa menemukan pembayaran berjam-jam kemudian. **Jangan** isi dari
+  `created_at` — itu tanggal pesanan dibuat, dan laporan akan tampak lengkap padahal salah bulan.
+  Pesanan sebelum 23 Nov 2026 = NULL; bila perlu, isi dari Get Status / ekspor Midtrans.
 - **`order_items`**: `order_id` → `orders.id`, `product_id` (nullable — dummy non-UUID → null),
   `quantity`, `price_at_purchase` (**snapshot harga saat beli**, bukan harga produk sekarang).
 - **Enum ↔ label**:

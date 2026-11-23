@@ -40,6 +40,10 @@ export async function handlePaid(
   log: string,
   transactionId?: string,
   paymentMethod?: string,
+  // Waktu settlement menurut gateway (ISO) → orders.paid_at. Kosong = waktu server saat ditandai.
+  // Penting untuk cron expire-orders: ia bisa menemukan pembayaran berjam-jam kemudian, dan waktu
+  // server di situ akan mencatat tanggal lunas yang salah.
+  paidAt?: string,
 ) {
   // Pemeriksaan cepat dari baris yang sudah dibaca — menangani callback ulangan yang tiba jauh
   // setelahnya tanpa menulis apa pun. BUKAN penjaga balapan: dua callback serentak sama-sama lolos
@@ -58,7 +62,7 @@ export async function handlePaid(
     }
     return respondAlreadyPaid(order, invoice, log, paymentMethod)
   }
-  if (order.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod)
+  if (order.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod, paidAt)
 
   // Hanya SATU callback yang bisa memindahkan pesanan ke Lunas — syaratnya dinilai database.
   // Sejak Payment Sessions Xendit, `payment_session.completed` dan `payment.capture` terukur tiba
@@ -67,6 +71,7 @@ export async function handlePaid(
   const claim = await claimPaidTransition(invoice, {
     ...(transactionId ? { transactionId } : {}),
     ...(paymentMethod ? { paymentMethod } : {}),
+    ...(paidAt ? { paidAt } : {}),
   })
 
   if (claim.status === 'ERROR') {
@@ -84,7 +89,7 @@ export async function handlePaid(
       console.log(`${log} invoice=${invoice} kalah balapan dengan callback kembar — tak membooking ulang`)
       return respondAlreadyPaid(fresh, invoice, log, paymentMethod)
     }
-    if (fresh?.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod)
+    if (fresh?.status === 'Dibatalkan') return respondPaidButCancelled(invoice, log, transactionId, paymentMethod, paidAt)
     console.error(`${log} invoice=${invoice} status Lunas tak tertulis dan pesanan tak terbaca ulang`)
     return NextResponse.json({ error: 'Gagal memperbarui pesanan.' }, { status: 500 })
   }
@@ -159,10 +164,12 @@ export async function respondPaidButCancelled(
   log: string,
   transactionId?: string,
   paymentMethod?: string,
+  paidAt?: string,
 ) {
   const result = await recordPaymentAfterCancel(invoice, {
     ...(transactionId ? { transactionId } : {}),
     ...(paymentMethod ? { paymentMethod } : {}),
+    ...(paidAt ? { paidAt } : {}),
   })
   if (result === 'error') {
     console.error(`${log} invoice=${invoice} dibayar setelah DIBATALKAN — gagal dicatat, minta dikirim ulang`)

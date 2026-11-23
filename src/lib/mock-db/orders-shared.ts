@@ -106,6 +106,8 @@ export type OrderRow = {
   // Kapan kurir menyatakan paket diterima (migration 20260914120000) — optional, alasan sama
   // seperti kolom baru lain di atas: PostgREST tak mengembalikan kolom yang belum ada.
   delivered_at?: string | null
+  // Tanggal lunas (migration 20261123130000) — optional, alasan sama.
+  paid_at?: string | null
   // Identitas pengiriman di sisi Mengantar (migration 20260909120000) — optional, alasan sama.
   // Dipakai untuk MEMBATALKAN penjemputan; DELETE /order tak menerima nomor resi.
   mengantar_order_object_id?: string | null
@@ -384,6 +386,7 @@ export function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: M
   if (row.shipment_booking_started_at) order.shipmentBookingStartedAt = row.shipment_booking_started_at
   if (row.pickup_date) order.pickupDate = row.pickup_date
   if (row.delivered_at) order.deliveredAt = row.delivered_at
+  if (row.paid_at) order.paidAt = row.paid_at
   if (row.mengantar_order_object_id) order.mengantarObjectId = row.mengantar_order_object_id
   if (row.mengantar_order_id) order.mengantarOrderId = row.mengantar_order_id
   if (row.mengantar_batch_id) order.mengantarBatchId = row.mengantar_batch_id

@@ -91,9 +91,20 @@ beforeEach(() => {
 describe('GET /api/cron/expire-orders', () => {
   it('pesanan Midtrans yang sudah Settlement → ditandai Lunas, TIDAK dibatalkan', async () => {
     lists.pending = [MIDTRANS]
-    getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-1', paymentType: 'qris' }))
+    getTransactionStatus.mockResolvedValue(
+      tx('settlement', { transactionId: 'mt-1', paymentType: 'qris', settlementTime: '2026-11-23T09:00:00+07:00' }),
+    )
     const body = await call()
-    expect(handlePaid).toHaveBeenCalledWith(orders[MIDTRANS], MIDTRANS, '[cron:expire-orders]', 'mt-1', 'QRIS')
+    // Waktu settlement Midtrans yang diteruskan, BUKAN jam cron berjalan — cron bisa menemukan
+    // pembayaran ini berjam-jam kemudian, dan tanggal lunasnya harus tetap tanggal uang masuk.
+    expect(handlePaid).toHaveBeenCalledWith(
+      orders[MIDTRANS],
+      MIDTRANS,
+      '[cron:expire-orders]',
+      'mt-1',
+      'QRIS',
+      '2026-11-23T09:00:00+07:00',
+    )
     expect(expireOrder).not.toHaveBeenCalled()
     expect(body.paidLate).toEqual([MIDTRANS])
   })
@@ -123,10 +134,16 @@ describe('GET /api/cron/expire-orders', () => {
 
   it('fase 2: pesanan Midtrans dibatalkan tapi SUDAH dibayar → dicatat & masuk daftar refund, TIDAK ditandai Gagal', async () => {
     lists.cancelled = [MIDTRANS]
-    getTransactionStatus.mockResolvedValue(tx('settlement', { transactionId: 'mt-dana', paymentType: 'dana' }))
+    getTransactionStatus.mockResolvedValue(
+      tx('settlement', { transactionId: 'mt-dana', paymentType: 'dana', settlementTime: '2026-11-22T23:30:00+07:00' }),
+    )
     const body = await call()
     expect(markCancelledPaymentFailed).not.toHaveBeenCalled()
-    expect(recordPaymentAfterCancel).toHaveBeenCalledWith(MIDTRANS, { transactionId: 'mt-dana', paymentMethod: 'DANA' })
+    expect(recordPaymentAfterCancel).toHaveBeenCalledWith(MIDTRANS, {
+      transactionId: 'mt-dana',
+      paymentMethod: 'DANA',
+      paidAt: '2026-11-22T23:30:00+07:00',
+    })
     expect(body.skipped).toEqual([{ invoice: MIDTRANS, reason: 'PAID_BUT_CANCELLED' }])
   })
 

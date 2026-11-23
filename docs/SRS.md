@@ -169,6 +169,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | BYR-12 | Cron merapikan status bayar pesanan batal yang masih Menunggu menjadi Gagal hanya bila saat ditulis masih Dibatalkan dan masih Menunggu; pembayaran yang tercatat di sela pemeriksaan tak boleh tertimpa (ID semula tertulis ganda sebagai BYR-11) | ✅ |
 | BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
 | BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | ✅ |
+| BYR-16 | Setiap perpindahan ke Lunas (termasuk BYR-08 dan BYR-09) wajib mencatat tanggal lunas di `orders.paid_at`: `settlement_time` Midtrans (WIB) bila ada, selain itu waktu server. Hanya perpindahan pertama yang menulisnya. Pesanan yang lunas sebelum kolom ada dibiarkan kosong, tidak diisi dari `created_at`. Tanpa migration → status Lunas tetap tersimpan tanpa tanggal. Untuk laporan bulanan dan rekonsiliasi tim FAT | 🟡 belum merge |
 
 **Batasan gateway yang harus diterima sistem:**
 - Halaman Snap tak bisa dimatikan lewat API, dan penutupan hanya berlaku untuk transaksi yang metodenya sudah dipilih.
@@ -354,7 +355,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | `products`, `product_variants` | Katalog | `berat` gram, boleh kosong; `archived`, `khusus_paket`; `image_url` diturunkan dari `images[0]` oleh trigger |
 | `product_stock_per_warehouse` | Stok per gudang | Sumber kebenaran stok; kolom stok lama hanya cerminan |
 | `warehouses` | Gudang | Hanya boleh satu default |
-| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email`. `order_items.product_name`/`variant_name` = potret nama saat beli (trigger), dipakai riwayat pesanan |
+| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email`. `created_at` = pesanan dibuat; `paid_at` = uang masuk (BYR-16), keduanya tanggal berbeda. `order_items.product_name`/`variant_name` = potret nama saat beli (trigger), dipakai riwayat pesanan |
 | `product_combos`, `product_combo_items` | Combo | Potret nama dan harga; `start_at`/`end_at` periode berlaku opsional (migration 20261123120000) |
 | `promotions` | Promo | Kuota di `usage_limit` / `usage_count` |
 | `reviews` | Ulasan | Unik per pesanan × produk; FK produk `RESTRICT` (produk berulasan tak bisa dihapus) |

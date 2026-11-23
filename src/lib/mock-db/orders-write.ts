@@ -313,6 +313,8 @@ export async function updatePaymentStatus(
   },
 ): Promise<Order | null> {
   const patch: Record<string, string> = { status_pembayaran: PAYMENT_TO_DB[paymentStatus] }
+  // Sama dengan claimPaidTransition: setiap penulisan Lunas wajib membawa tanggal lunas.
+  if (paymentStatus === 'Lunas') patch.paid_at = new Date().toISOString()
   if (opts?.orderStatus) patch.order_status = STATUS_TO_DB[opts.orderStatus]
   if (opts?.transactionId) patch.id_transaksi = opts.transactionId
   // Hanya ditulis bila callback menyebutkannya. Callback EXPIRED/FAILED tak membawa metode apa pun
@@ -347,11 +349,14 @@ export type PaidTransition =
 // Kedua kolom NOT NULL (migration init_orders), jadi `neq` tak diam-diam menyaring baris NULL.
 export async function claimPaidTransition(
   orderId: string,
-  opts?: { transactionId?: string; paymentMethod?: string },
+  opts?: { transactionId?: string; paymentMethod?: string; paidAt?: string },
 ): Promise<PaidTransition> {
   const patch: Record<string, string> = {
     status_pembayaran: PAYMENT_TO_DB.Lunas,
     order_status: STATUS_TO_DB.Diproses,
+    // Tanggal lunas untuk laporan keuangan (FAT). Ikut syarat compare-and-swap di bawah, jadi hanya
+    // perpindahan pertama ke Lunas yang menulisnya — callback kembar tak menggesernya.
+    paid_at: opts?.paidAt ?? new Date().toISOString(),
   }
   if (opts?.transactionId) patch.id_transaksi = opts.transactionId
   if (opts?.paymentMethod) patch.metode_pembayaran = opts.paymentMethod
@@ -419,11 +424,13 @@ export async function claimExpiredTransition(
 // Syarat di WHERE (Dibatalkan & belum Lunas) membuat notifikasi kembar hanya menulis sekali.
 export async function recordPaymentAfterCancel(
   orderId: string,
-  opts?: { transactionId?: string; paymentMethod?: string },
+  opts?: { transactionId?: string; paymentMethod?: string; paidAt?: string },
 ): Promise<'written' | 'no-row' | 'error'> {
   const patch: Record<string, string> = {
     status_pembayaran: PAYMENT_TO_DB.Lunas,
     ga_refund_sent_at: new Date().toISOString(),
+    // Uangnya benar-benar masuk walau pesanan batal — FAT butuh tanggalnya untuk laporan refund.
+    paid_at: opts?.paidAt ?? new Date().toISOString(),
   }
   if (opts?.transactionId) patch.id_transaksi = opts.transactionId
   if (opts?.paymentMethod) patch.metode_pembayaran = opts.paymentMethod
@@ -442,9 +449,10 @@ export async function recordPaymentAfterCancel(
   let { data, error } = await attempt(patch)
   // Sama dengan writePaymentPatch: kolom yang belum di-migrate tak boleh menggagalkan seluruh catatan.
   if (error && isUnknownColumnError(error)) {
-    console.warn(`[orders] kolom opsional belum ada (${error.message}) — dicatat tanpa metode/penanda GA4`)
+    console.warn(`[orders] kolom opsional belum ada (${error.message}) — dicatat tanpa metode/penanda GA4/tanggal lunas`)
     delete patch.metode_pembayaran
     delete patch.ga_refund_sent_at
+    delete patch.paid_at
     ;({ data, error } = await attempt(patch))
   }
   if (error) {
@@ -481,6 +489,9 @@ export async function markCancelledPaymentFailed(orderId: string): Promise<'writ
   return data ? 'written' : 'no-row'
 }
 
+// Kolom yang boleh dilepas dari patch bila migration-nya belum dijalankan di database tujuan.
+const OPTIONAL_PAYMENT_COLUMNS = ['metode_pembayaran', 'paid_at'] as const
+
 // Menulis patch status pembayaran. `onlyIfUnpaid` = syarat compare-and-swap untuk claimPaidTransition.
 // 'no-row' = tak ada baris yang cocok (invoice tak ada, atau syaratnya tak terpenuhi).
 export async function writePaymentPatch(
@@ -506,11 +517,14 @@ export async function writePaymentPatch(
   // Tanpa cadangan ini satu kolom yang belum ada menggagalkan SELURUH update — termasuk
   // `status_pembayaran`. Webhook lalu membalas 500 dan pembeli yang SUDAH BAYAR tetap tercatat
   // Menunggu. Itu jauh lebih mahal daripada kehilangan catatan metode bayarnya.
-  if (error && 'metode_pembayaran' in patch && isUnknownColumnError(error)) {
+  // Hal yang sama untuk paid_at (migration 20261123130000): tanpa kolom itu, status Lunas tetap
+  // tersimpan — hanya tanggal lunasnya yang hilang.
+  const optional = OPTIONAL_PAYMENT_COLUMNS.filter((c) => c in patch)
+  if (error && optional.length > 0 && isUnknownColumnError(error)) {
     console.warn(
-      `Kolom metode_pembayaran belum di-migrate (${error.message}) — status disimpan tanpa metode bayar`,
+      `Kolom ${optional.join('/')} belum di-migrate (${error.message}) — status disimpan tanpa kolom itu`,
     )
-    delete patch.metode_pembayaran
+    for (const c of optional) delete patch[c]
     ;({ data, error } = await attempt(patch))
   }
 
