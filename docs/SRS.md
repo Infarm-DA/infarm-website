@@ -155,7 +155,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | ID | Kebutuhan | Status |
 |---|---|---|
 | BYR-01 | Tagihan dibuat setelah pesanan tersimpan; gagal menerbitkan tagihan tak menghapus pesanan, dan pembeli bisa mencoba lagi. Termasuk koneksi putus: pembeli diarahkan ke halaman pesanannya (tombol bayar ulang), bukan kembali ke tombol bayar di checkout | ✅ |
-| BYR-02 | Pembeli memilih metode di halaman gateway. Metode (keputusan 2026-11-20): QRIS, GoPay, ShopeePay, OVO, DANA, VA — tanpa kartu kredit. Status per deployment terlihat di OMS → Pengaturan → Koneksi (OPS-13) | ✅ |
+| BYR-02 | Pembeli memilih metode di halaman gateway. Metode (keputusan 2026-11-20): QRIS, GoPay, ShopeePay, OVO, DANA, VA (BCA, BNI, BRI, Mandiri, Permata, CIMB, BSI, SeaBank; BSI & SeaBank 2026-11-23) — tanpa kartu kredit. Status per deployment terlihat di OMS → Pengaturan → Koneksi (OPS-13) | ✅ |
 | BYR-15 | Webhook Xendit dipensiunkan permanen: `POST /api/webhooks/xendit` selalu membalas 410 `XENDIT_RETIRED` tanpa membaca body, walau env Xendit terpasang lagi (SEC-057). Bila Xendit dipakai lagi, webhook wajib dibangun ulang dengan membaca ulang status sesi dari API Xendit | 🟡 belum merge |
 | BYR-14 | Setelah bayar, pembeli dipulangkan ke halaman sukses toko — termasuk pembeli HP yang membayar di aplikasi GoPay/ShopeePay (Snap mengirim `gopay.enable_callback` + `callback_url` dan `shopeepay.callback_url` = URL halaman sukses, sama dengan `callbacks.finish`) | 🟡 belum merge |
 | BYR-03 | Tenggat bayar 24 jam sejak tagihan dibuat | ✅ |

@@ -1086,8 +1086,9 @@ APP_ENV                          # server-only, OPSIONAL — HANYA untuk hosting
                                  # tulis berbayar ke host/kunci PRODUKSI ditolak. WAJIB 'production' bila
                                  # toko kelak di-host sendiri. Dibaca HANYA oleh src/lib/deployment-env.ts.
 MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
-                                 # keputusan 2026-11-20 (QRIS, e-wallet, VA — TANPA kartu kredit):
-                                 #   other_qris,gopay,shopeepay,ovo,dana,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
+                                 # keputusan 2026-11-20, + BSI & SeaBank 2026-11-23 (QRIS, e-wallet, VA —
+                                 # TANPA kartu kredit); dipasang di Preview 23 Nov:
+                                 #   other_qris,gopay,shopeepay,ovo,dana,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,bsi_va,seabank_va
                                  # (echannel = Mandiri Bill). Di production isi HANYA metode yang sudah
                                  # aktif di akun Midtrans production. Cek hasilnya di OMS → Pengaturan →
                                  # Koneksi (metode di luar kesepakatan tampil merah).
@@ -1105,7 +1106,8 @@ MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments
 
 > **Metode bayar yang dipakai (keputusan 2026-11-20, dikonfirmasi tertulis tim marketing; menggantikan
 > keputusan 2026-10-21):** **QRIS**; e-wallet **GoPay, ShopeePay, OVO, DANA**; dan **Virtual Account**
-> (BCA, BNI, BRI, Mandiri, Permata, CIMB, bank lain). **Kartu kredit**, direct debit, gerai retail, dan
+> (BCA, BNI, BRI, Mandiri, Permata, CIMB, BSI, SeaBank — BSI & SeaBank ditambahkan 2026-11-23 sesuai
+> pengajuan aktivasi di akun Midtrans production). **Kartu kredit**, direct debit, gerai retail, dan
 > paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
 > `MIDTRANS_ENABLED_PAYMENTS` (kode `enabled_payments`, lihat env di bawah); di Xendit lewat
 > `XENDIT_ALLOWED_CHANNELS`.
