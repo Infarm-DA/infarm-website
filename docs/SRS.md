@@ -241,6 +241,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | AUT-10 | Form login OMS bisa disimpan & diisi otomatis oleh pengelola sandi browser (`name` + `autoComplete="username"`/`"current-password"`); dengan "Ingat Saya", email terakhir terisi lagi setelah Keluar (localStorage, hanya email — kata sandi tak pernah disimpan aplikasi) | 🟡 belum merge |
 | AUT-02 | Halaman `/oms/dashboard/*` dijaga `proxy.ts`; tiap endpoint OMS wajib menjaga dirinya sendiri (`requireAdmin`) | ✅ |
 | AUT-03 | Peran dibaca ulang dari database tiap permintaan, tidak disimpan di cookie | ✅ |
+| AUT-11 | Sesi hanya berlaku selama akunnya masih ada dan `is_active = true`: `proxy.ts` (halaman) dan `requireAdmin`/`requireAdminRole` (API) membaca status akun dari database tiap permintaan, jadi menonaktifkan akun langsung memutus sesinya tanpa merotasi `OMS_SESSION_SECRET`. Database tak terbaca → ditolak (SEC-064) | 🟡 belum merge |
 | AUT-04 | Permintaan lintas situs ditolak 403 `CROSS_SITE_DENIED` | ✅ |
 | AUT-05 | Data pembeli wajib disamarkan di server untuk peran selain admin; identitas tak terbaca diperlakukan sebagai staff | ✅ |
 | AUT-06 | Stok, setelan, dan refund hanya untuk peran admin | ✅ |
