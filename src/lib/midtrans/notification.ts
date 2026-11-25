@@ -68,6 +68,20 @@ export type MidtransTransaction = {
   store?: string
   // Refund — ada pada status refund/partial_refund
   refundKey?: string
+  // Waktu uang benar-benar masuk menurut Midtrans (ISO, +07:00) → orders.paid_at. Hanya ada pada
+  // transaksi settlement; kosong untuk status lain.
+  settlementTime?: string
+}
+
+// Midtrans menulis waktu sebagai "YYYY-MM-DD HH:mm:ss" dalam zona GMT+7 (WIB) tanpa penanda zona.
+// Diubah ke ISO ber-+07:00 supaya Postgres tak menafsirkannya sebagai UTC — selisih 7 jam bisa
+// memindahkan pembayaran dini hari ke tanggal (bahkan bulan) yang salah. Bentuk lain → undefined.
+export function midtransTimeToIso(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const m = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/.exec(value.trim())
+  if (!m) return undefined
+  const iso = `${m[1]}T${m[2]}+07:00`
+  return Number.isNaN(Date.parse(iso)) ? undefined : iso
 }
 
 function str(v: unknown): string | undefined {
@@ -98,6 +112,7 @@ export function parseTransaction(body: unknown): MidtransTransaction | null {
   const paymentType = str(b.payment_type)?.toLowerCase()
   const transactionId = str(b.transaction_id)
   const store = str(b.store)
+  const settlementTime = midtransTimeToIso(b.settlement_time)
   return {
     orderId,
     transactionStatus,
@@ -108,6 +123,7 @@ export function parseTransaction(body: unknown): MidtransTransaction | null {
     ...(vaBank ? { vaBank } : {}),
     ...(store ? { store } : {}),
     ...(refundKey ? { refundKey } : {}),
+    ...(settlementTime ? { settlementTime } : {}),
   }
 }
 

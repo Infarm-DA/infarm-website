@@ -163,7 +163,7 @@ export async function POST(request: Request) {
       return handleRefundNotification(tx)
 
     case 'paid':
-      return handlePaid(order, tx.orderId, LOG, tx.transactionId, paymentMethodOf(tx))
+      return handlePaid(order, tx.orderId, LOG, tx.transactionId, paymentMethodOf(tx), tx.settlementTime)
 
     case 'failed':
       return handleFailed(order, tx.orderId, tx.transactionId)

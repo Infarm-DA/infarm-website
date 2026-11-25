@@ -70,11 +70,18 @@ describe('POST /api/webhooks/midtrans', () => {
     expect((await POST(notifikasi(settlement))).status).toBe(500)
   })
 
-  it('settlement terverifikasi → handlePaid dengan metode bayar & id transaksi Midtrans', async () => {
-    apiSays('settlement')
+  it('settlement terverifikasi → handlePaid dengan metode bayar, id transaksi & waktu settlement Midtrans', async () => {
+    apiSays('settlement', { settlementTime: '2026-11-01T00:10:00+07:00' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi(settlement))
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'GOPAY')
+    expect(handlePaid).toHaveBeenCalledWith(
+      order,
+      INVOICE,
+      '[midtrans-webhook]',
+      'tx-1',
+      'GOPAY',
+      '2026-11-01T00:10:00+07:00',
+    )
   })
 
   it('payload bilang settlement tapi Get Status bilang expire → pesanan ditutup, BUKAN Lunas', async () => {
@@ -132,7 +139,7 @@ describe('POST /api/webhooks/midtrans', () => {
     apiSays('settlement', { paymentType: 'dana' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi(settlement))
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'DANA')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'DANA', undefined)
   })
 
   // INV-20261021-YCZAJXW3 (DANA): Get Status lewat order_id → 404, padahal Settlement. DANA hanya
@@ -142,7 +149,7 @@ describe('POST /api/webhooks/midtrans', () => {
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-9' }))
     expect(getTransactionStatus).toHaveBeenCalledWith('dana-tx-9')
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-9', 'DANA')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-9', 'DANA', undefined)
   })
 
   // INV-20261022-QN6H3A2P (DANA): Get Status lewat transaction_id mengembalikan order_id internal DANA.
@@ -150,7 +157,7 @@ describe('POST /api/webhooks/midtrans', () => {
     apiSays('settlement', { orderId: 'A1202610220237543eCI0ou25vID', transactionId: 'dana-tx-1', paymentType: 'dana' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-1' }))
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-1', 'DANA')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-1', 'DANA', undefined)
   })
 
   it('order lain DAN transaction_id berbeda → dilewati, tidak Lunas', async () => {

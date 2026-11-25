@@ -169,6 +169,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | BYR-12 | Cron merapikan status bayar pesanan batal yang masih Menunggu menjadi Gagal hanya bila saat ditulis masih Dibatalkan dan masih Menunggu; pembayaran yang tercatat di sela pemeriksaan tak boleh tertimpa (ID semula tertulis ganda sebagai BYR-11) | ✅ |
 | BYR-10 | Kunci sandbox dipakai di preview; kunci production diblokir di luar deployment production | ✅ |
 | BYR-11 | Penutupan pesanan kedaluwarsa hanya berlaku bila pesanan belum Lunas dan belum Dibatalkan saat ditulis; stok dan kuota promo kembali sekali walau pemicunya serentak | ✅ |
+| BYR-16 | Setiap perpindahan ke Lunas (termasuk BYR-08 dan BYR-09) wajib mencatat tanggal lunas di `orders.paid_at`: `settlement_time` Midtrans (WIB) bila ada, selain itu waktu server. Hanya perpindahan pertama yang menulisnya. Pesanan yang lunas sebelum kolom ada dibiarkan kosong, tidak diisi dari `created_at`. Tanpa migration → status Lunas tetap tersimpan tanpa tanggal. Untuk laporan bulanan dan rekonsiliasi tim FAT | 🟡 belum merge |
 
 **Batasan gateway yang harus diterima sistem:**
 - Halaman Snap tak bisa dimatikan lewat API, dan penutupan hanya berlaku untuk transaksi yang metodenya sudah dipilih.
@@ -240,6 +241,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | AUT-10 | Form login OMS bisa disimpan & diisi otomatis oleh pengelola sandi browser (`name` + `autoComplete="username"`/`"current-password"`); dengan "Ingat Saya", email terakhir terisi lagi setelah Keluar (localStorage, hanya email — kata sandi tak pernah disimpan aplikasi) | 🟡 belum merge |
 | AUT-02 | Halaman `/oms/dashboard/*` dijaga `proxy.ts`; tiap endpoint OMS wajib menjaga dirinya sendiri (`requireAdmin`) | ✅ |
 | AUT-03 | Peran dibaca ulang dari database tiap permintaan, tidak disimpan di cookie | ✅ |
+| AUT-11 | Sesi hanya berlaku selama akunnya masih ada dan `is_active = true`: `proxy.ts` (halaman) dan `requireAdmin`/`requireAdminRole` (API) membaca status akun dari database tiap permintaan, jadi menonaktifkan akun langsung memutus sesinya tanpa merotasi `OMS_SESSION_SECRET`. Database tak terbaca → ditolak (SEC-064) | 🟡 belum merge |
 | AUT-04 | Permintaan lintas situs ditolak 403 `CROSS_SITE_DENIED` | ✅ |
 | AUT-05 | Data pembeli wajib disamarkan di server untuk peran selain admin; identitas tak terbaca diperlakukan sebagai staff | ✅ |
 | AUT-06 | Stok, setelan, dan refund hanya untuk peran admin | ✅ |
@@ -253,6 +255,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 |---|---|---|
 | PRD-01 | Validasi di form dan server: SKU `A-Z0-9-` unik, nama 3–200, deskripsi 20–2000, harga 100–99.999.999, berat 1–1.000.000 g | ✅ |
 | PRD-02 | Foto 1–12, ≤ 2 MB per berkas, jpg/png/webp; isi berkas dicek magic bytes; disimpan di Storage, bukan base64 | ✅ |
+| PRD-09 | Form Tambah/Edit Produk mengecilkan foto di browser (sisi terpanjang ≤ 1600 px, WebP) sebelum dikirim, sehingga berkas mentah sampai 20 MB boleh dipilih dan 12 foto KV muat dalam sekali Simpan. Total foto baru per Simpan dibatasi 4 MB (batas body Vercel ±4,5 MB); bila terlampaui atau Vercel membalas 413, OMS menampilkan pesan yang menyuruh menyimpan sebagian dulu, bukan "Gagal menyimpan" | 🟡 belum merge |
 | PRD-03 | Filter nama/SKU, kategori, status stok, status produk, tanggal; tersimpan di URL; paginasi 10 | ✅ |
 | PRD-04 | Aksi massal maksimal 200 produk: arsipkan, pulihkan, ubah kategori, hapus dengan konfirmasi | ✅ |
 | PRD-05 | Urutan foto bisa diubah | ✅ |
@@ -354,7 +357,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | `products`, `product_variants` | Katalog | `berat` gram, boleh kosong; `archived`, `khusus_paket`; `image_url` diturunkan dari `images[0]` oleh trigger |
 | `product_stock_per_warehouse` | Stok per gudang | Sumber kebenaran stok; kolom stok lama hanya cerminan |
 | `warehouses` | Gudang | Hanya boleh satu default |
-| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email`. `order_items.product_name`/`variant_name` = potret nama saat beli (trigger), dipakai riwayat pesanan |
+| `orders`, `order_items` | Pesanan | Kolom email bernama `email`, bukan `customer_email`. `created_at` = pesanan dibuat; `paid_at` = uang masuk (BYR-16), keduanya tanggal berbeda. `order_items.product_name`/`variant_name` = potret nama saat beli (trigger), dipakai riwayat pesanan |
 | `product_combos`, `product_combo_items` | Combo | Potret nama dan harga; `start_at`/`end_at` periode berlaku opsional (migration 20261123120000) |
 | `promotions` | Promo | Kuota di `usage_limit` / `usage_count` |
 | `reviews` | Ulasan | Unik per pesanan × produk; FK produk `RESTRICT` (produk berulasan tak bisa dihapus) |

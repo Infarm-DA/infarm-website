@@ -32,7 +32,17 @@ export const SUGGESTED_LINE_TOTAL = 10_000
 // 12 sejak 2026-10-23: slide KV benih tim sales sampai S10–S12. Database menjaganya dengan CHECK
 // products_images_max12 (migration 20261023130000); batas ini dipakai form OMS, API produk, impor massal, dan slider toko.
 export const MAX_PRODUCT_IMAGES = 12
-export const MAX_IMAGE_BYTES = 2 * 1024 * 1024 // 2MB per file
+// 2MB per foto YANG DIKIRIM ke server (sesudah dikecilkan di browser, lihat @/lib/compress-image).
+// Server menegakkan angka yang sama (SEC-019); ia juga membatasi egress Supabase, karena toko
+// menyajikan berkas asli tanpa optimasi Vercel.
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024
+// Batas berkas MENTAH yang boleh dipilih admin. Sengaja jauh di atas MAX_IMAGE_BYTES: berkas besar
+// dikecilkan dulu di browser, jadi PIC toko tak perlu mengompres foto sendiri.
+export const MAX_INPUT_IMAGE_BYTES = 20 * 1024 * 1024
+// Batas total foto BARU dalam satu kali Simpan. Batas body request fungsi Vercel ±4,5 MB dan TIDAK
+// bisa dinaikkan; sisa ruangnya untuk field lain. Melebihi ini → Vercel membalas 413 sebelum kode
+// kita berjalan, dan OMS dulu hanya menampilkan "Gagal menyimpan perubahan" (25 Nov 2026).
+export const MAX_SAVE_PAYLOAD_BYTES = 4 * 1024 * 1024
 export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp']
 export const ACCEPTED_IMAGE_ACCEPT = '.jpg,.jpeg,.png,.webp' // untuk atribut input accept
 
@@ -115,14 +125,40 @@ export function validateImages(count: number): string | undefined {
   return undefined
 }
 
-// Validasi satu file gambar (tipe & ukuran). Mengembalikan pesan error atau undefined.
-export function validateImageFile(file: File): string | undefined {
+// Validasi satu file gambar MENTAH yang dipilih admin (tipe & ukuran sebelum dikecilkan).
+// Batas 2MB per foto diperiksa sesudah pengecilan, di prepareProductImage.
+export function validateImageFile(file: Pick<File, 'type' | 'size'>): string | undefined {
   if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
     return 'Format gambar tidak didukung, gunakan JPG, PNG, atau WEBP'
   }
-  if (file.size > MAX_IMAGE_BYTES) return 'Ukuran gambar maksimal 2MB'
+  if (file.size > MAX_INPUT_IMAGE_BYTES) {
+    return `Ukuran file maksimal ${MAX_INPUT_IMAGE_BYTES / (1024 * 1024)}MB`
+  }
   return undefined
 }
+
+// Total ukuran foto BARU (data-URL) yang akan ikut terkirim saat Simpan. Foto yang sudah tersimpan
+// berupa URL Storage dan tak ikut dihitung — ukurannya hanya puluhan byte. Panjang string = byte,
+// karena data-URL base64 seluruhnya ASCII.
+export function newImagesPayloadBytes(images: readonly string[]): number {
+  return images.reduce((sum, img) => (img.startsWith('data:') ? sum + img.length : sum), 0)
+}
+
+// Pesan galat bila foto baru terlalu besar untuk satu kali Simpan, atau undefined bila muat.
+export function validateImagesPayload(images: readonly string[]): string | undefined {
+  const bytes = newImagesPayloadBytes(images)
+  if (bytes <= MAX_SAVE_PAYLOAD_BYTES) return undefined
+  const mb = (n: number) => (n / (1024 * 1024)).toFixed(1).replace('.', ',')
+  return (
+    `Foto baru terlalu besar untuk disimpan sekaligus (${mb(bytes)} MB, batas ${mb(MAX_SAVE_PAYLOAD_BYTES)} MB). ` +
+    'Hapus beberapa foto baru, simpan, lalu tambahkan sisanya.'
+  )
+}
+
+// Pesan untuk respons 413 dari Vercel (body terlalu besar) — terjadi sebelum route kita berjalan,
+// jadi tak ada JSON error dari server.
+export const PAYLOAD_TOO_LARGE_MESSAGE =
+  'Foto yang dikirim terlalu besar untuk sekali simpan. Hapus beberapa foto baru, simpan, lalu tambahkan sisanya.'
 
 // Minimum pembelian (pcs): wajib bilangan bulat 1–999. 1 = tanpa batasan.
 export function validateMinOrderQty(qty: number | ''): string | undefined {

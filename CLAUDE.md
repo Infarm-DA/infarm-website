@@ -687,6 +687,11 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   admin tak bisa mengunci dirinya sendiri.
 - **Guard** (`proxy.ts`, `matcher: '/oms/dashboard/:path*'`): `verifySessionToken` cookie →
   invalid/kedaluwarsa → `307` ke `/oms/login?redirect=<tujuan asli>`. `/oms/login` tak diproteksi.
+- **Akun nonaktif = sesi mati seketika** (SEC-064): `proxy.ts` dan `requireAdmin`/`requireAdminRole`
+  tak cukup memeriksa tanda tangan cookie — keduanya membaca `getAdminById`, yang menolak akun
+  dihapus, `is_active` bukan `true`, atau DB tak terbaca. Langkah darurat laptop hilang/karyawan
+  keluar cukup menonaktifkan akun; rotasi `OMS_SESSION_SECRET` hanya bila secret-nya yang bocor.
+  `getAdminId()` hanya memeriksa tanda tangan — jangan dipakai sebagai keputusan boleh/tidak.
 - **Logout**: tombol "Keluar" di `Sidebar` → `POST /api/oms/logout` (hapus cookie httpOnly) +
   `router.replace('/oms/login')`.
 - **Catatan**: proxy hanya menjaga **halaman** dashboard. Route handler mutasi OMS

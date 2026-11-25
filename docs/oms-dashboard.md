@@ -419,7 +419,16 @@ deskripsi 20–2000, harga 100–99.999.999, stok 0–999.999, `MAX_PRODUCT_IMAG
 
 - **SKU**: format wajib huruf besar/angka/strip + **cek duplikat** server (`/api/products/check-sku`,
   dukung `excludeId` saat edit).
-- Foto: min 1, maks 12, tiap file ≤ 2MB & tipe diterima (`validateImageFile`).
+- Foto: min 1, maks 12, tipe diterima (`validateImageFile`, berkas mentah ≤ 20MB). Setiap foto
+  **dikecilkan di browser** lebih dulu (`prepareProductImage` di `src/lib/compress-image.ts`: sisi
+  terpanjang ≤ 1600 px, WebP kualitas 0,85; berkas asli dipakai bila sudah lebih kecil), lalu hasilnya
+  wajib ≤ 2MB — angka yang sama ditegakkan server (SEC-019).
+  ⚠️ **Batas yang sebenarnya menahan admin adalah body request Vercel ±4,5 MB, bukan 2MB per foto.**
+  Semua foto BARU ikut terkirim dalam satu permintaan Simpan sebagai base64 (+33%); 8 foto KV PNG
+  (6,3 MB) dulu ditolak Vercel dengan 413 dan OMS hanya menulis "Gagal menyimpan perubahan"
+  (25 Nov 2026). Batas Vercel tak bisa dinaikkan, jadi form kini mengecilkan foto, menolak lebih dulu
+  bila foto baru > 4 MB (`validateImagesPayload`), dan menerjemahkan 413 ke `PAYLOAD_TOO_LARGE_MESSAGE`.
+  Foto yang sudah tersimpan berupa URL dan tak ikut dihitung.
 - **Berat (gram)** — `validateBerat`, **wajib**, bilangan bulat 1…1.000.000 (cermin CHECK
   `products_berat_check`). Field ada di form upload **dan** modal edit; input hanya menerima digit.
   Ini **dasar perhitungan ongkir**, bukan info katalog — lihat

@@ -39,7 +39,7 @@ import {
   validateBerat,
   validateDescription,
   validateImages,
-  validateImageFile,
+  validateImagesPayload,
   isLowPrice,
   suggestMinOrderQty,
   LOW_PRICE_THRESHOLD,
@@ -47,7 +47,9 @@ import {
   NAME_MAX,
   DESC_MAX,
   MAX_PRODUCT_IMAGES,
+  PAYLOAD_TOO_LARGE_MESSAGE,
 } from '@/lib/product-validation'
+import { prepareProductImage } from '@/lib/compress-image'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import NumberedPagination from '@/components/oms/NumberedPagination'
 import type { ProductCategory, StoredProduct } from '@/types/product'
@@ -215,6 +217,8 @@ function ProductsContent() {
   // Gudang → Kelola Stok (satu tempat, tercatat di riwayat mutasi), jadi tak ada state stok di sini.
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
+  // Jumlah foto yang masih dikecilkan di browser — Simpan ditahan sampai selesai.
+  const [editPhotosPending, setEditPhotosPending] = useState(0)
   // Isi paket di modal edit. null = produk satuan; array = produk paket (stok dari isinya).
   const [editPaket, setEditPaket] = useState<PaketDraftItem[] | null>(null)
   const [editPaketStatus, setEditPaketStatus] = useState<PaketComposerStatus>({ error: null, stock: 0 })
@@ -666,35 +670,31 @@ function ProductsContent() {
     }
   }
 
-  // Menambahkan satu/lebih foto ke galeri (data URL), dibatasi MAX_IMAGES
-  function handleEditImage(fileList: FileList | null) {
-    if (!fileList || !form) return
+  // Menambahkan satu/lebih foto ke galeri, dibatasi MAX_IMAGES. Tiap foto dikecilkan dulu di browser
+  // (prepareProductImage) supaya banyak foto muat dalam sekali Simpan; urutan pilihan dipertahankan.
+  async function handleEditImage(fileList: readonly File[]) {
+    if (fileList.length === 0 || !form) return
     const available = MAX_IMAGES - form.images.length
     if (available <= 0) {
       setEditError(`Maksimal ${MAX_IMAGES} foto.`)
       return
     }
     // Ambil sebanyak slot tersisa; sisanya diabaikan
-    Array.from(fileList)
-      .slice(0, available)
-      .forEach((file) => {
-        const fileError = validateImageFile(file)
-        if (fileError) {
-          setEditError(fileError)
-          return
-        }
-        setEditError(null)
-        const reader = new FileReader()
-        reader.onload = () =>
-          setForm((f) =>
-            f
-              ? f.images.length >= MAX_IMAGES
-                ? f
-                : { ...f, images: [...f.images, reader.result as string] }
-              : f,
-          )
-        reader.readAsDataURL(file)
-      })
+    const files = fileList.slice(0, available)
+    setEditError(null)
+    setEditPhotosPending((n) => n + files.length)
+    const added: string[] = []
+    for (const file of files) {
+      const prepared = await prepareProductImage(file)
+      setEditPhotosPending((n) => n - 1)
+      if ('error' in prepared) {
+        setEditError(`"${file.name}": ${prepared.error}`)
+        continue
+      }
+      added.push(prepared.dataUrl)
+    }
+    if (added.length === 0) return
+    setForm((f) => (f ? { ...f, images: [...f.images, ...added].slice(0, MAX_IMAGES) } : f))
   }
 
   // Menghapus satu foto dari galeri berdasarkan indeks
@@ -719,7 +719,9 @@ function ProductsContent() {
       editErrors.originalPrice ??
       editErrors.description ??
       editErrors.images ??
-      editPaketError
+      editPaketError ??
+      (editPhotosPending > 0 ? 'Foto masih diproses, tunggu sebentar lalu simpan lagi.' : undefined) ??
+      validateImagesPayload(form.images)
     if (firstError) {
       setEditError(firstError)
       return
@@ -754,6 +756,12 @@ function ProductsContent() {
         }),
       })
       if (!res.ok) {
+        // 413 datang dari Vercel (body > ±4,5 MB) sebelum route berjalan — tak ada JSON error.
+        if (res.status === 413) {
+          setEditError(PAYLOAD_TOO_LARGE_MESSAGE)
+          setSaving(false)
+          return
+        }
         // Pesan server (mis. isi paket ditolak) lebih berguna daripada pesan umum.
         const data = (await res.json().catch(() => ({}))) as { error?: string }
         setEditError(data.error ?? 'Gagal menyimpan perubahan. Coba lagi.')
@@ -1486,13 +1494,19 @@ function ProductsContent() {
                       multiple
                       className="hidden"
                       onChange={(e) => {
-                        handleEditImage(e.target.files)
+                        // Salin daftar file dulu: mengosongkan value input ikut mengosongkan FileList,
+                        // sedangkan pengecilan foto berjalan asinkron.
+                        const files = e.target.files ? Array.from(e.target.files) : []
                         e.target.value = ''
+                        void handleEditImage(files)
                       }}
                     />
                   </label>
                 )}
               </div>
+              {editPhotosPending > 0 && (
+                <p className="mt-1 text-xs text-gray-500">Mengecilkan {editPhotosPending} foto…</p>
+              )}
               {editErrors.images && (
                 <p className="mt-1 text-xs font-medium text-red-600">{editErrors.images}</p>
               )}

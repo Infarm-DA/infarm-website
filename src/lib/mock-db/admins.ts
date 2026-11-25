@@ -84,12 +84,21 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 // Mengambil identitas admin (termasuk peran) dari id sesi — dipakai guard otorisasi dan untuk
 // mengisi kolom "diubah oleh" pada riwayat mutasi stok.
-// null bila tak ditemukan (mis. akun sudah dihapus tapi cookie sesinya masih ada di browser).
+// null bila tak ditemukan (mis. akun sudah dihapus tapi cookie sesinya masih ada di browser),
+// bila akunnya NONAKTIF, atau bila database tak terbaca.
+//
+// Kenapa is_active ikut diperiksa di sini (SEC-064): cookie sesi hanya membuktikan "server pernah
+// memberi tiket ini", bukan "pemiliknya masih boleh masuk". Dulu akun yang dinonaktifkan tetap
+// bisa memakai sesinya sampai cookie kedaluwarsa (12 jam, atau 30 hari dengan "Ingat Saya"), dan
+// satu-satunya cara memutusnya adalah merotasi OMS_SESSION_SECRET — yang ikut mengeluarkan semua
+// admin lain. Sekarang menonaktifkan akun langsung memutus sesinya pada permintaan berikutnya.
+// Galat database → null (gagal-tertutup): area admin lebih baik menolak sesaat daripada
+// meloloskan akun yang statusnya tak bisa dipastikan.
 export async function getAdminById(id: string): Promise<AdminIdentity | null> {
   const supabase = createAdminClient()
   let { data, error } = await supabase
     .from('admin_users')
-    .select('id, username, name, role')
+    .select('id, username, name, is_active, role')
     .eq('id', id)
     .maybeSingle()
 
@@ -98,7 +107,7 @@ export async function getAdminById(id: string): Promise<AdminIdentity | null> {
   if (error?.code === '42703') {
     ;({ data, error } = await supabase
       .from('admin_users')
-      .select('id, username, name')
+      .select('id, username, name, is_active')
       .eq('id', id)
       .maybeSingle())
   }
@@ -107,8 +116,16 @@ export async function getAdminById(id: string): Promise<AdminIdentity | null> {
     console.error('Gagal membaca admin by id dari Supabase:', error.message)
     return null
   }
-  const row = data as { id: string; username: string; name: string | null; role?: string | null } | null
-  if (!row) return null
+  const row = data as {
+    id: string
+    username: string
+    name: string | null
+    is_active: boolean | null
+    role?: string | null
+  } | null
+  // `!== true`, bukan `=== false`: nilai NULL juga ditolak — akun yang statusnya tak jelas
+  // tidak dianggap aktif.
+  if (!row || row.is_active !== true) return null
   // admin_users TIDAK punya kolom email; nama tampilan = name, fallback ke username.
   return { id: row.id, name: row.name ?? row.username, role: toRole(row.role) }
 }
