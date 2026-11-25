@@ -28,8 +28,9 @@ import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import type { ProductCategory } from '@/types/product'
 import {
   validateProductForm,
-  validateImageFile,
+  validateImagesPayload,
   validateSkuFormat,
+  PAYLOAD_TOO_LARGE_MESSAGE,
   PRODUCT_FIELD_ORDER,
   MAX_PRODUCT_IMAGES,
   ACCEPTED_IMAGE_ACCEPT,
@@ -42,6 +43,7 @@ import {
   type ProductFieldErrors,
   type ProductFieldKey,
 } from '@/lib/product-validation'
+import { prepareProductImage } from '@/lib/compress-image'
 
 // Gambar yang diunggah, disimpan sebagai data URL (base64) untuk preview & dikirim ke DB
 type UploadedImage = {
@@ -79,6 +81,8 @@ export default function UploadProductPage() {
   // === State gambar produk ===
   const [images, setImages] = useState<UploadedImage[]>([])
   const [uploadNotice, setUploadNotice] = useState<string | null>(null)
+  // Jumlah foto yang masih dikecilkan di browser — Simpan ditahan sampai selesai.
+  const [photosPending, setPhotosPending] = useState(0)
 
   // === State validasi ===
   // touched: field yang sudah disentuh (blur) → error baru ditampilkan setelah disentuh
@@ -145,9 +149,10 @@ export default function UploadProductPage() {
 
   // === Handler gambar ===
 
-  // Membaca file gambar terpilih → validasi tipe/ukuran → preview (data URL), maks MAX_PRODUCT_IMAGES foto
-  function handleFiles(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return
+  // Memproses file terpilih → dikecilkan di browser (prepareProductImage) → preview data-URL,
+  // maks MAX_PRODUCT_IMAGES foto. Urutan pilihan dipertahankan.
+  async function handleFiles(fileList: readonly File[]) {
+    if (fileList.length === 0) return
     markTouched('images')
     setUploadNotice(null)
 
@@ -157,39 +162,30 @@ export default function UploadProductPage() {
     }
 
     const available = MAX_PRODUCT_IMAGES - images.length
-    let added = 0
-    let capped = false
-    for (const file of Array.from(fileList)) {
-      // Validasi tipe & ukuran per file
-      const fileError = validateImageFile(file)
-      if (fileError) {
-        setUploadNotice(`"${file.name}": ${fileError}`)
+    const files = fileList.slice(0, available)
+    const capped = fileList.length > available
+    setPhotosPending((n) => n + files.length)
+    const prepared: UploadedImage[] = []
+    let lastError: string | null = null
+    for (const file of files) {
+      const result = await prepareProductImage(file)
+      setPhotosPending((n) => n - 1)
+      if ('error' in result) {
+        lastError = `"${file.name}": ${result.error}`
         continue
       }
-      if (added >= available) {
-        capped = true
-        continue
-      }
-      added += 1
-      const reader = new FileReader()
-      reader.onload = () => {
-        const src = reader.result as string
-        setImages((prev) =>
-          prev.length >= MAX_PRODUCT_IMAGES
-            ? prev
-            : [...prev, { id: `${file.name}-${file.size}-${prev.length}`, src, name: file.name }],
-        )
-      }
-      reader.readAsDataURL(file)
+      prepared.push({ id: `${file.name}-${file.size}-${Date.now()}-${prepared.length}`, src: result.dataUrl, name: file.name })
     }
 
-    if (added > 0) {
-      setUploadNotice(
-        capped
-          ? `${added} foto ditambahkan (batas ${MAX_PRODUCT_IMAGES} foto tercapai).`
-          : `${added} foto berhasil ditambahkan.`,
-      )
+    if (prepared.length > 0) {
+      setImages((prev) => [...prev, ...prepared].slice(0, MAX_PRODUCT_IMAGES))
     }
+    setUploadNotice(
+      lastError ??
+        (capped
+          ? `${prepared.length} foto ditambahkan (batas ${MAX_PRODUCT_IMAGES} foto tercapai).`
+          : `${prepared.length} foto berhasil ditambahkan.`),
+    )
   }
 
   function removeImage(id: string) {
@@ -292,6 +288,16 @@ export default function UploadProductPage() {
       document.getElementById('pf-paket')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       return
     }
+    // Foto: tunggu pengecilan selesai, dan pastikan total foto muat dalam satu permintaan.
+    const photoError =
+      photosPending > 0
+        ? 'Foto masih diproses, tunggu sebentar lalu simpan lagi.'
+        : validateImagesPayload(images.map((img) => img.src))
+    if (photoError) {
+      setError(photoError)
+      document.getElementById('pf-images')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
 
     setSaving(true)
     try {
@@ -326,6 +332,12 @@ export default function UploadProductPage() {
         }),
       })
       if (!res.ok) {
+        // 413 datang dari Vercel (body > ±4,5 MB) sebelum route berjalan — tak ada JSON error.
+        if (res.status === 413) {
+          setError(PAYLOAD_TOO_LARGE_MESSAGE)
+          setSaving(false)
+          return
+        }
         // Pesan server (mis. isi paket ditolak) lebih berguna daripada pesan umum.
         const data = (await res.json().catch(() => ({}))) as { error?: string }
         setError(data.error ?? 'Gagal menyimpan produk. Silakan coba lagi.')
@@ -650,7 +662,7 @@ export default function UploadProductPage() {
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault()
-                  handleFiles(e.dataTransfer.files)
+                  void handleFiles(Array.from(e.dataTransfer.files))
                 }}
                 className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-6 py-10 text-center transition hover:border-emerald-400 hover:bg-emerald-50/40"
               >
@@ -661,7 +673,7 @@ export default function UploadProductPage() {
                   Tarik dan lepas gambar di sini
                 </span>
                 <span className="mt-1 text-xs text-gray-400">
-                  atau klik untuk memilih file · JPG/PNG/WEBP · Maksimal {MAX_PRODUCT_IMAGES} foto · 2MB per file
+                  atau klik untuk memilih file · JPG/PNG/WEBP · Maksimal {MAX_PRODUCT_IMAGES} foto · dikecilkan otomatis
                 </span>
                 <input
                   type="file"
@@ -669,12 +681,18 @@ export default function UploadProductPage() {
                   multiple
                   className="hidden"
                   onChange={(e) => {
-                    handleFiles(e.target.files)
+                    // Salin dulu: mengosongkan value input ikut mengosongkan FileList, sedangkan
+                    // pengecilan foto berjalan asinkron.
+                    const files = e.target.files ? Array.from(e.target.files) : []
                     e.target.value = ''
+                    void handleFiles(files)
                   }}
                 />
               </label>
 
+              {photosPending > 0 && (
+                <p className="mt-3 text-xs text-gray-500">Mengecilkan {photosPending} foto…</p>
+              )}
               {uploadNotice && (
                 <p className="mt-3 text-xs font-medium text-emerald-700">{uploadNotice}</p>
               )}

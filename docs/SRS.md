@@ -255,6 +255,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 |---|---|---|
 | PRD-01 | Validasi di form dan server: SKU `A-Z0-9-` unik, nama 3–200, deskripsi 20–2000, harga 100–99.999.999, berat 1–1.000.000 g | ✅ |
 | PRD-02 | Foto 1–12, ≤ 2 MB per berkas, jpg/png/webp; isi berkas dicek magic bytes; disimpan di Storage, bukan base64 | ✅ |
+| PRD-09 | Form Tambah/Edit Produk mengecilkan foto di browser (sisi terpanjang ≤ 1600 px, WebP) sebelum dikirim, sehingga berkas mentah sampai 20 MB boleh dipilih dan 12 foto KV muat dalam sekali Simpan. Total foto baru per Simpan dibatasi 4 MB (batas body Vercel ±4,5 MB); bila terlampaui atau Vercel membalas 413, OMS menampilkan pesan yang menyuruh menyimpan sebagian dulu, bukan "Gagal menyimpan" | 🟡 belum merge |
 | PRD-03 | Filter nama/SKU, kategori, status stok, status produk, tanggal; tersimpan di URL; paginasi 10 | ✅ |
 | PRD-04 | Aksi massal maksimal 200 produk: arsipkan, pulihkan, ubah kategori, hapus dengan konfirmasi | ✅ |
 | PRD-05 | Urutan foto bisa diubah | ✅ |
