@@ -55,7 +55,7 @@ walau kebutuhannya dihapus.
 | Aktor | Wewenang |
 |---|---|
 | Pembeli (guest) | Belanja, bayar, lacak, batalkan, dan mengulas pesanan sendiri |
-| Admin | Akses penuh OMS, termasuk menulis stok, setelan, dan refund |
+| Admin | Akses penuh OMS, termasuk menulis stok dan setelan. Refund hanya bila akunnya berizin `boleh_refund` (tim FAT) |
 | Staff | Melihat OMS dengan data pembeli tersensor; sebagian aksi tulis belum dikunci (AUT-07) |
 | Cron | Tugas terjadwal: slot jemput, penutupan pesanan, sinkron tanggal terima |
 | Payment gateway | Mengirim notifikasi status pembayaran dan refund |
@@ -244,7 +244,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | AUT-11 | Sesi hanya berlaku selama akunnya masih ada dan `is_active = true`: `proxy.ts` (halaman) dan `requireAdmin`/`requireAdminRole` (API) membaca status akun dari database tiap permintaan, jadi menonaktifkan akun langsung memutus sesinya tanpa merotasi `OMS_SESSION_SECRET`. Database tak terbaca → ditolak (SEC-064) | 🟡 belum merge |
 | AUT-04 | Permintaan lintas situs ditolak 403 `CROSS_SITE_DENIED` | ✅ |
 | AUT-05 | Data pembeli wajib disamarkan di server untuk peran selain admin; identitas tak terbaca diperlakukan sebagai staff | ✅ |
-| AUT-06 | Stok, setelan, dan refund hanya untuk peran admin | ✅ |
+| AUT-06 | Stok dan setelan hanya untuk peran admin. Refund (gateway maupun Catat pengembalian / Tidak perlu dikembalikan) hanya untuk akun berizin `admin_users.boleh_refund` = tim FAT; akun lain melihat tombol pudar dan server menolak 403 `FORBIDDEN_REFUND` | 🟡 belum merge |
 | AUT-07 | Aksi tulis lain (produk, varian, combo, promo, gudang, status pesanan, ulasan) dikunci untuk staff | ⬜ menunggu keputusan |
 | AUT-08 | Halaman kelola akun; saat ini akun dibuat lewat SQL | ⬜ |
 | AUT-09 | Aksi admin tercatat di `admin_activity_log` dan dibaca lewat SQL | 🟡 belum ada halaman |
@@ -322,7 +322,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | OPS-09 | Tombol "Booking ulang" (khusus peran admin, dengan konfirmasi) untuk pesanan Diproses + Lunas tanpa resi yang booking-nya gagal atau tak pernah berjalan; memakai jalur booking yang sama dengan webhook, termasuk kunci booking ganda dan penundaan di luar jendela H+2. DEFERRED dan BOOKING yang belum basi (atau tanpa cap waktu) tidak bisa dibooking ulang; BOOKING basi > 10 menit bisa (KRM-15) | ✅ |
 | OPS-10 | Pilih banyak pesanan dengan kotak centang (per baris + "pilih semua di halaman ini"; pilihan dikosongkan saat filter berubah). Aksi: **Ekspor terpilih** (format sama dengan OPS-03) dan **Batalkan yang belum dibayar** (khusus peran admin, maks. 50 per proses). Batal massal hanya untuk pesanan Menunggu Pembayaran yang belum Lunas dan belum punya pengiriman; lainnya dilewati dengan alasan dan tetap dibatalkan satu per satu lewat tombol Detail. Server menilai ulang tiap pesanan dari database, menulis status compare-and-swap, mengembalikan stok (GDG-10) & kuota promo, menutup tagihan gateway, dan mencatat log aktivitas per pesanan | 🟡 belum merge |
 | RFD-01 | Pembatalan pesanan Lunas wajib memasukkannya ke halaman Pengembalian Dana | ✅ |
-| RFD-02 | Refund dari OMS hanya peran admin; baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
+| RFD-02 | Refund dari OMS hanya akun berizin `boleh_refund` (tim FAT, sejak 26 Nov 2026); baris diklaim atomik sebelum gateway dipanggil sehingga dana tak terkirim dua kali | ✅ |
 | RFD-03 | QRIS, e-wallet, kartu: otomatis dari OMS. VA: manual ke rekening pembeli, lalu dicatat di OMS | ✅ |
 | RFD-04 | Bisa ditutup sebagai Tidak Perlu dengan catatan | ✅ |
 | RFD-05 | Refund selesai dilaporkan ke GA4 sekali per pesanan | ✅ |

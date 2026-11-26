@@ -28,5 +28,8 @@ export async function GET() {
     name: identity.name,
     role: identity.role,
     canEdit: identity.role === 'admin',
+    // Izin pengembalian dana (khusus tim FAT). Hanya untuk memudarkan tombol; penjaganya
+    // requireRefunder() di endpoint refund.
+    canRefund: identity.canRefund,
   })
 }

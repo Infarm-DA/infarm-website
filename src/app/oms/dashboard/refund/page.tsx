@@ -23,6 +23,9 @@ import { paymentMethodInfo, paymentMethodLabel } from '@/lib/payment-method'
 import { refundDeadline, type RefundDeadline } from '@/lib/refund-deadline'
 import type { RefundWorkItem } from '@/types/order'
 
+// Keterangan tombol pudar untuk akun yang tak punya izin pengembalian dana.
+const KHUSUS_FAT = 'Khusus akun tim FAT'
+
 // Berapa lama pesanan ini sudah menunggu dikembalikan, dalam hari.
 function hariMenunggu(iso: string): number {
   const ms = Date.now() - Date.parse(iso)
@@ -165,6 +168,10 @@ export default function RefundPage() {
   // dimatikan — bukan hanya barisnya sendiri. Menekan dua sekaligus berarti dua permintaan uang
   // berjalan bersamaan tanpa ada yang tahu hasil yang pertama.
   const [autoId, setAutoId] = useState<string | null>(null)
+  // Izin pengembalian dana akun yang login (khusus tim FAT, keputusan pemilik 26 Nov 2026).
+  // null = belum terbaca → tombol ikut pudar dulu. HANYA tampilan: penjaganya requireRefunder()
+  // di server, jadi tombol yang diakali tetap ditolak 403.
+  const [canRefund, setCanRefund] = useState<boolean | null>(null)
 
   // Pemuatan pertama. Sengaja TIDAK memanggil setState secara sinkron di badan effect (dan
   // membatalkan diri saat komponen dilepas) — pola yang sama dipakai NotificationBell.
@@ -176,6 +183,14 @@ export default function RefundPage() {
       else setOrders(hasil.orders ?? [])
       setLoading(false)
     })
+    fetch('/api/oms/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((me: { canRefund?: boolean } | null) => {
+        if (active) setCanRefund(me?.canRefund === true)
+      })
+      .catch(() => {
+        if (active) setCanRefund(false)
+      })
     return () => {
       active = false
     }
@@ -318,6 +333,11 @@ export default function RefundPage() {
                 ulang
               </p>
             )}
+            {canRefund === false && (
+              <p className="mt-1 text-sm text-gray-500">
+                Anda hanya bisa melihat daftar ini. Pengembalian dana dan pencatatannya khusus akun tim FAT.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -449,7 +469,8 @@ export default function RefundPage() {
                         <button
                           type="button"
                           onClick={() => void kembalikanOtomatis(order)}
-                          disabled={autoId !== null}
+                          disabled={autoId !== null || canRefund !== true}
+                          title={canRefund === false ? KHUSUS_FAT : undefined}
                           className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {autoId === order.orderId && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -459,7 +480,9 @@ export default function RefundPage() {
                       <button
                         type="button"
                         onClick={() => buka(order)}
-                        className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800"
+                        disabled={canRefund !== true}
+                        title={canRefund === false ? KHUSUS_FAT : undefined}
+                        className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Catat pengembalian
                       </button>

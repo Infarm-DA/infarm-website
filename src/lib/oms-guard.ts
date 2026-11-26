@@ -125,6 +125,29 @@ export async function requireAdminRole(forbiddenMessage: string): Promise<NextRe
   return null
 }
 
+// Guard untuk PENGEMBALIAN DANA (refund otomatis lewat gateway DAN "Catat pengembalian").
+// Dikunci pada izin akun `boleh_refund`, bukan pada peran: keputusan pemilik 26 Nov 2026 — hanya
+// akun tim FAT, walau admin lain berperan 'admin'. Kolom belum di-migrate → semua ditolak
+// (gagal-tertutup), dan itu disengaja: ini satu-satunya aksi OMS yang mengirim uang keluar.
+export async function requireRefunder(): Promise<NextResponse | null> {
+  if (!(await isSameOriginRequest())) return crossSiteDenied()
+
+  const identity = await getAdminIdentity()
+  if (!identity) {
+    return NextResponse.json(
+      { error: 'Tidak terautentikasi. Silakan login sebagai admin OMS.' },
+      { status: 401 },
+    )
+  }
+  if (!identity.canRefund) {
+    return NextResponse.json(
+      { error: 'Pengembalian dana khusus akun tim FAT.', code: 'FORBIDDEN_REFUND' },
+      { status: 403 },
+    )
+  }
+  return null
+}
+
 // Guard khusus PENULISAN STOK — requireAdminRole dengan pesan spesifik stok.
 export async function requireStockEditor(): Promise<NextResponse | null> {
   return requireAdminRole('Akun Anda tidak berwenang mengubah stok. Hubungi admin utama.')
