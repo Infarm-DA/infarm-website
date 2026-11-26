@@ -1,5 +1,5 @@
 // src/app/api/products/bulk/route.ts
-// Aksi massal produk dari OMS: arsipkan, pulihkan, ubah kategori, hapus (ADMIN ONLY).
+// Aksi massal produk dari OMS: arsipkan, pulihkan, ubah kategori, tandai PPN, hapus (ADMIN ONLY).
 //
 // Kenapa API Route, bukan Server Action: konvensi project (lihat CLAUDE.md) — seluruh mutasi OMS
 // lewat Route Handler agar satu pola dengan endpoint produk/order/combo lain. Bypass RLS tetap
@@ -15,6 +15,7 @@ import {
   ProductInUseError,
   bulkSetArchived,
   bulkSetCategory,
+  bulkSetKenaPpn,
   readProductsByIds,
 } from '@/lib/mock-db/products'
 import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
@@ -28,8 +29,8 @@ const VALID_CATEGORIES = PRODUCT_CATEGORIES.map((c) => c.slug) as string[]
 // Batas jumlah id per request — jaring pengaman terhadap payload sampah / salah klik massal.
 const MAX_IDS = 200
 
-type BulkAction = 'archive' | 'restore' | 'delete' | 'category'
-const VALID_ACTIONS: BulkAction[] = ['archive', 'restore', 'delete', 'category']
+type BulkAction = 'archive' | 'restore' | 'delete' | 'category' | 'ppn'
+const VALID_ACTIONS: BulkAction[] = ['archive', 'restore', 'delete', 'category', 'ppn']
 
 export async function POST(request: Request) {
   const unauthorized = await requireAdmin()
@@ -74,6 +75,12 @@ export async function POST(request: Request) {
       affected = await bulkSetArchived(ids, action === 'archive')
     } else if (action === 'delete') {
       affected = await bulkDeleteProducts(ids)
+    } else if (action === 'ppn') {
+      // Tandai kena / tidak kena PPN — hanya untuk ekspor FAT, harga & toko tak berubah.
+      if (typeof body.kenaPpn !== 'boolean') {
+        return NextResponse.json({ error: 'Status PPN tidak valid.' }, { status: 422 })
+      }
+      affected = await bulkSetKenaPpn(ids, body.kenaPpn)
     } else {
       // action === 'category'
       const category = body.category
@@ -92,6 +99,7 @@ export async function POST(request: Request) {
       details: {
         aksi: action,
         ...(action === 'category' ? { category: body.category } : {}),
+        ...(action === 'ppn' ? { kenaPpn: body.kenaPpn } : {}),
         jumlahDipilih: ids.length,
         affected,
         produk: sasaran.map((p) => ({ id: p.id, sku: p.sku, name: p.name })),

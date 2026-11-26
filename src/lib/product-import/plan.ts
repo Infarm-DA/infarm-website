@@ -5,10 +5,13 @@
 //
 // ── Bentuk spreadsheet (satu baris per produk ATAU per varian) ──
 //   sku_produk | nama_produk | kategori | deskripsi | berat_gram | min_beli | harga_coret |
-//   harga_jual | nama_varian | sku_varian | varian_utama | sku_isi | jumlah_isi | khusus_paket
+//   harga_jual | nama_varian | sku_varian | varian_utama | sku_isi | jumlah_isi | khusus_paket |
+//   kena_ppn
 //
 // - khusus_paket (opsional, "ya"): produk KHUSUS ISI PAKET — tak dijual satuan & tak tampil di toko,
 //   cukup sku_produk + berat_gram (nama → SKU, kategori → dari awalan SKU, harga 0). Lihat lib/khusus-paket.ts.
+// - kena_ppn (opsional, "ya"/"tidak"; kosong = tidak): produk dikenai PPN. Harga jual SUDAH termasuk
+//   PPN — penanda ini hanya dipakai ekspor Pesanan tim FAT (lib/ppn.ts), harga tak berubah.
 // - Produk TANPA varian: satu baris, kolom varian dikosongkan.
 // - Produk BERVARIAN: satu baris per varian dengan sku_produk yang SAMA. Data produk (nama,
 //   kategori, deskripsi, berat, min_beli, harga_coret) cukup diisi di baris pertamanya; bila baris
@@ -64,6 +67,7 @@ export const IMPORT_COLUMNS = [
   'sku_isi',
   'jumlah_isi',
   'khusus_paket',
+  'kena_ppn',
 ] as const
 type Column = (typeof IMPORT_COLUMNS)[number]
 
@@ -75,7 +79,7 @@ const REQUIRED_COLUMNS: Column[] = ['sku_produk', 'nama_produk', 'kategori', 'de
 const REQUIRED_COLUMNS_KHUSUS: Column[] = ['sku_produk']
 
 // Kolom yang menjadi milik PRODUK (bukan varian) — wajib sama di setiap baris produk yang sama.
-const PRODUCT_LEVEL: Column[] = ['nama_produk', 'kategori', 'deskripsi', 'berat_gram', 'min_beli', 'harga_coret']
+const PRODUCT_LEVEL: Column[] = ['nama_produk', 'kategori', 'deskripsi', 'berat_gram', 'min_beli', 'harga_coret', 'kena_ppn']
 
 export const VARIANT_NAME_MAX = 100
 export const PHOTO_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp']
@@ -107,6 +111,8 @@ export type PlannedProduct = {
   // stoknya dihitung untuk paket. Harga/deskripsi boleh kosong (harga 0), nama → SKU,
   // kategori → ditebak dari awalan SKU. Lihat lib/khusus-paket.ts.
   khususPaket?: boolean
+  // Kolom kena_ppn = ya → products.kena_ppn (hanya untuk ekspor FAT; harga tak berubah).
+  kenaPpn?: boolean
   rows: number[]
 }
 
@@ -203,6 +209,10 @@ function isYes(raw: string): boolean {
   return ['ya', 'y', 'yes', 'true', '1', 'utama', 'x', 'v', '✓'].includes(raw.trim().toLowerCase())
 }
 
+function isNo(raw: string): boolean {
+  return ['', 'tidak', 'tdk', 't', 'no', 'n', 'false', '0', '-'].includes(raw.trim().toLowerCase())
+}
+
 // `notes` = catatan yang tidak menggagalkan produk (mis. berat_gram paket yang diabaikan).
 export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issues: ImportIssue[]; notes: ImportIssue[] } {
   const issues: ImportIssue[] = []
@@ -262,6 +272,12 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
 
     // Khusus isi paket: cukup SKU + berat. Yang lain opsional, tapi bila diisi tetap divalidasi.
     const khususPaket = isYes(first.get('khusus_paket'))
+
+    // Penanda PPN: nilai yang bukan ya/tidak DITOLAK, bukan dianggap "tidak" — salah ketik di kolom
+    // pajak lebih baik ketahuan saat impor daripada saat laporan FAT.
+    const ppnRaw = first.get('kena_ppn')
+    const kenaPpn = isYes(ppnRaw)
+    if (!kenaPpn && !isNo(ppnRaw)) fail(`Kolom kena_ppn hanya boleh "ya" atau "tidak" (tertulis "${ppnRaw}").`)
 
     const name = first.get('nama_produk') || (khususPaket ? sku : '')
     const nameErr = validateName(name)
@@ -393,6 +409,7 @@ export function buildPlan(rows: string[][]): { products: PlannedProduct[]; issue
         variants,
         ...(paket ? { paket } : {}),
         ...(khususPaket ? { khususPaket: true } : {}),
+        ...(kenaPpn ? { kenaPpn: true } : {}),
         rows: group.map((r) => r.row),
       })
     }

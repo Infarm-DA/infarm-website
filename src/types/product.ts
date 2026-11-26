@@ -55,6 +55,9 @@ export type StoredProduct = Product & {
   // KHUSUS ISI PAKET (products.khusus_paket): tak tampil di toko & tak dijual satuan, tapi stok &
   // beratnya tetap dihitung untuk paket — BEDA dengan archived. Aturannya di lib/khusus-paket.ts.
   khususPaket?: boolean
+  // Produk dikenai PPN (products.kena_ppn). Harga jual SUDAH TERMASUK PPN — penanda ini hanya
+  // dibaca ekspor CSV Pesanan untuk memecah DPP + PPN (lib/ppn.ts), tak mengubah harga di toko.
+  kenaPpn?: boolean
 }
 
 // Payload dari form upload produk OMS (sebelum disimpan).
@@ -74,6 +77,7 @@ export type CreateProductInput = {
   // Isi paket. Terisi = produk paket: `stock` & `berat` di atas diabaikan (stok turunan, berat
   // dihitung dari isinya). Lihat lib/paket.ts.
   paketItems?: PaketItem[]
+  kenaPpn?: boolean // produk dikenai PPN (hanya untuk ekspor; harga sudah termasuk PPN)
 }
 
 // Apakah produk sedang diskon (harga asli > harga jual) → dasar tampil harga coret.

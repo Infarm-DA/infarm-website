@@ -24,6 +24,9 @@ export type OrderItem = {
   komponenPaket?: PaketItem[]
   // Nama/varian/SKU tiap isi paket (kunci = paketItemKey), di-resolve saat baca — daftar kemas OMS.
   komponenLabels?: Record<string, KomponenLabel>
+  // Potret saat beli untuk ekspor PPN tim FAT (order_items.kena_ppn & harga_normal, 26 Nov 2026).
+  kenaPpn?: boolean // produk dikenai PPN (harga sudah termasuk PPN)
+  hargaNormal?: number // harga satuan sebelum potongan paket/combo; tak ada untuk baris lama
 }
 
 // Status pembayaran pesanan (app-facing). DB: PENDING→Menunggu, PAID→Lunas, FAILED→Gagal.

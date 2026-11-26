@@ -59,8 +59,8 @@ describe('orderItemExportRows', () => {
       gudang,
     )
     expect(rows).toEqual([
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T'],
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T'],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T', 18000, 0, 'Tidak', '', 0, 0, 36000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T', 25000, 0, 'Tidak', '', 0, 0, 25000],
     ])
     expect(rows[0]).toHaveLength(ORDER_ITEM_EXPORT_HEADERS.length)
   })
@@ -102,5 +102,62 @@ describe('orderItemExportRows', () => {
     expect(paket[8]).toBe('NT-AKAR-100 x1, Tanpa SKU x2')
     expect(hadiah[4]).toBe('Suntik (hadiah promo)')
     expect(hadiah[7]).toBe(0)
+  })
+})
+
+// === Kolom PPN untuk tim FAT (26 Nov 2026) ===
+// Harga di toko SUDAH termasuk PPN 11%. Tujuh kolom terakhir: Harga Normal, Diskon Barang, Kena PPN,
+// DPP, PPN, Diskon Pesanan, Grand Total.
+describe('orderItemExportRows — kolom PPN', () => {
+  const ppnCols = (row: (string | number)[]) => row.slice(-7)
+
+  it('contoh catatan FAT: paket 10.000 dipotong 3.000 → bayar 7.000, PPN 694, DPP 6.306', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'SKU A', sku: 'A', quantity: 1, price: 7000, hargaNormal: 10000, comboId: 'c1', kenaPpn: true },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(ppnCols(row)).toEqual([10000, 3000, 'Ya', 6306, 694, 0, 7000])
+  })
+
+  it('diskon pesanan dibagi proporsional; jumlahnya persis = orders.diskon; produk tak kena PPN → PPN 0', () => {
+    const rows = orderItemExportRows(
+      [
+        order({
+          discount: 5000,
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 1, price: 11000, kenaPpn: true },
+            { productId: 'b', name: 'B', sku: 'B', quantity: 1, price: 11000 },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(ppnCols(rows[0])).toEqual([11000, 0, 'Ya', 9910, 1090, 2500, 8500])
+    expect(ppnCols(rows[1])).toEqual([11000, 0, 'Tidak', '', 0, 2500, 8500])
+  })
+
+  it('harga coret biasa (bukan paket) bukan Diskon Barang; baris lama tanpa harga normal memakai harga dibayar', () => {
+    const rows = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 2, price: 5000, hargaNormal: 6000 },
+            { productId: 'b', name: 'B', sku: 'B', quantity: 1, price: 4000 },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(ppnCols(rows[0]).slice(0, 2)).toEqual([6000, 0])
+    expect(ppnCols(rows[1]).slice(0, 2)).toEqual([4000, 0])
   })
 })

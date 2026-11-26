@@ -26,6 +26,7 @@ import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
 import { formatRupiah } from '@/lib/format'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import type { ProductCategory } from '@/types/product'
+import PpnSwitch from '@/components/oms/PpnSwitch'
 import {
   validateProductForm,
   validateImagesPayload,
@@ -70,6 +71,8 @@ export default function UploadProductPage() {
   // menyimpan berat asal yang langsung dipakai menghitung ongkir.
   const [berat, setBerat] = useState<number | ''>('')
   const [description, setDescription] = useState('')
+  // Penanda PPN (masukan tim FAT 26 Nov 2026) — hanya untuk ekspor, harga tak berubah.
+  const [kenaPpn, setKenaPpn] = useState(false)
 
   // Jenis produk. 'paket' = produk paket (bundle): tanpa stok sendiri — dihitung dari isinya
   // (lib/paket.ts); berat 1 paket diisi admin. Isi paket disusun lewat PaketComposer.
@@ -329,6 +332,7 @@ export default function UploadProductPage() {
           description: description.trim(),
           imageUrl: images[0]?.src,
           images: images.map((img) => img.src),
+          kenaPpn,
         }),
       })
       if (!res.ok) {
@@ -590,6 +594,11 @@ export default function UploadProductPage() {
                       : 'Isi 1 bila pembeli boleh membeli satuan.'}
                   </p>
                   <FieldError message={shownError('minOrderQty')} />
+                </div>
+
+                {/* Kena PPN — hanya untuk ekspor tim FAT; harga jual sudah termasuk PPN. */}
+                <div id="pf-kenaPpn">
+                  <PpnSwitch id="upload-kena-ppn" checked={kenaPpn} onChange={setKenaPpn} />
                 </div>
 
                 {/* Berat satuan — DASAR PERHITUNGAN ONGKIR, bukan sekadar info katalog.

@@ -12,6 +12,7 @@
 
 import type { Order } from '@/types/order'
 import { paketItemKey } from '@/lib/paket'
+import { alokasikanDiskon, pecahPpn } from '@/lib/ppn'
 
 // "2026-10-14" → "20261014"
 function compact(isoDate: string): string {
@@ -38,7 +39,8 @@ export function orderExportFileName(dari: string, sampai: string, nowMs: number 
 // gudang bisa langsung mem-pivot per SKU. Invoice & status tetap ada agar tiap baris bisa ditelusuri.
 //
 // Sengaja TANPA kolom tingkat pesanan (ongkir, diskon, total, resi): diulang di tiap baris item,
-// angka itu terhitung dobel saat di-SUM. Juga tanpa nama & telepon pembeli — tim tak butuh, dan
+// angka itu terhitung dobel saat di-SUM. Pengecualian sejak 26 Nov 2026: diskon pesanan dibagi
+// PROPORSIONAL ke baris produk (kolom Diskon Pesanan), jadi jumlahnya tetap persis = orders.diskon. Juga tanpa nama & telepon pembeli — tim tak butuh, dan
 // berkas ekspor mudah berpindah tangan. Pesanan Dibatalkan tidak ikut sama sekali.
 
 export const ORDER_ITEM_EXPORT_HEADERS = [
@@ -53,6 +55,14 @@ export const ORDER_ITEM_EXPORT_HEADERS = [
   'Isi per Paket',
   'Gudang',
   'Kurir',
+  // === Kolom PPN untuk tim FAT (26 Nov 2026) — aturannya di lib/ppn.ts ===
+  'Harga Normal',
+  'Diskon Barang',
+  'Kena PPN',
+  'DPP',
+  'PPN',
+  'Diskon Pesanan',
+  'Grand Total',
 ] as const
 
 // Baris CSV untuk daftar pesanan. `formatDate` & `warehouseLabel` dari halaman supaya formatnya
@@ -65,7 +75,13 @@ export function orderItemExportRows(
   const rows: (string | number)[][] = []
   for (const o of orders) {
     if (o.status === 'Dibatalkan') continue
-    for (const it of o.items) {
+    // Diskon pesanan (orders.diskon) dibagi ke baris produk sebanding subtotalnya, supaya kolom
+    // Diskon Pesanan & Grand Total bisa dijumlah di spreadsheet tanpa terhitung dobel.
+    const diskonPerBaris = alokasikanDiskon(
+      o.items.map((it) => it.price * it.quantity),
+      o.discount ?? 0,
+    )
+    o.items.forEach((it, idx) => {
       const name = it.variantName ? `${it.name} - ${it.variantName}` : it.name
       // Isi paket per SATU paket, mis. "NT-AKAR-100 x1, NT-NPK10-500 x2"; kosong untuk produk biasa.
       const isiPaket = (it.komponenPaket ?? [])
@@ -86,8 +102,33 @@ export function orderItemExportRows(
         isiPaket,
         warehouseLabel(o),
         o.logistics?.courier ?? '',
+        ...kolomPpn(it, diskonPerBaris[idx] ?? 0),
       ])
-    }
+    })
   }
   return rows
+}
+
+// Tujuh kolom PPN satu baris produk (urutan = 7 header terakhir ORDER_ITEM_EXPORT_HEADERS).
+//   Harga Normal   harga satuan sebelum potongan paket (potret saat beli; baris lama: harga dibayar)
+//   Diskon Barang  potongan harga paket/combo untuk baris ini = (harga normal − harga dibayar) × jumlah
+//   Kena PPN       Ya / Tidak (potret saat beli)
+//   DPP, PPN       pecahan subtotal (harga sudah termasuk PPN); baris tak kena PPN: DPP kosong, PPN 0
+//   Diskon Pesanan bagian baris ini dari diskon tingkat pesanan (promo potongan belanja)
+//   Grand Total    subtotal − diskon pesanan. Ongkir tidak termasuk (tak kena PPN, kolom pesanan)
+function kolomPpn(it: Order['items'][number], diskonPesanan: number): (string | number)[] {
+  const subtotal = it.price * it.quantity
+  const hargaNormal = it.hargaNormal ?? it.price
+  // Hanya baris paket/combo yang punya "potongan harga paket"; harga coret biasa bukan diskon barang.
+  const diskonBarang = it.comboId && hargaNormal > it.price ? (hargaNormal - it.price) * it.quantity : 0
+  const { dpp, ppn } = it.kenaPpn ? pecahPpn(subtotal) : { dpp: 0, ppn: 0 }
+  return [
+    hargaNormal,
+    diskonBarang,
+    it.kenaPpn ? 'Ya' : 'Tidak',
+    it.kenaPpn ? dpp : '',
+    ppn,
+    diskonPesanan,
+    subtotal - diskonPesanan,
+  ]
 }

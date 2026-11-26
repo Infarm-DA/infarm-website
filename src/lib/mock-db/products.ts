@@ -124,6 +124,7 @@ type ProductRow = {
   min_order_qty: number | null // null bila kolom belum di-migrate (produk lama)
   berat: number | null // berat satuan (GRAM); null = belum diisi admin ATAU kolom belum di-migrate
   khusus_paket?: boolean // undefined bila migration 20261103130000 belum dijalankan → produk biasa
+  kena_ppn?: boolean // undefined bila migration 20261126130000 belum dijalankan → tak kena PPN
 }
 
 // Mengubah baris DB (snake_case) menjadi StoredProduct (camelCase) yang dipakai aplikasi.
@@ -157,6 +158,7 @@ function rowToStored(row: ProductRow): StoredProduct {
     // bedanya "belum diisi" (badge peringatan) dan "sudah diisi".
     ...(typeof row.berat === 'number' && row.berat >= 1 ? { berat: row.berat } : {}),
     ...(row.khusus_paket ? { khususPaket: true } : {}),
+    ...(row.kena_ppn ? { kenaPpn: true } : {}),
   }
 }
 
@@ -355,6 +357,9 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
     // Berat (gram): clamp ke rentang CHECK products_berat_check. null bila tak dikirim —
     // produk tersimpan sebagai "berat belum diisi", bukan gagal insert.
     berat,
+    // Hanya dikirim bila dicentang, supaya database yang belum menjalankan migration PPN tetap
+    // menerima produk biasa tanpa lewat jalur cadangan.
+    ...(input.kenaPpn ? { kena_ppn: true } : {}),
   }
 
   let { data, error } = await supabase.from('products').insert(row).select('*').single()
@@ -367,6 +372,7 @@ export async function saveProduct(input: CreateProductInput): Promise<StoredProd
     delete rowFallback.images
     delete rowFallback.min_order_qty
     delete rowFallback.berat
+    delete rowFallback.kena_ppn
     ;({ data, error } = await supabase.from('products').insert(rowFallback).select('*').single())
   }
 
@@ -417,6 +423,7 @@ export async function updateProduct(
   if (patch.description !== undefined) dbPatch.description = patch.description
   if (patch.archived !== undefined) dbPatch.archived = patch.archived
   if (patch.khususPaket !== undefined) dbPatch.khusus_paket = patch.khususPaket
+  if (patch.kenaPpn !== undefined) dbPatch.kena_ppn = patch.kenaPpn
   // Clamp ≥ 1 agar tak melanggar CHECK products_min_order_qty_check
   if (patch.minOrderQty !== undefined) {
     dbPatch.min_order_qty = Math.max(1, Math.floor(patch.minOrderQty))
@@ -465,6 +472,7 @@ export async function updateProduct(
     delete patchFallback.images
     delete patchFallback.min_order_qty
     delete patchFallback.berat
+    delete patchFallback.kena_ppn
     ;({ data, error } = await supabase
       .from('products')
       .update(patchFallback)
@@ -596,6 +604,21 @@ export async function bulkSetCategory(ids: string[], category: ProductCategory):
     .select('id')
 
   if (error) throw new Error(`Gagal mengubah kategori: ${error.message}`)
+  return data?.length ?? 0
+}
+
+// Menandai BANYAK produk kena / tidak kena PPN sekaligus (aksi massal OMS). Satu query, sama
+// seperti bulkSetCategory. Hanya untuk ekspor FAT — harga & tampilan toko tak berubah.
+export async function bulkSetKenaPpn(ids: string[], kenaPpn: boolean): Promise<number> {
+  if (ids.length === 0) return 0
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('products')
+    .update({ kena_ppn: kenaPpn })
+    .in('id', ids)
+    .select('id')
+
+  if (error) throw new Error(`Gagal mengubah status PPN: ${error.message}`)
   return data?.length ?? 0
 }
 

@@ -656,6 +656,8 @@ async function main() {
   if (nBiasa > 0) say(`  · ${nBiasa} produk biasa: stok 0${SHOW ? '' : ', disembunyikan dari toko'}.`)
   if (nPaket > 0) say(`  · ${nPaket} paket: tanpa stok sendiri — stoknya mengikuti stok isinya${SHOW ? '' : ', disembunyikan dari toko'}.`)
   if (nKhusus > 0) say(`  · ${nKhusus} khusus isi paket: stok 0, tak pernah tampil satuan di toko (OMS → Kelola Stok tetap bisa diisi).`)
+  const nPpn = order.filter((p) => p.kenaPpn).length
+  if (nPpn > 0) say(`  · ${nPpn} ditandai kena PPN (cek di OMS → Produk → filter PPN).`)
   say('Berikutnya: tim gudang mengisi stok di OMS → Kelola Stok Gudang' + (SHOW || nBiasa + nPaket === 0 ? '.' : ', lalu tampilkan produk lewat OMS → Produk → Pulihkan.'))
   if (saved > 0) await refreshStorefront()
   return finish(saved === ready.length ? 0 : 1)
@@ -1061,6 +1063,9 @@ async function saveProduct(
         min_order_qty: p.minOrderQty,
         berat: p.berat,
         ...(p.khususPaket ? { khusus_paket: true } : {}),
+        // Kolom opsional kena_ppn (hanya untuk ekspor FAT). Hanya dikirim bila "ya", supaya berkas tanpa
+        // kolom itu tetap bisa diimpor ke database yang belum menjalankan migration PPN.
+        ...(p.kenaPpn ? { kena_ppn: true } : {}),
       } as never)
       .select('id')
       .single()

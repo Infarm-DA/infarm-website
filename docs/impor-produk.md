@@ -34,6 +34,7 @@ Template: [`scripts/templates/template-impor-produk.csv`](../scripts/templates/t
 | `nama_varian` | varian | Mis. `250 gram` |
 | `sku_varian` | varian | Unik, terpisah dari SKU produk |
 | `varian_utama` | | `ya` pada satu varian; kosong → varian pertama |
+| `kena_ppn` | | `ya` = produk dikenai PPN; `tidak` atau kosong = tidak. Isi lain ditolak. Harga jual sudah termasuk PPN — kolom ini hanya dipakai ekspor Pesanan tim FAT, harga tidak berubah. Produk lama ditandai lewat OMS → Produk → pilih → **Tandai Kena PPN** |
 
 **Produk bervarian** = beberapa baris dengan `sku_produk` yang sama, satu baris per varian. Data
 produk (nama, kategori, deskripsi, berat, min_beli, harga_coret) cukup di baris pertama. Harga produk
