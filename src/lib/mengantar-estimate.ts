@@ -38,6 +38,7 @@ const COURIER_DISPLAY_NAMES: Record<string, string> = {
 // Bentuk satu entri kurir mentah dari respons (field yang dipakai saja)
 export type RawCourierEstimate = {
   estimatedSpecialPrice?: number
+  estimatedPrice?: number
   estimatedDate?: string
   unsupported?: boolean
 }
@@ -52,7 +53,7 @@ export function mapCourierEstimates(
   return Object.entries(data).map(([id, raw]) => ({
     id,
     name: COURIER_DISPLAY_NAMES[id] ?? id,
-    price: Number(raw?.estimatedSpecialPrice ?? 0),
+    price: Number(raw?.estimatedPrice ?? 0), // SEMENTARA banding ongkir: harga normal
     estimatedDate: String(raw?.estimatedDate ?? ''),
     unsupported: raw?.unsupported === true,
   }))
