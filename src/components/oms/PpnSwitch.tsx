@@ -2,7 +2,7 @@
 
 // src/components/oms/PpnSwitch.tsx
 // Switch "Kena PPN" di form Tambah Produk & Edit Produk OMS (masukan tim FAT 26 Nov 2026).
-// Penanda ini HANYA dibaca ekspor CSV Pesanan untuk memecah DPP + PPN — harga jual di toko sudah
+// Penanda ini HANYA dibaca ekspor CSV Pesanan untuk menghitung kolom PPN — harga jual di toko sudah
 // termasuk PPN dan tidak berubah karenanya (lihat lib/ppn.ts).
 
 type Props = {
@@ -38,7 +38,7 @@ export default function PpnSwitch({ checked, onChange, id = 'kena-ppn' }: Props)
       </div>
       <p className="mt-1 text-xs text-gray-400">
         {checked
-          ? 'Harga jual sudah termasuk PPN 11%. Ekspor Pesanan memecahnya menjadi DPP + PPN.'
+          ? 'Harga jual sudah termasuk PPN 11%. Ekspor Pesanan menampilkan PPN-nya per produk.'
           : 'Produk ini tidak dikenai PPN. Harga di toko tidak berubah apa pun pilihannya.'}
       </p>
     </div>

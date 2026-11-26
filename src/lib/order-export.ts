@@ -12,7 +12,7 @@
 
 import type { Order } from '@/types/order'
 import { paketItemKey } from '@/lib/paket'
-import { alokasikanDiskon, pecahPpn } from '@/lib/ppn'
+import { alokasikanDiskon, hitungPpn } from '@/lib/ppn'
 
 // "2026-10-14" → "20261014"
 function compact(isoDate: string): string {
@@ -59,7 +59,6 @@ export const ORDER_ITEM_EXPORT_HEADERS = [
   'Harga Normal',
   'Diskon Barang',
   'Kena PPN',
-  'DPP',
   'PPN',
   'Diskon Pesanan',
   'Grand Total',
@@ -109,11 +108,12 @@ export function orderItemExportRows(
   return rows
 }
 
-// Tujuh kolom PPN satu baris produk (urutan = 7 header terakhir ORDER_ITEM_EXPORT_HEADERS).
+// Enam kolom PPN satu baris produk (urutan = 6 header terakhir ORDER_ITEM_EXPORT_HEADERS).
 //   Harga Normal   harga satuan sebelum potongan paket (potret saat beli; baris lama: harga dibayar)
 //   Diskon Barang  potongan harga paket/combo untuk baris ini = (harga normal − harga dibayar) × jumlah
 //   Kena PPN       Ya / Tidak (potret saat beli)
-//   DPP, PPN       pecahan subtotal (harga sudah termasuk PPN); baris tak kena PPN: DPP kosong, PPN 0
+//   PPN            (subtotal ÷ 1,11) × 11% — subtotal SETELAH potongan paket, SEBELUM diskon pesanan;
+//                  baris tak kena PPN: 0
 //   Diskon Pesanan bagian baris ini dari diskon tingkat pesanan (promo potongan belanja)
 //   Grand Total    subtotal − diskon pesanan. Ongkir tidak termasuk (tak kena PPN, kolom pesanan)
 function kolomPpn(it: Order['items'][number], diskonPesanan: number): (string | number)[] {
@@ -121,12 +121,11 @@ function kolomPpn(it: Order['items'][number], diskonPesanan: number): (string | 
   const hargaNormal = it.hargaNormal ?? it.price
   // Hanya baris paket/combo yang punya "potongan harga paket"; harga coret biasa bukan diskon barang.
   const diskonBarang = it.comboId && hargaNormal > it.price ? (hargaNormal - it.price) * it.quantity : 0
-  const { dpp, ppn } = it.kenaPpn ? pecahPpn(subtotal) : { dpp: 0, ppn: 0 }
+  const ppn = it.kenaPpn ? hitungPpn(subtotal) : 0
   return [
     hargaNormal,
     diskonBarang,
     it.kenaPpn ? 'Ya' : 'Tidak',
-    it.kenaPpn ? dpp : '',
     ppn,
     diskonPesanan,
     subtotal - diskonPesanan,

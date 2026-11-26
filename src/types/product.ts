@@ -56,7 +56,7 @@ export type StoredProduct = Product & {
   // beratnya tetap dihitung untuk paket — BEDA dengan archived. Aturannya di lib/khusus-paket.ts.
   khususPaket?: boolean
   // Produk dikenai PPN (products.kena_ppn). Harga jual SUDAH TERMASUK PPN — penanda ini hanya
-  // dibaca ekspor CSV Pesanan untuk memecah DPP + PPN (lib/ppn.ts), tak mengubah harga di toko.
+  // dibaca ekspor CSV Pesanan untuk menghitung kolom PPN (lib/ppn.ts), tak mengubah harga di toko.
   kenaPpn?: boolean
 }
 

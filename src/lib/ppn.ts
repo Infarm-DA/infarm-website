@@ -3,27 +3,27 @@
 // lib/order-export.ts dan diuji di tests/unit/ppn.test.ts.
 //
 // ── Aturan yang disepakati pemilik (26 Nov 2026) ──
-// - Harga jual di toko SUDAH TERMASUK PPN (harga 12.000 = DPP + PPN). Pembeli membayar harga itu
-//   apa adanya; PPN tidak pernah ditambahkan di atasnya. Karena itu: PPN = harga × 11/111, DPP =
-//   harga − PPN. Contoh: 7.000 → PPN 694, DPP 6.306.
+// - Harga jual di toko SUDAH TERMASUK PPN (harga 12.000 sudah memuat PPN-nya). Pembeli membayar
+//   harga itu apa adanya; PPN tidak pernah ditambahkan di atasnya. Rumus dari tim FAT:
+//   PPN = (harga ÷ 1,11) × 11%. Contoh: 7.000 → 694. Ekspor hanya menampilkan PPN (tanpa DPP,
+//   keputusan pemilik 26 Nov 2026).
 // - Hanya produk bertanda kena PPN (products.kena_ppn, dipotret ke order_items.kena_ppn saat beli).
 // - Ongkir TIDAK dikenai PPN — ongkir memang tak pernah masuk baris produk ekspor.
-// - Diskon Barang = potongan harga paket/combo (harga normal − harga di paket). PPN dihitung dari
-//   subtotal SETELAH potongan itu, karena itulah harga yang dibayar untuk barangnya.
-// - Diskon pesanan (promo potongan belanja) dialokasikan ke baris secara proporsional dan
-//   ditampilkan terpisah; PPN dihitung SEBELUM diskon pesanan, mengikuti tabel contoh tim FAT.
-//   ⚠️ Belum dikonfirmasi FAT — bila PPN harus dari nilai setelah diskon pesanan, cukup ubah
-//   urutan di orderItemExportRows.
+// - Diskon PER PRODUK (Diskon Barang = potongan harga paket/combo): PPN dihitung dari harga SETELAH
+//   potongan itu, karena itulah harga yang dibayar untuk barangnya.
+// - Diskon PER PESANAN (promo potongan belanja): PPN tetap dihitung per produk dari harganya,
+//   TIDAK dikurangi diskon pesanan. Diskonnya ditampilkan terpisah, dibagi proporsional ke baris
+//   (dikonfirmasi pemilik 26 Nov 2026).
 
 // Tarif PPN efektif dalam persen. Satu tempat — bila tarif berubah, ubah di sini saja.
 export const PPN_PERSEN = 11
 
-// Memecah harga yang SUDAH termasuk PPN menjadi DPP + PPN (rupiah bulat). PPN dibulatkan ke rupiah
-// terdekat, lalu DPP = harga − PPN supaya DPP + PPN selalu persis sama dengan harganya.
-export function pecahPpn(hargaTermasukPpn: number): { dpp: number; ppn: number } {
-  if (!Number.isFinite(hargaTermasukPpn) || hargaTermasukPpn <= 0) return { dpp: 0, ppn: 0 }
-  const ppn = Math.round((hargaTermasukPpn * PPN_PERSEN) / (100 + PPN_PERSEN))
-  return { dpp: hargaTermasukPpn - ppn, ppn }
+// PPN yang terkandung dalam harga yang SUDAH termasuk PPN: (harga ÷ 1,11) × 11%, dibulatkan ke
+// rupiah terdekat. Dihitung dalam bilangan bulat (harga × 11 ÷ 111) — hasilnya sama persis dengan
+// rumus FAT, tanpa galat pecahan desimal seperti 1,11 di JavaScript.
+export function hitungPpn(hargaTermasukPpn: number): number {
+  if (!Number.isFinite(hargaTermasukPpn) || hargaTermasukPpn <= 0) return 0
+  return Math.round((hargaTermasukPpn * PPN_PERSEN) / (100 + PPN_PERSEN))
 }
 
 // Membagi satu diskon tingkat pesanan ke beberapa baris secara proporsional terhadap nilainya.

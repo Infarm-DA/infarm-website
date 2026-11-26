@@ -1,30 +1,29 @@
 // tests/unit/ppn.test.ts
-// Hitungan PPN ekspor tim FAT: harga di toko SUDAH termasuk PPN 11%, jadi PPN = harga × 11/111.
-// Yang MAHAL kalau salah: laporan pajak — DPP + PPN harus selalu persis sama dengan harga, dan
-// diskon pesanan yang dibagi ke baris harus berjumlah persis sama dengan diskonnya.
+// Hitungan PPN ekspor tim FAT: harga di toko SUDAH termasuk PPN, rumus FAT = (harga ÷ 1,11) × 11%.
+// Yang MAHAL kalau salah: laporan pajak — dan diskon pesanan yang dibagi ke baris harus berjumlah
+// persis sama dengan diskonnya.
 
 import { describe, expect, it } from 'vitest'
-import { alokasikanDiskon, pecahPpn } from '@/lib/ppn'
+import { alokasikanDiskon, hitungPpn } from '@/lib/ppn'
 
-describe('pecahPpn', () => {
+describe('hitungPpn', () => {
   it('contoh catatan FAT dan contoh pemilik', () => {
-    expect(pecahPpn(7000)).toEqual({ dpp: 6306, ppn: 694 })
-    expect(pecahPpn(11000)).toEqual({ dpp: 9910, ppn: 1090 })
-    expect(pecahPpn(12000)).toEqual({ dpp: 10811, ppn: 1189 })
-    expect(pecahPpn(11100)).toEqual({ dpp: 10000, ppn: 1100 })
+    expect(hitungPpn(7000)).toBe(694) // (7.000 ÷ 1,11) × 11% = 693,69
+    expect(hitungPpn(11000)).toBe(1090)
+    expect(hitungPpn(12000)).toBe(1189)
+    expect(hitungPpn(11100)).toBe(1100)
   })
 
-  it('DPP + PPN selalu = harga', () => {
-    for (const h of [1, 99, 1234, 45678, 999999]) {
-      const { dpp, ppn } = pecahPpn(h)
-      expect(dpp + ppn).toBe(h)
+  it('sama dengan rumus FAT (harga ÷ 1,11) × 11%, dibulatkan', () => {
+    for (const h of [1, 99, 1234, 7000, 45678, 999999]) {
+      expect(hitungPpn(h)).toBe(Math.round((h / 1.11) * 0.11))
     }
   })
 
-  it('0, negatif, atau bukan angka → nol', () => {
-    expect(pecahPpn(0)).toEqual({ dpp: 0, ppn: 0 })
-    expect(pecahPpn(-5)).toEqual({ dpp: 0, ppn: 0 })
-    expect(pecahPpn(Number.NaN)).toEqual({ dpp: 0, ppn: 0 })
+  it('0, negatif, atau bukan angka → 0', () => {
+    expect(hitungPpn(0)).toBe(0)
+    expect(hitungPpn(-5)).toBe(0)
+    expect(hitungPpn(Number.NaN)).toBe(0)
   })
 })
 
