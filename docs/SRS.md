@@ -228,6 +228,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | KRM-09 | Tanggal terima (`delivered_at`) dikunci dari kurir lewat cron harian dan saat `/track` dibuka | ✅ |
 | KRM-10 | Booking dan pembatalan Shopee Express berjalan di kondisi nyata | 🟡 `[KONFIRMASI]` |
 | KRM-11 | Ongkir yang dikutip sama dengan yang ditagih: alamat pickup per gudang | 🟡 |
+| KRM-16 | Ongkir yang ditagih ke pembeli = `estimatedPrice` (tarif normal); saldo Mengantar dipotong `estimatedSpecialPrice` (uji sandbox 26 Nov 2026: kutipan 22.600 vs potongan 15.820), selisihnya pendapatan toko. `estimatedPrice` kosong → `estimatedSpecialPrice` | 🟡 belum merge |
 | KRM-12 | Konfirmasi kurir benar-benar mengambil paket (`picked_up_at`) | ⬜ |
 | KRM-13 | Peringatan saldo Mengantar menipis | ⬜ |
 

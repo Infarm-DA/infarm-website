@@ -9,7 +9,7 @@
 export type ShippingCourier = {
   id: string // key kurir dari response (mis. 'JNE')
   name: string // nama tampilan
-  price: number // estimatedSpecialPrice (ongkir final yang dibayar)
+  price: number // ongkir yang DITAGIH ke pembeli = estimatedPrice (harga normal), lihat mapCourierEstimates
   estimatedDate: string // estimatedDate (mis. '2-4 hari')
   unsupported: boolean // true = kurir tidak melayani alamat tujuan
 }
@@ -44,6 +44,15 @@ export type RawCourierEstimate = {
 }
 
 // Mengubah objek per-kurir dari Mengantar menjadi array ShippingCourier.
+//
+// ── Ongkir yang ditagih = estimatedPrice (harga normal), keputusan pemilik 27 Nov 2026 ──
+// Mengantar memberi dua harga: estimatedPrice (tarif normal kurir) dan estimatedSpecialPrice (tarif
+// diskon akun Mengantar, ±25% lebih murah). Uji sandbox PR #142 (26 Nov 2026, J&T, Keputih →
+// Driyorejo Gresik, paket Rp70.000): pembeli dikutip 22.600 (estimatedPrice) atau 15.820
+// (estimatedSpecialPrice), dan saldo Mengantar yang terpotong SAMA-SAMA Rp15.820. Jadi yang
+// dipotong dari saldo selalu estimatedSpecialPrice; pembeli ditagih harga normal dan selisihnya
+// menjadi pendapatan toko. Pembanding: tarif publik J&T/SPX = estimatedPrice (dicek 25 Nov).
+// estimatedPrice kosong → jatuh ke estimatedSpecialPrice, supaya ongkir tak pernah terkutip 0.
 // Mengembalikan SEMUA kurir termasuk `unsupported` — penyaringan & pengurutan milik pemanggil,
 // karena aturannya beda per konteks (satu gudang vs gabungan beberapa gudang).
 export function mapCourierEstimates(
@@ -53,7 +62,7 @@ export function mapCourierEstimates(
   return Object.entries(data).map(([id, raw]) => ({
     id,
     name: COURIER_DISPLAY_NAMES[id] ?? id,
-    price: Number(raw?.estimatedPrice ?? 0), // SEMENTARA banding ongkir: harga normal
+    price: Number(raw?.estimatedPrice ?? raw?.estimatedSpecialPrice ?? 0),
     estimatedDate: String(raw?.estimatedDate ?? ''),
     unsupported: raw?.unsupported === true,
   }))
