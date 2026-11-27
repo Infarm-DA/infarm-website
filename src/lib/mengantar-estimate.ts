@@ -47,7 +47,7 @@ export type RawCourierEstimate = {
 //
 // ── Ongkir yang ditagih = estimatedPrice (harga normal), keputusan pemilik 27 Nov 2026 ──
 // Mengantar memberi dua harga: estimatedPrice (tarif normal kurir) dan estimatedSpecialPrice (tarif
-// diskon akun Mengantar, ±25% lebih murah). Uji sandbox PR #142 (26 Nov 2026, J&T, Keputih →
+// diskon akun Mengantar, tepat 30% lebih murah — dicek ekspor CSV Mengantar 27 Nov). Uji sandbox PR #142 (26 Nov 2026, J&T, Keputih →
 // Driyorejo Gresik, paket Rp70.000): pembeli dikutip 22.600 (estimatedPrice) atau 15.820
 // (estimatedSpecialPrice), dan saldo Mengantar yang terpotong SAMA-SAMA Rp15.820. Jadi yang
 // dipotong dari saldo selalu estimatedSpecialPrice; pembeli ditagih harga normal dan selisihnya
