@@ -50,13 +50,14 @@ export const ORDER_ITEM_EXPORT_HEADERS = [
   'SKU',
   'Nama Produk',
   'Jumlah',
+  // Harga Satuan = harga SEBELUM potongan Paket & Combo (harga normal), supaya terbaca dari kiri ke
+  // kanan: Harga Satuan × Jumlah − Diskon Barang = Subtotal (permintaan tim FAT 27 Nov 2026).
   'Harga Satuan',
   'Subtotal',
   'Isi per Paket',
   'Gudang',
   'Kurir',
   // === Kolom PPN untuk tim FAT (26 Nov 2026) — aturannya di lib/ppn.ts ===
-  'Harga Normal',
   'Diskon Barang',
   'Kena PPN',
   'PPN',
@@ -89,6 +90,7 @@ export function orderItemExportRows(
           return `${label?.sku ?? label?.name ?? 'Produk'} x${k.quantity}`
         })
         .join(', ')
+      const harga = rincianHarga(it)
       rows.push([
         formatDate(o.date),
         o.orderId,
@@ -96,40 +98,56 @@ export function orderItemExportRows(
         it.sku ?? '',
         it.isPromoItem ? `${name} (hadiah promo)` : name,
         it.quantity,
-        it.price,
-        it.price * it.quantity,
+        harga.hargaSatuan,
+        harga.subtotal,
         isiPaket,
         warehouseLabel(o),
         o.logistics?.courier ?? '',
-        ...kolomPpn(it, diskonPerBaris[idx] ?? 0),
+        ...kolomPpn(it, harga, diskonPerBaris[idx] ?? 0),
       ])
     })
   }
   return rows
 }
 
-// Enam kolom PPN satu baris produk (urutan = 6 header terakhir ORDER_ITEM_EXPORT_HEADERS).
-//   Harga Normal   harga satuan sebelum potongan paket (potret saat beli; baris lama: harga dibayar)
-//   Diskon Barang  potongan harga Paket & Combo untuk baris ini = (harga normal − harga dibayar) × jumlah.
-//                  HANYA baris combo (comboId). Produk paket ber-SKU sendiri (mis. Paket 5 Benih) =
-//                  produk satuan, Diskon Barang 0 — keputusan pemilik 27 Nov 2026.
+// Harga satu baris produk.
+//   hargaSatuan  harga per unit SEBELUM potongan Paket & Combo (harga normal, potret saat beli).
+//                Baris tanpa potongan: harga yang dibayar — baris lama tanpa potret, harga coret biasa,
+//                dan produk paket ber-SKU sendiri (mis. Paket 5 Benih) yang dihitung produk satuan
+//                (keputusan pemilik 27 Nov 2026).
+//   diskonBarang potongan harga Paket & Combo = (harga normal − harga dibayar) × jumlah; HANYA baris
+//                combo (comboId).
+//   subtotal     yang dibayar untuk baris ini = hargaSatuan × jumlah − diskonBarang = harga dibayar × jumlah.
+type RincianHarga = { hargaSatuan: number; diskonBarang: number; subtotal: number }
+
+function rincianHarga(it: Order['items'][number]): RincianHarga {
+  const subtotal = it.price * it.quantity
+  const hargaNormal = it.hargaNormal ?? it.price
+  // Hanya baris paket/combo yang punya "potongan harga paket"; harga coret biasa bukan diskon barang.
+  if (it.comboId && hargaNormal > it.price) {
+    return { hargaSatuan: hargaNormal, diskonBarang: (hargaNormal - it.price) * it.quantity, subtotal }
+  }
+  return { hargaSatuan: it.price, diskonBarang: 0, subtotal }
+}
+
+// Lima kolom PPN satu baris produk (urutan = 5 header terakhir ORDER_ITEM_EXPORT_HEADERS).
+//   Diskon Barang  lihat rincianHarga
 //   Kena PPN       Ya / Tidak (potret saat beli)
 //   PPN            (subtotal ÷ 1,11) × 11% — subtotal SETELAH potongan paket, SEBELUM diskon pesanan;
 //                  baris tak kena PPN: 0
 //   Diskon Pesanan bagian baris ini dari diskon tingkat pesanan (promo potongan belanja)
 //   Grand Total    subtotal − diskon pesanan. Ongkir tidak termasuk (tak kena PPN, kolom pesanan)
-function kolomPpn(it: Order['items'][number], diskonPesanan: number): (string | number)[] {
-  const subtotal = it.price * it.quantity
-  const hargaNormal = it.hargaNormal ?? it.price
-  // Hanya baris paket/combo yang punya "potongan harga paket"; harga coret biasa bukan diskon barang.
-  const diskonBarang = it.comboId && hargaNormal > it.price ? (hargaNormal - it.price) * it.quantity : 0
-  const ppn = it.kenaPpn ? hitungPpn(subtotal) : 0
+function kolomPpn(
+  it: Order['items'][number],
+  harga: RincianHarga,
+  diskonPesanan: number,
+): (string | number)[] {
+  const ppn = it.kenaPpn ? hitungPpn(harga.subtotal) : 0
   return [
-    hargaNormal,
-    diskonBarang,
+    harga.diskonBarang,
     it.kenaPpn ? 'Ya' : 'Tidak',
     ppn,
     diskonPesanan,
-    subtotal - diskonPesanan,
+    harga.subtotal - diskonPesanan,
   ]
 }

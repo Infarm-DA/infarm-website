@@ -59,8 +59,8 @@ describe('orderItemExportRows', () => {
       gudang,
     )
     expect(rows).toEqual([
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T', 18000, 0, 'Tidak', 0, 0, 36000],
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T', 25000, 0, 'Tidak', 0, 0, 25000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T', 0, 'Tidak', 0, 0, 36000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T', 0, 'Tidak', 0, 0, 25000],
     ])
     expect(rows[0]).toHaveLength(ORDER_ITEM_EXPORT_HEADERS.length)
   })
@@ -106,10 +106,12 @@ describe('orderItemExportRows', () => {
 })
 
 // === Kolom PPN untuk tim FAT (26 Nov 2026) ===
-// Harga di toko SUDAH termasuk PPN 11%. Enam kolom terakhir: Harga Normal, Diskon Barang, Kena PPN,
-// PPN, Diskon Pesanan, Grand Total. PPN = (subtotal ÷ 1,11) × 11%, per produk.
+// Harga di toko SUDAH termasuk PPN 11%. Lima kolom terakhir: Diskon Barang, Kena PPN, PPN,
+// Diskon Pesanan, Grand Total. PPN = (subtotal ÷ 1,11) × 11%, per produk.
+// Harga Satuan (kolom 7) = harga SEBELUM potongan paket, jadi Harga Satuan × Jumlah − Diskon Barang
+// = Subtotal (kolom 8) — permintaan tim FAT 27 Nov 2026.
 describe('orderItemExportRows — kolom PPN', () => {
-  const ppnCols = (row: (string | number)[]) => row.slice(-6)
+  const ppnCols = (row: (string | number)[]) => row.slice(-5)
 
   it('diskon per produk (paket 10.000 dipotong 3.000) → PPN dari 7.000 = 694', () => {
     const [row] = orderItemExportRows(
@@ -123,7 +125,8 @@ describe('orderItemExportRows — kolom PPN', () => {
       fmt,
       gudang,
     )
-    expect(ppnCols(row)).toEqual([10000, 3000, 'Ya', 694, 0, 7000])
+    expect(row.slice(5, 8)).toEqual([1, 10000, 7000]) // Jumlah, Harga Satuan (normal), Subtotal
+    expect(ppnCols(row)).toEqual([3000, 'Ya', 694, 0, 7000])
   })
 
   it('diskon per pesanan: PPN tetap per produk dari harganya; diskon dibagi proporsional; tak kena PPN → 0', () => {
@@ -140,8 +143,8 @@ describe('orderItemExportRows — kolom PPN', () => {
       fmt,
       gudang,
     )
-    expect(ppnCols(rows[0])).toEqual([11000, 0, 'Ya', 1090, 2500, 8500])
-    expect(ppnCols(rows[1])).toEqual([11000, 0, 'Tidak', 0, 2500, 8500])
+    expect(ppnCols(rows[0])).toEqual([0, 'Ya', 1090, 2500, 8500])
+    expect(ppnCols(rows[1])).toEqual([0, 'Tidak', 0, 2500, 8500])
   })
 
   it('harga coret biasa (bukan paket) bukan Diskon Barang; baris lama tanpa harga normal memakai harga dibayar', () => {
@@ -157,8 +160,27 @@ describe('orderItemExportRows — kolom PPN', () => {
       fmt,
       gudang,
     )
-    expect(ppnCols(rows[0]).slice(0, 2)).toEqual([6000, 0])
-    expect(ppnCols(rows[1]).slice(0, 2)).toEqual([4000, 0])
+    // Harga Satuan = harga dibayar (bukan 6.000), karena potongannya tak dicatat sebagai Diskon Barang.
+    expect([rows[0][6], rows[0][7], ppnCols(rows[0])[0]]).toEqual([5000, 10000, 0])
+    expect([rows[1][6], rows[1][7], ppnCols(rows[1])[0]]).toEqual([4000, 4000, 0])
+  })
+
+  it('combo lebih dari satu unit: Harga Satuan × Jumlah − Diskon Barang = Subtotal', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 3, price: 8000, hargaNormal: 10000, comboId: 'c1', kenaPpn: true },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    const [jumlah, hargaSatuan, subtotal] = row.slice(5, 8) as number[]
+    const diskonBarang = ppnCols(row)[0] as number
+    expect([hargaSatuan, subtotal, diskonBarang]).toEqual([10000, 24000, 6000])
+    expect(hargaSatuan * jumlah - diskonBarang).toBe(subtotal)
   })
 })
 
@@ -187,6 +209,7 @@ describe('orderItemExportRows — produk paket ber-SKU sendiri', () => {
       fmt,
       gudang,
     )
-    expect(row.slice(-6)).toEqual([9000, 0, 'Tidak', 0, 0, 18000])
+    expect(row.slice(6, 8)).toEqual([9000, 18000])
+    expect(row.slice(-5)).toEqual([0, 'Tidak', 0, 0, 18000])
   })
 })
