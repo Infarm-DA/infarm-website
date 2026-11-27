@@ -249,8 +249,24 @@ handler internal** — search karena CORS, ongkir agar bisa di-rate-limit.
   di server). Client hanya kirim `destination_id` & `weight` (kg); pemetaan/pengurutan kurir tetap di
   `src/lib/mengantar.ts`. Origin toko dari env `MENGANTAR_ORIGIN_ID` (fallback:
   `NEXT_PUBLIC_MENGANTAR_ORIGIN_ID`, jangan hardcode). Response = object per-kurir; ambil
-  `estimatedSpecialPrice` (ongkir) & `estimatedDate` (estimasi), **sembunyikan** kurir `unsupported: true`,
-  urutkan termurah→termahal.
+  `estimatedPrice` (ongkir yang ditagih ke pembeli) & `estimatedDate` (estimasi), **sembunyikan** kurir
+  `unsupported: true`, urutkan termurah→termahal.
+- **Ongkir ditagih = `estimatedPrice` (harga normal), saldo Mengantar dipotong `estimatedSpecialPrice`**
+  (keputusan pemilik 27 Nov 2026, dulu ditagih `estimatedSpecialPrice`). Uji sandbox PR #142 (26 Nov,
+  J&T Keputih → Driyorejo Gresik): kutipan 22.600 (normal) vs 15.820 (special), dan saldo terpotong
+  **Rp15.820 di kedua pesanan** — selisihnya pendapatan toko. Pemetaan di `mapCourierEstimates`
+  (`src/lib/mengantar-estimate.ts`, satu pintu untuk kutipan klien DAN verifikasi server); bila
+  `estimatedPrice` kosong jatuh ke `estimatedSpecialPrice`. Tarif normal ≈ tarif publik J&T/SPX.
+- **Diverifikasi ulang lewat ekspor CSV transaksi Mengantar (27 Nov 2026, 6 pesanan uji sandbox
+  23–26 Nov, J&T, asal SUB → GSK/SUB)** untuk memastikan kedua angka memang berbeda dan memahami
+  mekanismenya. Kolom ekspor: `Shipping Fee` = `Shipping Fee Without Discount` = **`estimatedPrice`**
+  (22.600 / 43.400 / 47.460 / 54.240), `Shipping Discount` = **tepat 30%** dari angka itu (6.780 /
+  13.020 / 14.238 / 16.272), dan `Estimated Pricing` = **`estimatedSpecialPrice`** = tarif normal −
+  diskon (15.820 / 30.380 / 33.222 / 37.968) — angka inilah yang dipotong dari saldo. Mekanismenya:
+  Mengantar selalu mencatat tarif normal lalu memberi diskon akun 30%, APA PUN yang kita kutip ke
+  pembeli; kutipan kita tak memengaruhi potongan saldo. Cara mengecek ulang: dashboard Mengantar →
+  Transaksi → Export, bandingkan `Estimated Pricing` dengan kolom Jumlah (potongan saldo) dan
+  `Shipping Fee` dengan `orders.ongkos_kirim`.
 - **UI cek ongkir**: `ShippingOptions` (tombol trigger → bottom sheet `BottomSheet`, pola seperti
   `PaymentModal`): skeleton saat loading, pesan + tombol retry saat gagal, "Belum ada kurir tersedia
   ke alamat tujuan" bila semua unsupported. Kurir terpilih disimpan ke state `selected_courier`,
@@ -520,7 +536,7 @@ booking & pembatalannya.
   pos`; per 2026-10-02 juga `spx`). Nama `"J&T"` hanya ada di `COURIER_DISPLAY_NAMES` (label kita)
   dan di `orders.nama_ekspedisi` — **bukan** di respons Mengantar.
 - **Respons cek ongkir TIDAK punya field `nama_ekspedisi`/`jenis_layanan`.** Bentuknya objek
-  ber-key kode kurir: `{ data: { JT: { estimatedSpecialPrice, estimatedDate, unsupported } } }`.
+  ber-key kode kurir: `{ data: { JT: { estimatedPrice, estimatedSpecialPrice, estimatedDate, unsupported } } }`.
   Kolom `nama_ekspedisi`/`jenis_layanan` adalah kolom tabel `orders` kita. Jadi filter
   "nama_ekspedisi mengandung J&T" tidak akan cocok apa pun.
 - **Dicocokkan EKSAK (`id === 'JT'`), bukan substring `includes('jt')`** — pencocokan longgar akan
