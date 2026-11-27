@@ -110,9 +110,7 @@ export function orderItemExportRows(
 
 // Enam kolom PPN satu baris produk (urutan = 6 header terakhir ORDER_ITEM_EXPORT_HEADERS).
 //   Harga Normal   harga satuan sebelum potongan paket (potret saat beli; baris lama: harga dibayar)
-//   Diskon Barang  potongan harga paket untuk baris ini = (harga normal − harga dibayar) × jumlah. Berlaku
-//                  untuk Paket & Combo (comboId) DAN produk paket (komponenPaket: harga normal = jumlah
-//                  harga isinya, migration 20261127120000). Harga coret biasa & hadiah promo = 0.
+//   Diskon Barang  potongan harga paket/combo untuk baris ini = (harga normal − harga dibayar) × jumlah
 //   Kena PPN       Ya / Tidak (potret saat beli)
 //   PPN            (subtotal ÷ 1,11) × 11% — subtotal SETELAH potongan paket, SEBELUM diskon pesanan;
 //                  baris tak kena PPN: 0
@@ -122,9 +120,7 @@ function kolomPpn(it: Order['items'][number], diskonPesanan: number): (string | 
   const subtotal = it.price * it.quantity
   const hargaNormal = it.hargaNormal ?? it.price
   // Hanya baris paket/combo yang punya "potongan harga paket"; harga coret biasa bukan diskon barang.
-  const barisPaket = Boolean(it.comboId) || (it.komponenPaket?.length ?? 0) > 0
-  const diskonBarang =
-    barisPaket && !it.isPromoItem && hargaNormal > it.price ? (hargaNormal - it.price) * it.quantity : 0
+  const diskonBarang = it.comboId && hargaNormal > it.price ? (hargaNormal - it.price) * it.quantity : 0
   const ppn = it.kenaPpn ? hitungPpn(subtotal) : 0
   return [
     hargaNormal,
