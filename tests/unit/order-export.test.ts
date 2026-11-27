@@ -161,3 +161,44 @@ describe('orderItemExportRows — kolom PPN', () => {
     expect(ppnCols(rows[1]).slice(0, 2)).toEqual([4000, 0])
   })
 })
+
+// Uji preview PR #143 (27 Nov 2026): "Paket 5 Benih" Rp9.000 berisi 3+2 benih — Diskon Barang dulu 0
+// karena hanya baris combo yang dihitung. Produk paket kini memakai harga normal = jumlah harga isinya.
+describe('orderItemExportRows — Diskon Barang produk paket', () => {
+  const ppnCols = (row: (string | number)[]) => row.slice(-6)
+
+  it('produk paket: (jumlah harga isi − harga paket) × jumlah', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            {
+              productId: 'pk',
+              name: 'Paket 5 Benih',
+              sku: 'INF-SM-010',
+              quantity: 2,
+              price: 9000,
+              hargaNormal: 12500,
+              komponenPaket: [
+                { productId: 'b1', quantity: 3 },
+                { productId: 'b2', quantity: 2 },
+              ],
+            },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(ppnCols(row)).toEqual([12500, 7000, 'Tidak', 0, 0, 18000])
+  })
+
+  it('hadiah promo (harga 0) bukan Diskon Barang walau berasal dari combo', () => {
+    const [row] = orderItemExportRows(
+      [order({ items: [{ productId: 'h', name: 'Hadiah', sku: 'H', quantity: 1, price: 0, hargaNormal: 5000, comboId: 'c1', isPromoItem: true }] })],
+      fmt,
+      gudang,
+    )
+    expect(ppnCols(row).slice(0, 2)).toEqual([5000, 0])
+  })
+})
