@@ -44,8 +44,26 @@ function order(partial: Partial<Order>): Order {
 const fmt = (iso: string) => `tgl:${iso}`
 const gudang = () => 'Gudang Utama'
 
+type Kolom = (typeof ORDER_ITEM_EXPORT_HEADERS)[number]
+// Isi satu kolom berdasarkan NAMA header, supaya test tak bergantung pada urutan kolom.
+function kol(row: (string | number)[], nama: Kolom): string | number {
+  return row[ORDER_ITEM_EXPORT_HEADERS.indexOf(nama)]
+}
+// Kolom hitungan satu baris, urut seperti di berkas.
+const HITUNGAN: Kolom[] = ['Kena PPN', 'Qty', 'Harga Satuan', 'Diskon Barang', 'Subtotal', 'PPN', 'Diskon Pesanan', 'Grand Total']
+const hitungan = (row: (string | number)[]) => HITUNGAN.map((n) => kol(row, n))
+
+describe('ORDER_ITEM_EXPORT_HEADERS', () => {
+  it('urutan kolom = template tim FAT 27 Nov 2026: keterangan di kiri, hitungan di kanan', () => {
+    expect(ORDER_ITEM_EXPORT_HEADERS).toEqual([
+      'Tanggal', 'No. Invoice', 'Status', 'SKU', 'Nama Produk', 'Isi per Paket', 'Gudang', 'Kurir',
+      'Kena PPN', 'Qty', 'Harga Satuan', 'Diskon Barang', 'Subtotal', 'PPN', 'Diskon Pesanan', 'Grand Total',
+    ])
+  })
+})
+
 describe('orderItemExportRows', () => {
-  it('satu baris per produk, invoice & status diulang, subtotal = harga × jumlah', () => {
+  it('satu baris per produk, invoice & status diulang, subtotal = harga × qty', () => {
     const rows = orderItemExportRows(
       [
         order({
@@ -59,8 +77,8 @@ describe('orderItemExportRows', () => {
       gudang,
     )
     expect(rows).toEqual([
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T', 0, 'Tidak', 0, 0, 36000],
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T', 0, 'Tidak', 0, 0, 25000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', '', 'Gudang Utama', 'J&T', 'Tidak', 2, 18000, 0, 36000, 0, 0, 36000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', '', 'Gudang Utama', 'J&T', 'Tidak', 1, 25000, 0, 25000, 0, 0, 25000],
     ])
     expect(rows[0]).toHaveLength(ORDER_ITEM_EXPORT_HEADERS.length)
   })
@@ -72,7 +90,7 @@ describe('orderItemExportRows', () => {
       fmt,
       gudang,
     )
-    expect(rows.map((r) => r[2])).toEqual(['Menunggu Pembayaran'])
+    expect(rows.map((r) => kol(r, 'Status'))).toEqual(['Menunggu Pembayaran'])
   })
 
   it('produk paket menuliskan isi per paket; hadiah promo ditandai', () => {
@@ -99,21 +117,17 @@ describe('orderItemExportRows', () => {
       fmt,
       gudang,
     )
-    expect(paket[8]).toBe('NT-AKAR-100 x1, Tanpa SKU x2')
-    expect(hadiah[4]).toBe('Suntik (hadiah promo)')
-    expect(hadiah[7]).toBe(0)
+    expect(kol(paket, 'Isi per Paket')).toBe('NT-AKAR-100 x1, Tanpa SKU x2')
+    expect(kol(hadiah, 'Nama Produk')).toBe('Suntik (hadiah promo)')
+    expect(kol(hadiah, 'Subtotal')).toBe(0)
   })
 })
 
-// === Kolom PPN untuk tim FAT (26 Nov 2026) ===
-// Harga di toko SUDAH termasuk PPN 11%. Lima kolom terakhir: Diskon Barang, Kena PPN, PPN,
-// Diskon Pesanan, Grand Total. PPN = (subtotal ÷ 1,11) × 11%, per produk.
-// Harga Satuan (kolom 7) = harga SEBELUM potongan paket, jadi Harga Satuan × Jumlah − Diskon Barang
-// = Subtotal (kolom 8) — permintaan tim FAT 27 Nov 2026.
-describe('orderItemExportRows — kolom PPN', () => {
-  const ppnCols = (row: (string | number)[]) => row.slice(-5)
-
-  it('diskon per produk (paket 10.000 dipotong 3.000) → PPN dari 7.000 = 694', () => {
+// === Kolom hitungan untuk tim FAT (26–27 Nov 2026) ===
+// Harga di toko SUDAH termasuk PPN 11%. PPN = (Subtotal ÷ 1,11) × 11%, per produk.
+// Harga Satuan = harga SEBELUM potongan paket, jadi Qty × Harga Satuan − Diskon Barang = Subtotal.
+describe('orderItemExportRows — kolom hitungan', () => {
+  it('diskon per produk (combo 10.000 dipotong 3.000) → PPN dari 7.000 = 694', () => {
     const [row] = orderItemExportRows(
       [
         order({
@@ -125,8 +139,24 @@ describe('orderItemExportRows — kolom PPN', () => {
       fmt,
       gudang,
     )
-    expect(row.slice(5, 8)).toEqual([1, 10000, 7000]) // Jumlah, Harga Satuan (normal), Subtotal
-    expect(ppnCols(row)).toEqual([3000, 'Ya', 694, 0, 7000])
+    expect(hitungan(row)).toEqual(['Ya', 1, 10000, 3000, 7000, 694, 0, 7000])
+  })
+
+  it('combo lebih dari satu unit: Qty × Harga Satuan − Diskon Barang = Subtotal', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 3, price: 8000, hargaNormal: 10000, comboId: 'c1', kenaPpn: true },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    const [, qty, hargaSatuan, diskonBarang, subtotal] = hitungan(row) as [string, number, number, number, number]
+    expect([hargaSatuan, diskonBarang, subtotal]).toEqual([10000, 6000, 24000])
+    expect(qty * hargaSatuan - diskonBarang).toBe(subtotal)
   })
 
   it('diskon per pesanan: PPN tetap per produk dari harganya; diskon dibagi proporsional; tak kena PPN → 0', () => {
@@ -143,11 +173,11 @@ describe('orderItemExportRows — kolom PPN', () => {
       fmt,
       gudang,
     )
-    expect(ppnCols(rows[0])).toEqual([0, 'Ya', 1090, 2500, 8500])
-    expect(ppnCols(rows[1])).toEqual([0, 'Tidak', 0, 2500, 8500])
+    expect(hitungan(rows[0])).toEqual(['Ya', 1, 11000, 0, 11000, 1090, 2500, 8500])
+    expect(hitungan(rows[1])).toEqual(['Tidak', 1, 11000, 0, 11000, 0, 2500, 8500])
   })
 
-  it('harga coret biasa (bukan paket) bukan Diskon Barang; baris lama tanpa harga normal memakai harga dibayar', () => {
+  it('harga coret biasa (bukan combo) bukan Diskon Barang; baris lama tanpa harga normal memakai harga dibayar', () => {
     const rows = orderItemExportRows(
       [
         order({
@@ -161,26 +191,8 @@ describe('orderItemExportRows — kolom PPN', () => {
       gudang,
     )
     // Harga Satuan = harga dibayar (bukan 6.000), karena potongannya tak dicatat sebagai Diskon Barang.
-    expect([rows[0][6], rows[0][7], ppnCols(rows[0])[0]]).toEqual([5000, 10000, 0])
-    expect([rows[1][6], rows[1][7], ppnCols(rows[1])[0]]).toEqual([4000, 4000, 0])
-  })
-
-  it('combo lebih dari satu unit: Harga Satuan × Jumlah − Diskon Barang = Subtotal', () => {
-    const [row] = orderItemExportRows(
-      [
-        order({
-          items: [
-            { productId: 'a', name: 'A', sku: 'A', quantity: 3, price: 8000, hargaNormal: 10000, comboId: 'c1', kenaPpn: true },
-          ],
-        }),
-      ],
-      fmt,
-      gudang,
-    )
-    const [jumlah, hargaSatuan, subtotal] = row.slice(5, 8) as number[]
-    const diskonBarang = ppnCols(row)[0] as number
-    expect([hargaSatuan, subtotal, diskonBarang]).toEqual([10000, 24000, 6000])
-    expect(hargaSatuan * jumlah - diskonBarang).toBe(subtotal)
+    expect(hitungan(rows[0]).slice(1, 5)).toEqual([2, 5000, 0, 10000])
+    expect(hitungan(rows[1]).slice(1, 5)).toEqual([1, 4000, 0, 4000])
   })
 })
 
@@ -209,7 +221,6 @@ describe('orderItemExportRows — produk paket ber-SKU sendiri', () => {
       fmt,
       gudang,
     )
-    expect(row.slice(6, 8)).toEqual([9000, 18000])
-    expect(row.slice(-5)).toEqual([0, 'Tidak', 0, 0, 18000])
+    expect(hitungan(row)).toEqual(['Tidak', 2, 9000, 0, 18000, 0, 0, 18000])
   })
 })

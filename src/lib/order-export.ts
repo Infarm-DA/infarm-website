@@ -43,23 +43,26 @@ export function orderExportFileName(dari: string, sampai: string, nowMs: number 
 // PROPORSIONAL ke baris produk (kolom Diskon Pesanan), jadi jumlahnya tetap persis = orders.diskon. Juga tanpa nama & telepon pembeli — tim tak butuh, dan
 // berkas ekspor mudah berpindah tangan. Pesanan Dibatalkan tidak ikut sama sekali.
 
+// Urutan kolom = template tim FAT (27 Nov 2026): keterangan di kiri, hitungan di kanan, disusun
+// mengikuti rumusnya sehingga terbaca dari kiri ke kanan:
+//   Qty × Harga Satuan − Diskon Barang = Subtotal → PPN dari Subtotal → Subtotal − Diskon Pesanan = Grand Total
+// Aturan PPN di lib/ppn.ts.
 export const ORDER_ITEM_EXPORT_HEADERS = [
+  // === Keterangan ===
   'Tanggal',
   'No. Invoice',
   'Status',
   'SKU',
   'Nama Produk',
-  'Jumlah',
-  // Harga Satuan = harga SEBELUM potongan Paket & Combo (harga normal), supaya terbaca dari kiri ke
-  // kanan: Harga Satuan × Jumlah − Diskon Barang = Subtotal (permintaan tim FAT 27 Nov 2026).
-  'Harga Satuan',
-  'Subtotal',
   'Isi per Paket',
   'Gudang',
   'Kurir',
-  // === Kolom PPN untuk tim FAT (26 Nov 2026) — aturannya di lib/ppn.ts ===
-  'Diskon Barang',
+  // === Hitungan ===
   'Kena PPN',
+  'Qty',
+  'Harga Satuan', // harga SEBELUM potongan Paket & Combo (harga normal)
+  'Diskon Barang',
+  'Subtotal',
   'PPN',
   'Diskon Pesanan',
   'Grand Total',
@@ -91,19 +94,26 @@ export function orderItemExportRows(
         })
         .join(', ')
       const harga = rincianHarga(it)
+      const diskonPesanan = diskonPerBaris[idx] ?? 0
       rows.push([
         formatDate(o.date),
         o.orderId,
         o.status ?? '',
         it.sku ?? '',
         it.isPromoItem ? `${name} (hadiah promo)` : name,
-        it.quantity,
-        harga.hargaSatuan,
-        harga.subtotal,
         isiPaket,
         warehouseLabel(o),
         o.logistics?.courier ?? '',
-        ...kolomPpn(it, harga, diskonPerBaris[idx] ?? 0),
+        it.kenaPpn ? 'Ya' : 'Tidak',
+        it.quantity,
+        harga.hargaSatuan,
+        harga.diskonBarang,
+        harga.subtotal,
+        // PPN dari Subtotal SETELAH potongan paket, SEBELUM diskon pesanan; tak kena PPN → 0.
+        it.kenaPpn ? hitungPpn(harga.subtotal) : 0,
+        diskonPesanan,
+        // Ongkir tidak termasuk: tak kena PPN dan merupakan angka tingkat pesanan.
+        harga.subtotal - diskonPesanan,
       ])
     })
   }
@@ -128,26 +138,4 @@ function rincianHarga(it: Order['items'][number]): RincianHarga {
     return { hargaSatuan: hargaNormal, diskonBarang: (hargaNormal - it.price) * it.quantity, subtotal }
   }
   return { hargaSatuan: it.price, diskonBarang: 0, subtotal }
-}
-
-// Lima kolom PPN satu baris produk (urutan = 5 header terakhir ORDER_ITEM_EXPORT_HEADERS).
-//   Diskon Barang  lihat rincianHarga
-//   Kena PPN       Ya / Tidak (potret saat beli)
-//   PPN            (subtotal ÷ 1,11) × 11% — subtotal SETELAH potongan paket, SEBELUM diskon pesanan;
-//                  baris tak kena PPN: 0
-//   Diskon Pesanan bagian baris ini dari diskon tingkat pesanan (promo potongan belanja)
-//   Grand Total    subtotal − diskon pesanan. Ongkir tidak termasuk (tak kena PPN, kolom pesanan)
-function kolomPpn(
-  it: Order['items'][number],
-  harga: RincianHarga,
-  diskonPesanan: number,
-): (string | number)[] {
-  const ppn = it.kenaPpn ? hitungPpn(harga.subtotal) : 0
-  return [
-    harga.diskonBarang,
-    it.kenaPpn ? 'Ya' : 'Tidak',
-    ppn,
-    diskonPesanan,
-    harga.subtotal - diskonPesanan,
-  ]
 }
