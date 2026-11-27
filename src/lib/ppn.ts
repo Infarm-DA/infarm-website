@@ -9,8 +9,9 @@
 //   keputusan pemilik 26 Nov 2026).
 // - Hanya produk bertanda kena PPN (products.kena_ppn, dipotret ke order_items.kena_ppn saat beli).
 // - Ongkir TIDAK dikenai PPN — ongkir memang tak pernah masuk baris produk ekspor.
-// - Diskon PER PRODUK (Diskon Barang = potongan harga paket/combo): PPN dihitung dari harga SETELAH
-//   potongan itu, karena itulah harga yang dibayar untuk barangnya.
+// - Diskon PER PRODUK (Diskon Barang = potongan harga Paket & Combo): PPN dihitung dari harga SETELAH
+//   potongan itu, karena itulah harga yang dibayar untuk barangnya. Produk paket ber-SKU sendiri
+//   (mis. Paket 5 Benih) dihitung sebagai produk satuan: Diskon Barang 0, PPN dari harganya.
 // - Diskon PER PESANAN (promo potongan belanja): PPN tetap dihitung per produk dari harganya,
 //   TIDAK dikurangi diskon pesanan. Diskonnya ditampilkan terpisah, dibagi proporsional ke baris
 //   (dikonfirmasi pemilik 26 Nov 2026).

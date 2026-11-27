@@ -161,3 +161,32 @@ describe('orderItemExportRows — kolom PPN', () => {
     expect(ppnCols(rows[1]).slice(0, 2)).toEqual([4000, 0])
   })
 })
+
+// Keputusan pemilik 27 Nov 2026: produk paket ber-SKU sendiri = produk satuan, bukan potongan paket.
+describe('orderItemExportRows — produk paket ber-SKU sendiri', () => {
+  it('Diskon Barang 0 walau isinya lebih mahal bila dibeli satuan', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            {
+              productId: 'pk',
+              name: 'Paket 5 Benih',
+              sku: 'INF-SM-010',
+              quantity: 2,
+              price: 9000,
+              hargaNormal: 9000,
+              komponenPaket: [
+                { productId: 'b1', quantity: 3 },
+                { productId: 'b2', quantity: 2 },
+              ],
+            },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(row.slice(-6)).toEqual([9000, 0, 'Tidak', 0, 0, 18000])
+  })
+})

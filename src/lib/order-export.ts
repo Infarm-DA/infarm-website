@@ -110,7 +110,9 @@ export function orderItemExportRows(
 
 // Enam kolom PPN satu baris produk (urutan = 6 header terakhir ORDER_ITEM_EXPORT_HEADERS).
 //   Harga Normal   harga satuan sebelum potongan paket (potret saat beli; baris lama: harga dibayar)
-//   Diskon Barang  potongan harga paket/combo untuk baris ini = (harga normal − harga dibayar) × jumlah
+//   Diskon Barang  potongan harga Paket & Combo untuk baris ini = (harga normal − harga dibayar) × jumlah.
+//                  HANYA baris combo (comboId). Produk paket ber-SKU sendiri (mis. Paket 5 Benih) =
+//                  produk satuan, Diskon Barang 0 — keputusan pemilik 27 Nov 2026.
 //   Kena PPN       Ya / Tidak (potret saat beli)
 //   PPN            (subtotal ÷ 1,11) × 11% — subtotal SETELAH potongan paket, SEBELUM diskon pesanan;
 //                  baris tak kena PPN: 0
