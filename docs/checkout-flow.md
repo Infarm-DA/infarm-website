@@ -717,6 +717,35 @@ ongkir **1000× lebih mahal** (terbukti: `weight=1` → JNE Rp30.000, `weight=10
   lookup cache fallback pemilihan gudang tak akan cocok dan turun ke `resolveWarehouseForOrder`
   (aman, tapi kurang optimal). Bukan akibat fitur berat — sudah begitu sebelumnya.
 
+### Webhook Status Paket — `POST /api/webhooks/mengantar` (29 Nov 2026)
+
+Kontrak resmi: [webhook.md](https://api-public.mengantar.com/docs/id/webhook.md). Mengantar
+MENDORONG `{ cnote_no, order_id, courier, service_code, status_category }` setiap status paket
+berubah; tiga pemicu lama (sinkron saat halaman Pesanan OMS dibuka, `/track`, cron `sync-delivered`)
+tetap jalan sebagai jaring pengaman karena pengiriman webhook best effort.
+
+- **Tanda tangan wajib** (`lib/mengantar-webhook.ts`): HMAC-SHA256 hex atas `{x-timestamp}.{isi
+  mentah}` dengan `MENGANTAR_WEBHOOK_SECRET`, dibandingkan waktu-konstan; `x-timestamp` (milidetik)
+  maksimal 5 menit. Salah/basi → 401 tanpa menyentuh DB. Isi MENTAH — JSON yang di-parse lalu
+  diserialisasi ulang tak akan cocok. Contoh uji resmi dokumentasi ada di unit test.
+- **Satu aturan dengan sinkron OMS** (`lib/courier-status-sync.ts`): pesanan dicari dari
+  `orders.no_tracking` (syarat sama: Lunas + Diproses/Dikirim). DELIVERED → `delivered_at` dikunci +
+  Diproses → Dikirim; PICKED UP / ON DELIVERY → Dikirim; tak pernah otomatis Selesai.
+  CANCELED/CANCELLED hanya dicatat — pembatalan tetap keputusan admin.
+- **⚠️ UNDELIVERED** memuat kata "delivered"; tanpa entri khusus di `COURIER_STATUS_MAP` paket yang
+  GAGAL diantar dianggap diterima (membuka hak ulasan). Entri itu sengaja di atas 'delivered'.
+- **Jawaban**: semua kiriman SAH dijawab 200, termasuk yang diabaikan (resi bukan milik toko, status
+  yang tak menggerakkan apa pun). Mengantar MENJEDA webhook setelah 20 gagal beruntun dalam 24 jam
+  (aktifkan lagi di Pengaturan → Integrasi → Webhook), jadi galat hanya untuk salah konfigurasi
+  (500, secret kosong) dan penulisan status yang gagal (500, minta diulang).
+- **Pemasangan**: isi env `MENGANTAR_WEBHOOK_SECRET` dulu, baru Webhook URL — secret muncul setelah
+  URL pertama kali disimpan (kode verifikasi email akun), jadi urutannya: simpan URL → salin secret
+  ke Vercel → redeploy. Sandbox & production punya secret sendiri.
+- **Uji sandbox**: `POST {sandbox}/api/public/{KEY}/order/simulation` `{ courier, trackingId,
+  statusCategory: ON DELIVERY | DELIVERED | RTS }` memindahkan status satu pesanan sandbox dan
+  mengirim satu webhook ([simulate-order-status.md](https://api-public.mengantar.com/docs/id/simulate-order-status.md)).
+  Hanya ada di sandbox (production 404); API key di URL → dijalankan pemilik, bukan asisten.
+
 ## Validasi Form Checkout (client-side)
 
 Section Alamat Pengiriman divalidasi di client sebelum request order dikirim. Logika terpusat di

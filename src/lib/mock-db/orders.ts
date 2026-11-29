@@ -40,6 +40,7 @@ export {
   readOrders,
   readOrdersFiltered,
   readOrdersForRevenue,
+  readTrackingSyncCandidateByTracking,
   readTrackingSyncCandidates,
   searchOrdersByCustomerName,
   searchOrdersByInvoiceOrTracking,

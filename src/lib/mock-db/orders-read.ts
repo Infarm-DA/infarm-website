@@ -349,6 +349,39 @@ export async function readTrackingSyncCandidates(
   })
 }
 
+// Satu kandidat sinkron status, dicari dari NOMOR RESI — untuk webhook Mengantar, yang hanya
+// mengirim `cnote_no` (+ ORDER_ID Mengantar), bukan nomor invoice kita.
+//
+// Syaratnya SAMA PERSIS dengan readTrackingSyncCandidates (lunas + status masih bisa maju + punya
+// resi): webhook hanyalah pemicu lain untuk aturan yang sama, bukan jalur dengan pagar berbeda.
+// null bila tak ada — termasuk resi yang dibuat langsung di dashboard Mengantar, bukan oleh toko.
+export async function readTrackingSyncCandidateByTracking(
+  trackingNumber: string,
+): Promise<TrackingSyncCandidate | null> {
+  const awb = trackingNumber.trim()
+  if (!awb) return null
+
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('nomor_invoice, order_status, no_tracking')
+    .eq('no_tracking', awb)
+    .eq('status_pembayaran', PAYMENT_TO_DB['Lunas'])
+    .in('order_status', [STATUS_TO_DB['Diproses'], STATUS_TO_DB['Dikirim']])
+    .limit(1)
+    .maybeSingle()
+
+  if (error) {
+    console.error('Gagal membaca pesanan dari nomor resi:', error.message)
+    return null
+  }
+
+  const row = data as Pick<OrderRow, 'nomor_invoice' | 'order_status' | 'no_tracking'> | null
+  const status = row ? DB_TO_STATUS[row.order_status] : undefined
+  if (!row?.nomor_invoice || !status) return null
+  return { orderId: row.nomor_invoice, status, trackingNumber: awb }
+}
+
 // === Tanggal terima dari kurir ===
 
 // Kandidat pemeriksaan "sudah diterima?" yang DISUSUN SENDIRI dari database, tanpa daftar invoice
