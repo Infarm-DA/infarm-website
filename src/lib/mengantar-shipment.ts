@@ -14,7 +14,10 @@
 //   { courier: "JT",
 //     pickup: { type, volume, address_id, time_id },
 //     orders: [ { goodsValue, customerName, customerPhone, customerAddress,
-//                 customerAddressDataId, parcelContent, weight, quantity } ] }
+//                 customerAddressDataId, parcelContent, weight, quantity,
+//                 customProducts?: [ { name, qty, variant?, weight } ] } ] }
+// customProducts = tabel produk di label resi (sejak 29 Nov 2026, lib/mengantar-custom-products.ts);
+// bila dikirim, quantity WAJIB = Σ qty dan weight = Σ qty × weight, atau seluruh booking ditolak 400.
 // Respons: { success, data: [ { _id, cnote_no, ORDER_ID, SERVICE_CODE, batch_id, … } ],
 //            batch, batch_id, courier, errors: [], ordersClosedDestination: [] }
 // Nomor resi = data[0].cnote_no (mis. "JO9253592535").
@@ -49,6 +52,7 @@ import 'server-only'
 import { describeCourierRejection } from '@/lib/mengantar-booking-response'
 import { courierIdFromLabel } from '@/lib/mengantar-estimate'
 import { isIdempotencyRejection } from '@/lib/mengantar-idempotency'
+import { buildCustomProducts, type MengantarCustomProduct } from '@/lib/mengantar-custom-products'
 import { mengantarWriteHost } from '@/lib/mengantar-host'
 import { getTodayPickupTimeId } from '@/lib/mengantar-pickup'
 import { readProducts } from '@/lib/mock-db/products'
@@ -67,8 +71,11 @@ const ORDER_REQUEST_TIMEOUT_MS = 12_000
 const PICKUP_TYPE = 'scheduledPickup'
 const PICKUP_VOLUME = 'volumeMotor'
 
-// Satu order kita = satu paket. Mengantar memakai `quantity` sebagai jumlah KOLI, bukan jumlah
-// barang — mengirim total pcs akan membuat kurir menagih beberapa paket untuk satu kiriman.
+// `quantity` CADANGAN, hanya dipakai bila customProducts tak bisa disusun (lihat buildParcel).
+// Dokumentasi Mengantar menyebut `quantity` = jumlah barang, dan saat customProducts dikirim nilainya
+// WAJIB = Σ qty. Komentar lama di sini ("quantity = jumlah KOLI, mengirim total pcs ditagih beberapa
+// paket", 20 Agt 2026) tak pernah punya sumber maupun bukti uji dan bertentangan dengan dokumentasi
+// resmi; apakah ongkir berubah saat quantity > 1 dibuktikan lewat booking sandbox (29 Nov 2026).
 const PARCEL_QUANTITY = 1
 
 // Panjang maksimal deskripsi isi paket yang dikirim ke kurir.
@@ -123,15 +130,34 @@ function buildGoodsValue(order: Order): number {
   return Math.max(0, Math.round(sum))
 }
 
-// Berat kirim (kg) DIHITUNG ULANG dari berat produk di DB.
+// Berat kirim (kg) + jumlah barang + daftar produk label, DIHITUNG ULANG dari berat produk di DB.
 // Tidak ada nilai berat yang tersimpan di order_items, dan berat dari client tak pernah dipercaya —
 // lihat docs/checkout-flow.md → "Berat Kirim".
-async function buildWeightKg(order: Order): Promise<number> {
+//
+// `customProducts` (tabel produk di label resi) mensyaratkan quantity = Σ qty dan weight =
+// Σ qty × weight, jadi ketiganya disusun bersama di lib/mengantar-custom-products.ts. Bila daftar
+// itu tak bisa disusun dengan aman, booking jatuh ke bentuk lama: tanpa customProducts, quantity 1,
+// berat = berat yang dikutip ke pembeli.
+async function buildParcel(order: Order): Promise<{
+  weight: number
+  quantity: number
+  customProducts?: MengantarCustomProduct[]
+}> {
   const products = await readProducts()
   const beratById = new Map(products.map((p) => [p.id, p.berat]))
-  return shippingWeightKg(
-    order.items.map((i) => ({ quantity: i.quantity, berat: beratById.get(i.productId) })),
-  )
+  const lines = order.items.map((i) => ({
+    name: i.name,
+    variantName: i.variantName,
+    quantity: i.quantity,
+    berat: beratById.get(i.productId),
+  }))
+  const quotedWeight = shippingWeightKg(lines)
+  const built = buildCustomProducts(lines, quotedWeight)
+  if (!built) {
+    console.warn(`${LOG} booking ${order.orderId}: customProducts dilewati (berat tak bisa dicocokkan)`)
+    return { weight: quotedWeight, quantity: PARCEL_QUANTITY }
+  }
+  return { weight: built.weight, quantity: built.quantity, customProducts: built.customProducts }
 }
 
 // Membaca nomor resi & kode layanan dari respons. null bila tak ada resi — booking tanpa resi tak
@@ -277,7 +303,7 @@ export async function createShipmentOrder(
     }
   }
 
-  const weight = await buildWeightKg(order)
+  const { weight, quantity, customProducts } = await buildParcel(order)
   const payload = {
     courier,
     pickup: {
@@ -297,13 +323,14 @@ export async function createShipmentOrder(
         customerAddressDataId: address.destinationId,
         parcelContent: buildParcelContent(order),
         weight,
-        quantity: PARCEL_QUANTITY,
+        quantity,
+        ...(customProducts ? { customProducts } : {}),
       },
     ],
   }
 
   console.log(
-    `${LOG} booking ${order.orderId}: kurir=${courier} berat=${weight}kg gudang=${order.warehouseId ?? 'warisan/default'} address_id=${addressId} time_id=${pickup.timeId} (sumber ${pickup.source}, tanggal ${pickup.date})`,
+    `${LOG} booking ${order.orderId}: kurir=${courier} berat=${weight}kg qty=${quantity} baris-produk=${customProducts?.length ?? 0} gudang=${order.warehouseId ?? 'warisan/default'} address_id=${addressId} time_id=${pickup.timeId} (sumber ${pickup.source}, tanggal ${pickup.date})`,
   )
 
   try {

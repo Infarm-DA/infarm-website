@@ -229,6 +229,7 @@ Garis batasnya adalah **resi**, bukan `order_status`, karena resi bisa terbit ja
 | KRM-10 | Booking dan pembatalan Shopee Express berjalan di kondisi nyata | 🟡 `[KONFIRMASI]` |
 | KRM-11 | Ongkir yang dikutip sama dengan yang ditagih: alamat pickup per gudang | 🟡 |
 | KRM-16 | Ongkir yang ditagih ke pembeli = `estimatedPrice` (tarif normal); saldo Mengantar dipotong `estimatedSpecialPrice` (uji sandbox 26 Nov 2026: kutipan 22.600 vs potongan 15.820; diverifikasi ekspor CSV Mengantar 27 Nov: `Shipping Fee` = tarif normal, `Shipping Discount` tepat 30%, `Estimated Pricing` = yang dipotong), selisihnya pendapatan toko. `estimatedPrice` kosong → `estimatedSpecialPrice` | ✅ |
+| KRM-17 | Booking mengirim `customProducts` (satu baris per produk: nama, varian, jumlah, berat) agar tabel produk tercetak di label resi; `quantity` = Σ qty, `weight` = Σ qty × berat = berat yang dikutip ke pembeli (selisih dititipkan ke satu baris, tak pernah melebihi). Tak bisa disusun aman → booking tanpa `customProducts`, `quantity` 1. Belum terbukti: booking diterima dan ongkir tak berubah saat `quantity > 1` (uji sandbox preview PR #143) | 🟡 belum merge |
 | KRM-12 | Konfirmasi kurir benar-benar mengambil paket (`picked_up_at`) | ⬜ |
 | KRM-13 | Peringatan saldo Mengantar menipis | ⬜ |
 

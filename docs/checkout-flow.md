@@ -624,8 +624,18 @@ Dipanggil `src/lib/mengantar-cancel.ts`, lewat alur pembatalan OMS. Terverifikas
 - **`success: true` BUKAN jaminan sukses.** Mengantar bisa menaruh order bermasalah di `errors` /
   `ordersClosedDestination` sambil tetap `success: true` — keduanya diperiksa
   (`collectPartialErrors`) dan dianggap **gagal**.
-- **`quantity` = jumlah KOLI, bukan jumlah barang.** Selalu `1`; mengirim total pcs membuat kurir
-  menagih beberapa paket untuk satu kiriman.
+- **`customProducts` = tabel produk di label resi** (sejak 29 Nov 2026,
+  `src/lib/mengantar-custom-products.ts`; kontrak: [create-order.md](https://api-public.mengantar.com/docs/id/create-order.md)).
+  Satu baris per produk (`name`, `qty`, `variant`, `weight` kg per satuan; `price` sengaja tidak
+  dikirim karena dokumentasinya bertentangan soal field itu). Dua syarat Mengantar, pelanggarannya
+  = seluruh booking ditolak 400: **`quantity` = Σ qty** dan **`weight` = Σ qty × weight**.
+  Berat pesanan tetap = berat yang dikutip ke pembeli (`shippingWeightKg`); selisih pembulatan &
+  minimal 1 kg dititipkan ke satu baris, dan Σ dijaga tak pernah melebihi berat yang dikutip.
+  Bila tak bisa disusun aman, booking jatuh ke bentuk lama (tanpa customProducts, `quantity` 1).
+- **`quantity` = jumlah barang** (dokumentasi Mengantar), bukan koli. Catatan lama di sini
+  ("jumlah KOLI, mengirim total pcs ditagih beberapa paket", 20 Agt 2026) tak pernah punya sumber
+  atau bukti uji. Apakah ongkir berubah saat `quantity > 1` dibuktikan lewat booking sandbox PR #143
+  (bandingkan ongkir yang dikutip dengan potongan saldo).
 - **`weight` dihitung ulang server** dari `products.berat` (bukan dari client, bukan dari
   `order_items` yang tak menyimpan berat). `goodsValue` dari `SUM(price × qty)` `order_items` —
   bukan `totalAmount` yang sudah memuat ongkir & dikurangi diskon.
