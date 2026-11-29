@@ -5,6 +5,8 @@
 //            pembukuannya saja, tanpa menyentuh stok (stoknya sudah kembali saat dibatalkan).
 //   FASE 3 — pesanan batal yang sebagian stoknya GAGAL kembali (orders.stock_restore_pending,
 //            audit U4) → coba kembalikan lagi. Berhasil = alarm OMS-nya hilang sendiri.
+//   FASE 4 — pesanan Lunas yang belum punya nomor invoice FAT (SI.WEB.…) → beri nomor. Jaring
+//            pengaman bila pemberian nomor saat Lunas gagal (migration 20261129120000).
 //   GET (Authorization: Bearer $CRON_SECRET) → sapu, balas ringkasan.
 //   GET ?dryRun=1 → laporkan saja, tidak mengubah apa pun.
 //
@@ -30,6 +32,7 @@
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import {
+  fillPendingFatInvoiceNumbers,
   getOrderByOrderId,
   readCancelledWithPendingPayment,
   readExpiredPendingInvoices,
@@ -139,7 +142,11 @@ export async function GET(request: Request) {
       `${LOG} stok tertunda: ${stock.restored.length} berhasil dikembalikan, ${stock.stillFailing.length} masih gagal`,
     )
   }
-  const stockSummary = { stockRestored: stock.restored, stockStillFailing: stock.stillFailing }
+  // FASE 4, juga terpisah: nomor FAT tak bergantung pada tenggat bayar. Tak pernah melempar.
+  const fatNumbered = await fillPendingFatInvoiceNumbers(MAX_PER_RUN)
+  if (fatNumbered.length > 0) console.log(`${LOG} nomor invoice FAT diisi untuk ${fatNumbered.length} pesanan`)
+
+  const stockSummary = { stockRestored: stock.restored, stockStillFailing: stock.stillFailing, fatNumbered }
 
   if (invoices.length === 0 && staleCancelled.length === 0) {
     console.log(`${LOG} tak ada yang perlu dibereskan (batas ${cutoffIso})`)

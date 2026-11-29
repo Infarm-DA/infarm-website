@@ -51,6 +51,9 @@ export const ORDER_ITEM_EXPORT_HEADERS = [
   // === Keterangan ===
   'Tanggal',
   'No. Invoice',
+  // Nomor pembukuan FAT (SI.WEB.…, berurutan, diberi saat Lunas). Kosong untuk pesanan yang belum
+  // dibayar. No. Invoice di sebelahnya tetap nomor pembeli (INV-…) supaya keduanya bisa saling dicari.
+  'No. Invoice FAT',
   'Status',
   'SKU',
   'Nama Produk',
@@ -98,6 +101,7 @@ export function orderItemExportRows(
       rows.push([
         formatDate(o.date),
         o.orderId,
+        o.nomorInvoiceFat ?? '',
         o.status ?? '',
         it.sku ?? '',
         it.isPromoItem ? `${name} (hadiah promo)` : name,

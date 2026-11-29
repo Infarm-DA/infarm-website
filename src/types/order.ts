@@ -216,6 +216,9 @@ export type Order = {
   // selain itu waktu server saat ditandai Lunas. Kosong untuk pesanan yang lunas sebelum kolom
   // ini ada — jangan diisi dari created_at, itu tanggal lain.
   paidAt?: string // ISO 8601
+  // Nomor invoice pembukuan tim FAT, SI.WEB.YYYY.MM.NNNNN (migration 20261129120000). Diisi saat Lunas;
+  // tak ada untuk pesanan yang belum dibayar. BUKAN untuk pembeli — kunci pembeli tetap orderId (acak).
+  nomorInvoiceFat?: string
   // Identitas pengiriman di sisi MENGANTAR — bukan nomor invoice kita, bukan nomor resi.
   // Diperlukan untuk membatalkan penjemputan (DELETE /order), yang hanya menerima kedua nilai ini
   // dan menolak nomor resi. undefined pada pesanan yang dibooking sebelum 2026-09-09 sampai

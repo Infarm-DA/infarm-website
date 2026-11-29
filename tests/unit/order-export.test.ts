@@ -56,7 +56,7 @@ const hitungan = (row: (string | number)[]) => HITUNGAN.map((n) => kol(row, n))
 describe('ORDER_ITEM_EXPORT_HEADERS', () => {
   it('urutan kolom = template tim FAT 27 Nov 2026: keterangan di kiri, hitungan di kanan', () => {
     expect(ORDER_ITEM_EXPORT_HEADERS).toEqual([
-      'Tanggal', 'No. Invoice', 'Status', 'SKU', 'Nama Produk', 'Isi per Paket', 'Gudang', 'Kurir',
+      'Tanggal', 'No. Invoice', 'No. Invoice FAT', 'Status', 'SKU', 'Nama Produk', 'Isi per Paket', 'Gudang', 'Kurir',
       'Kena PPN', 'Qty', 'Harga Satuan', 'Diskon Barang', 'Subtotal', 'PPN', 'Diskon Pesanan', 'Grand Total',
     ])
   })
@@ -77,10 +77,24 @@ describe('orderItemExportRows', () => {
       gudang,
     )
     expect(rows).toEqual([
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', '', 'Gudang Utama', 'J&T', 'Tidak', 2, 18000, 0, 36000, 0, 0, 36000],
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', '', 'Gudang Utama', 'J&T', 'Tidak', 1, 25000, 0, 25000, 0, 0, 25000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', '', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', '', 'Gudang Utama', 'J&T', 'Tidak', 2, 18000, 0, 36000, 0, 0, 36000],
+      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', '', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', '', 'Gudang Utama', 'J&T', 'Tidak', 1, 25000, 0, 25000, 0, 0, 25000],
     ])
     expect(rows[0]).toHaveLength(ORDER_ITEM_EXPORT_HEADERS.length)
+  })
+
+  it('No. Invoice FAT di sebelah No. Invoice; kosong bila belum Lunas', () => {
+    const item = { productId: 'p1', name: 'A', sku: 'A', quantity: 1, price: 1 }
+    const [lunas, belum] = orderItemExportRows(
+      [
+        order({ nomorInvoiceFat: 'SI.WEB.2026.11.00001', items: [item] }),
+        order({ status: 'Menunggu Pembayaran', items: [item] }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect([kol(lunas, 'No. Invoice'), kol(lunas, 'No. Invoice FAT')]).toEqual(['INV-20261026-AAAA1111', 'SI.WEB.2026.11.00001'])
+    expect(kol(belum, 'No. Invoice FAT')).toBe('')
   })
 
   it('pesanan Dibatalkan tidak ikut', () => {

@@ -1228,6 +1228,11 @@ OMS dan penerbitan tagihan yang menolak dengan pesan jelas. Lapis 3 tetap berlak
   — jangan "menyederhanakannya" kembali ke HMAC(orderId) polos: itu membuat tautan berlaku selamanya
   dan satu-satunya cara mencabutnya adalah merotasi secret, yang sekaligus mematikan token seluruh
   pesanan lain. Format lama sengaja DITOLAK, bukan diterima demi kompatibilitas.
+- **`orders.nomor_invoice` (INV-…) WAJIB tetap acak — jangan diganti nomor berurutan.** Nomor itu
+  kunci pembeli membuka pesanannya di `/track`; nomor berurutan bisa ditebak (00389 → 00390) untuk
+  mengintip pesanan orang lain, dan nomornya juga sudah tercatat di Midtrans, Mengantar, dan email.
+  Kebutuhan nomor urut untuk pembukuan dipenuhi kolom TERPISAH `orders.nomor_invoice_fat`
+  (SI.WEB.YYYY.MM.NNNNN, diberi saat Lunas, tak pernah ditampilkan ke pembeli) — migration 20261129120000.
 - **Endpoint publik jangan mengembalikan nama pelanggan.** `GET /api/orders/get` dulu mengembalikan
   `customerName` utuh padahal terbuka tanpa token dan nomor invoicenya mudah ditebak — nama
   pelanggan bisa dipanen massal. Kini field itu dihapus dari respons, dan `reviews/create` mengisi

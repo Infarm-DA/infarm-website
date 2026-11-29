@@ -210,6 +210,14 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
             <dt className="text-gray-500">No. Invoice</dt>
             <dd className="text-right font-semibold text-emerald-700">{invoice}</dd>
+            {/* Nomor pembukuan tim FAT (SI.WEB.…, berurutan) — hanya ada setelah Lunas. No. Invoice di
+                atasnya tetap kunci pembeli (acak); keduanya ditampilkan supaya bisa saling dicari. */}
+            {order.nomorInvoiceFat && (
+              <>
+                <dt className="text-gray-500">No. Invoice FAT</dt>
+                <dd className="text-right font-medium text-gray-900">{order.nomorInvoiceFat}</dd>
+              </>
+            )}
             <dt className="text-gray-500">Customer</dt>
             <dd className="text-right font-medium text-gray-900">{order.customerName}</dd>
             <dt className="text-gray-500">Total</dt>

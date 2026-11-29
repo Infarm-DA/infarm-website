@@ -24,7 +24,7 @@ const LOG = '[uji-webhook]'
 
 // vi.hoisted: modul yang diuji diimpor statis di atas, jadi tiruan & keadaan DB harus sudah ada
 // SEBELUM pabrik vi.mock dijalankan (vi.mock diangkat ke puncak berkas).
-const { db, booking, purchase } = vi.hoisted(() => {
+const { db, booking, purchase, nomorFat } = vi.hoisted(() => {
   const db = {
     paymentStatus: 'Menunggu' as 'Lunas' | 'Menunggu' | 'Gagal',
     status: 'Menunggu Pembayaran' as string,
@@ -37,7 +37,9 @@ const { db, booking, purchase } = vi.hoisted(() => {
     return { status: 'FAILED', reason: 'courier-rejected', detail: '-' }
   })
   const purchase = vi.fn(async () => undefined)
-  return { db, booking, purchase }
+  // Nomor invoice FAT (SI.WEB.…) — satu pesanan satu nomor, walau notifikasinya kembar.
+  const nomorFat = vi.fn(async () => 'SI.WEB.2026.10.00001')
+  return { db, booking, purchase, nomorFat }
 })
 
 // Satu putaran event loop: memberi notifikasi kembar kesempatan menyela di antara baca dan tulis.
@@ -79,6 +81,7 @@ vi.mock('@/lib/mock-db/orders', () => ({
     return true
   },
   recordPaymentAfterCancel: vi.fn(),
+  assignFatInvoiceNumber: nomorFat,
 }))
 
 // Satu notifikasi "pembayaran berhasil" — persis urutan yang dilakukan webhook: baca pesanan, lalu
@@ -96,6 +99,7 @@ describe('handlePaid — notifikasi pembayaran kembar & ulangan', () => {
     db.shipmentStatus = undefined
     booking.mockClear()
     purchase.mockClear()
+    nomorFat.mockClear()
   })
 
   it('dua notifikasi serentak: hanya satu yang membooking kurir dan mengirim purchase GA4', async () => {
@@ -105,6 +109,7 @@ describe('handlePaid — notifikasi pembayaran kembar & ulangan', () => {
     expect(b.status).toBe(200)
     expect(booking).toHaveBeenCalledTimes(1)
     expect(purchase).toHaveBeenCalledTimes(1)
+    expect(nomorFat).toHaveBeenCalledTimes(1)
     expect(db.paymentStatus).toBe('Lunas')
   })
 
@@ -118,6 +123,7 @@ describe('handlePaid — notifikasi pembayaran kembar & ulangan', () => {
     await notifikasiLunas('py-1', 'MANDIRI_DIRECT_DEBIT')
     await notifikasiLunas('ps-1')
     expect(booking).toHaveBeenCalledTimes(1)
+    expect(nomorFat).toHaveBeenCalledTimes(1)
   })
 
   it('notifikasi ulangan untuk pesanan Lunas yang booking-nya tak pernah dimulai → booking dilanjutkan (audit U5)', async () => {
