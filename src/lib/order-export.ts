@@ -50,10 +50,12 @@ export function orderExportFileName(dari: string, sampai: string, nowMs: number 
 export const ORDER_ITEM_EXPORT_HEADERS = [
   // === Keterangan ===
   'Tanggal',
+  // No. Invoice = nomor pembukuan FAT (orders.nomor_invoice_fat, SI.WEB.…, berurutan, diberi saat
+  // Lunas; kosong untuk pesanan yang belum dibayar). No. Pesanan = nomor pembeli (orders.nomor_invoice,
+  // INV-…, acak) — tetap ikut karena laporan settlement Midtrans memakainya sebagai order_id, jadi FAT
+  // butuh keduanya untuk mencocokkan uang masuk dengan invoice. Penamaan disepakati pemilik 29 Nov 2026.
   'No. Invoice',
-  // Nomor pembukuan FAT (SI.WEB.…, berurutan, diberi saat Lunas). Kosong untuk pesanan yang belum
-  // dibayar. No. Invoice di sebelahnya tetap nomor pembeli (INV-…) supaya keduanya bisa saling dicari.
-  'No. Invoice FAT',
+  'No. Pesanan',
   'Status',
   'SKU',
   'Nama Produk',
@@ -100,8 +102,8 @@ export function orderItemExportRows(
       const diskonPesanan = diskonPerBaris[idx] ?? 0
       rows.push([
         formatDate(o.date),
-        o.orderId,
         o.nomorInvoiceFat ?? '',
+        o.orderId,
         o.status ?? '',
         it.sku ?? '',
         it.isPromoItem ? `${name} (hadiah promo)` : name,
