@@ -108,6 +108,8 @@ export type OrderRow = {
   delivered_at?: string | null
   // Tanggal lunas (migration 20261123130000) — optional, alasan sama.
   paid_at?: string | null
+  // Nomor invoice FAT (migration 20261129120000) — optional, alasan sama.
+  nomor_invoice_fat?: string | null
   // Identitas pengiriman di sisi Mengantar (migration 20260909120000) — optional, alasan sama.
   // Dipakai untuk MEMBATALKAN penjemputan; DELETE /order tak menerima nomor resi.
   mengantar_order_object_id?: string | null
@@ -128,16 +130,20 @@ export type OrderItemRow = {
   komponen_paket?: unknown // potret isi produk paket (migration 20261027120000); null = produk biasa
   product_name?: string | null // potret nama produk saat beli (migration 20261116140000)
   variant_name?: string | null // potret nama varian saat beli (migration 20261116140000)
+  kena_ppn?: boolean // potret products.kena_ppn saat beli (migration 20261126130000)
+  harga_normal?: number | null // potret harga satuan sebelum potongan paket (migration 20261126130000)
 }
 
 export const ORDER_ITEM_COLUMNS =
   'order_id, product_id, quantity, price_at_purchase, is_promo_item, promotion_id, variant_id, combo_id'
 
 // Membaca baris order_items beberapa pesanan sekaligus, termasuk kolom yang datang dari migration
-// belakangan (komponen_paket 20261027120000; product_name & variant_name 20261116140000). Bila
+// belakangan (komponen_paket 20261027120000; product_name & variant_name 20261116140000; kena_ppn &
+// harga_normal 20261126130000 untuk ekspor PPN tim FAT). Bila
 // sebuah kolom belum ada di database, dibaca ulang dengan daftar yang lebih pendek — tanpa cadangan
 // ini SELURUH item pesanan akan terbaca kosong.
 export const ORDER_ITEM_COLUMN_SETS = [
+  `${ORDER_ITEM_COLUMNS}, komponen_paket, product_name, variant_name, kena_ppn, harga_normal`,
   `${ORDER_ITEM_COLUMNS}, komponen_paket, product_name, variant_name`,
   `${ORDER_ITEM_COLUMNS}, komponen_paket`,
   ORDER_ITEM_COLUMNS,
@@ -304,6 +310,8 @@ export function itemRowToItem(
   if (row.is_promo_item) item.isPromoItem = true
   if (row.promotion_id) item.promotionId = row.promotion_id
   if (row.combo_id) item.comboId = row.combo_id
+  if (row.kena_ppn) item.kenaPpn = true
+  if (typeof row.harga_normal === 'number') item.hargaNormal = row.harga_normal
   const komponen = parseKomponenSnapshot(row.komponen_paket)
   if (komponen) {
     item.komponenPaket = komponen
@@ -387,6 +395,7 @@ export function rowToOrder(row: OrderRow, items: OrderItem[], warehouseNames?: M
   if (row.pickup_date) order.pickupDate = row.pickup_date
   if (row.delivered_at) order.deliveredAt = row.delivered_at
   if (row.paid_at) order.paidAt = row.paid_at
+  if (row.nomor_invoice_fat) order.nomorInvoiceFat = row.nomor_invoice_fat
   if (row.mengantar_order_object_id) order.mengantarObjectId = row.mengantar_order_object_id
   if (row.mengantar_order_id) order.mengantarOrderId = row.mengantar_order_id
   if (row.mengantar_batch_id) order.mengantarBatchId = row.mengantar_batch_id

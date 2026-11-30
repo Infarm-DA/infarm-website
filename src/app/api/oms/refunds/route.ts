@@ -14,7 +14,7 @@
 // Saat nanti dibangun, ia menulis ke kolom yang SAMA — jadi daftar ini tetap berlaku.
 
 import { NextResponse } from 'next/server'
-import { requireAdmin, requireAdminRole, getAdminIdentity } from '@/lib/oms-guard'
+import { requireAdmin, requireRefunder, getAdminIdentity } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
 import { readOrdersNeedingRefund, resolveRefund, getOrderByOrderId } from '@/lib/mock-db/orders'
 import { normalizeInvoiceId } from '@/lib/invoice-id'
@@ -42,8 +42,9 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  // Menutup baris = menyatakan uang sudah dikirim. Itu pernyataan keuangan, jadi peran 'admin'.
-  const denied = await requireAdminRole('Akun Anda tidak berwenang menutup pengembalian dana.')
+  // Menutup baris = menyatakan uang sudah dikirim (atau tak perlu dikirim). Itu pernyataan
+  // keuangan, jadi khusus akun tim FAT (izin boleh_refund, keputusan pemilik 26 Nov 2026).
+  const denied = await requireRefunder()
   if (denied) return denied
 
   let body: Record<string, unknown>

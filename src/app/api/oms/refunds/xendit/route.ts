@@ -3,7 +3,7 @@
 // sumbernya (e-wallet, QRIS, direct debit, kartu).
 //
 // ⚠️ INI MEMINDAHKAN UANG SUNGGUHAN dan tak bisa ditarik kembali. Satu-satunya endpoint di project
-// ini yang melakukannya. Dijaga requireAdminRole (peran 'admin', bukan sekadar sesi valid).
+// ini yang melakukannya. Dijaga requireRefunder (izin akun boleh_refund = tim FAT, 26 Nov 2026).
 //
 // ── Urutannya: KLAIM DULU, BARU BAYAR (SEC-045) ──
 // Versi pertama memeriksa `refundStatus` hasil query, memanggil Xendit, lalu baru menjalankan
@@ -28,7 +28,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { requireAdminRole, getAdminIdentity } from '@/lib/oms-guard'
+import { requireRefunder, getAdminIdentity } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
 import {
   getOrderByOrderId,
@@ -78,7 +78,7 @@ function pesanPenolakanMidtrans(channel: string | null, detail: string): string 
 }
 
 export async function POST(request: Request) {
-  const denied = await requireAdminRole('Akun Anda tidak berwenang mengembalikan dana.')
+  const denied = await requireRefunder()
   if (denied) return denied
 
   let body: Record<string, unknown>

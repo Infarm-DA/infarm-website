@@ -181,6 +181,8 @@ export async function PATCH(request: Request) {
     }
     patch.khususPaket = body.khususPaket
   }
+  // Penanda PPN (hanya untuk ekspor FAT; harga tak berubah). Tak dikirim = nilai lama dipertahankan.
+  if (typeof body.kenaPpn === 'boolean') patch.kenaPpn = body.kenaPpn
   if (typeof body.imageUrl === 'string' && body.imageUrl.trim()) patch.imageUrl = body.imageUrl
 
   // Galeri foto (opsional): array string, dibatasi MAX_PRODUCT_IMAGES — batas yang sama dengan

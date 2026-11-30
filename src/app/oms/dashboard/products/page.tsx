@@ -52,6 +52,7 @@ import {
 import { prepareProductImage } from '@/lib/compress-image'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import NumberedPagination from '@/components/oms/NumberedPagination'
+import PpnSwitch from '@/components/oms/PpnSwitch'
 import type { ProductCategory, StoredProduct } from '@/types/product'
 import { DEFAULT_LOW_STOCK_PERCENT, type LowStockCell } from '@/lib/low-stock'
 import { formatRupiah } from '@/lib/format'
@@ -77,6 +78,7 @@ type Product = {
   isPaket?: boolean // produk paket: stok turunan dari isinya, berat 1 paket diisi admin
   paketItems?: PaketItem[]
   khususPaket?: boolean // khusus isi paket: tak tampil & tak dijual satuan (lib/khusus-paket.ts)
+  kenaPpn?: boolean // dikenai PPN — hanya untuk ekspor FAT, harga tak berubah (lib/ppn.ts)
 }
 
 // Bentuk data form pada modal edit
@@ -92,6 +94,7 @@ type EditForm = {
   description: string // deskripsi produk
   images: string[] // galeri foto (maks MAX_PRODUCT_IMAGES); images[0] = foto utama
   khususPaket: boolean // centang "Khusus isi paket" — harga & deskripsi boleh kosong selama tercentang
+  kenaPpn: boolean // switch "Kena PPN" (hanya untuk ekspor FAT)
 }
 
 // Ambang "stok menipis" = persen dari stok terakhir diisi, per gudang (setelan admin di
@@ -114,6 +117,13 @@ const STATUS_FILTERS = [
   { value: 'arsip', label: 'Diarsipkan' },
 ] as const
 type StatusFilter = (typeof STATUS_FILTERS)[number]['value']
+
+// Filter penanda PPN (masukan tim FAT 26 Nov 2026) — untuk memeriksa produk mana yang sudah ditandai.
+const PPN_FILTERS = [
+  { value: 'ya', label: 'Kena PPN' },
+  { value: 'tidak', label: 'Tidak kena PPN' },
+] as const
+type PpnFilter = (typeof PPN_FILTERS)[number]['value']
 
 // Kelas bersama untuk SEMUA field di bilah filter (input teks, tanggal, dan select).
 // Satu konstanta supaya keenam field tak pernah berbeda warna/ukuran sendiri-sendiri.
@@ -164,6 +174,7 @@ function mapStored(p: StoredProduct): Product {
     isPaket: p.isPaket,
     paketItems: p.paketItems,
     khususPaket: p.khususPaket,
+    kenaPpn: p.kenaPpn,
   }
 }
 
@@ -188,6 +199,7 @@ function ProductsContent() {
   const kategori = searchParams.get('kategori') ?? ''
   const stok = (searchParams.get('stok') as StockFilter | null) ?? ''
   const status = (searchParams.get('status') as StatusFilter | null) ?? ''
+  const ppn = (searchParams.get('ppn') as PpnFilter | null) ?? ''
   const q = searchParams.get('q') ?? ''
 
   // Input pencarian punya state sendiri supaya mengetik terasa instan; URL baru diperbarui
@@ -370,7 +382,7 @@ function ProductsContent() {
     [],
   )
 
-  const hasActiveFilters = Boolean(dari || sampai || kategori || stok || status || q)
+  const hasActiveFilters = Boolean(dari || sampai || kategori || stok || status || ppn || q)
 
   function resetFilters() {
     setSearchInput('')
@@ -431,6 +443,8 @@ function ProductsContent() {
       if (kategori && p.slug !== kategori) return false
       if (status === 'aktif' && p.archived) return false
       if (status === 'arsip' && !p.archived) return false
+      if (ppn === 'ya' && !p.kenaPpn) return false
+      if (ppn === 'tidak' && p.kenaPpn) return false
 
       if (fromDay || toDay) {
         // Baris tanpa createdAt (mis. kolom belum terisi di DB lama) disaring keluar saat filter
@@ -443,7 +457,7 @@ function ProductsContent() {
 
       return true
     })
-  }, [products, q, kategori, status, dari, sampai])
+  }, [products, q, kategori, status, ppn, dari, sampai])
 
   // Hasil akhir tabel = basis di atas + filter status stok. AND antar semua jenis filter.
   const filtered = useMemo(
@@ -484,7 +498,12 @@ function ProductsContent() {
   }
 
   // Menjalankan aksi massal ke API lalu memperbarui daftar di layar.
-  async function runBulk(action: 'archive' | 'restore' | 'delete' | 'category', category?: string) {
+  // `kenaPpn` hanya untuk aksi 'ppn' (tandai / lepas penanda PPN).
+  async function runBulk(
+    action: 'archive' | 'restore' | 'delete' | 'category' | 'ppn',
+    category?: string,
+    kenaPpn?: boolean,
+  ) {
     const ids = [...selected]
     if (ids.length === 0) return
     setBulkBusy(true)
@@ -492,7 +511,7 @@ function ProductsContent() {
       const res = await fetch('/api/products/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ids, category }),
+        body: JSON.stringify({ action, ids, category, kenaPpn }),
       })
       const data = (await res.json().catch(() => ({}))) as { error?: string; affected?: number }
       if (!res.ok) {
@@ -507,6 +526,8 @@ function ProductsContent() {
       } else if (action === 'archive' || action === 'restore') {
         const archived = action === 'archive'
         setProducts((prev) => prev.map((p) => (idSet.has(p.id) ? { ...p, archived } : p)))
+      } else if (action === 'ppn') {
+        setProducts((prev) => prev.map((p) => (idSet.has(p.id) ? { ...p, kenaPpn: kenaPpn === true } : p)))
       } else if (category) {
         const label = getCategoryLabel(category as ProductCategory) ?? category
         setProducts((prev) =>
@@ -523,7 +544,11 @@ function ProductsContent() {
             ? 'diarsipkan'
             : action === 'restore'
               ? 'dipulihkan'
-              : 'diubah kategorinya'
+              : action === 'ppn'
+                ? kenaPpn
+                  ? 'ditandai kena PPN'
+                  : 'ditandai tidak kena PPN'
+                : 'diubah kategorinya'
       setToast(`${data.affected ?? ids.length} produk ${verb}.`)
       setSelected(new Set())
     } catch {
@@ -598,6 +623,7 @@ function ProductsContent() {
       description: product.description ?? '',
       images: gallery,
       khususPaket: Boolean(product.khususPaket),
+      kenaPpn: Boolean(product.kenaPpn),
     })
   }
 
@@ -753,6 +779,7 @@ function ProductsContent() {
           images: form.images,
           // Hanya dikirim untuk produk satuan; server memvalidasi syarat tayang saat centang dilepas.
           ...(editPaket ? {} : { khususPaket: form.khususPaket }),
+          kenaPpn: form.kenaPpn,
         }),
       })
       if (!res.ok) {
@@ -970,6 +997,25 @@ function ProductsContent() {
               </select>
             </div>
 
+            <div>
+              <label htmlFor="pf-ppn" className={FILTER_LABEL_CLASS}>
+                PPN
+              </label>
+              <select
+                id="pf-ppn"
+                value={ppn}
+                onChange={(e) => updateFilters({ ppn: e.target.value || null })}
+                className={FILTER_FIELD_CLASS}
+              >
+                <option value="">Semua</option>
+                {PPN_FILTERS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Rentang tanggal dibuat — SATU kalender (DateRangePicker), bukan lagi dua kolom
                 terpisah yang mengharuskan admin menjaga sendiri urutan dari/sampai. */}
             <DateRangePicker
@@ -1102,6 +1148,22 @@ function ProductsContent() {
               >
                 <RestoreIcon />
                 Pulihkan Terpilih
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk('ppn', undefined, true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+              >
+                Tandai Kena PPN
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk('ppn', undefined, false)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+              >
+                Lepas PPN
               </button>
               <div className="relative">
                 <button
@@ -1258,6 +1320,14 @@ function ProductsContent() {
                               className="mr-1 mt-1 inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700"
                             >
                               Khusus Isi Paket
+                            </span>
+                          )}
+                          {product.kenaPpn && (
+                            <span
+                              title="Kena PPN — harga sudah termasuk PPN 11%; PPN-nya tampil per produk di ekspor Pesanan"
+                              className="mr-1 mt-1 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800"
+                            >
+                              PPN
                             </span>
                           )}
                           {product.archived && (
@@ -1634,6 +1704,14 @@ function ProductsContent() {
                   </p>
                 </div>
               )}
+              {/* Penanda PPN — berlaku untuk produk satuan maupun paket (hanya untuk ekspor FAT). */}
+              <div className="mt-3">
+                <PpnSwitch
+                  id="edit-kena-ppn"
+                  checked={form.kenaPpn}
+                  onChange={(next) => setForm({ ...form, kenaPpn: next })}
+                />
+              </div>
               {editPaket && (
                 <div className="mt-3">
                   <PaketComposer

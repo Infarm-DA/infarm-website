@@ -62,6 +62,8 @@ vi.mock('@/lib/mock-db/orders', () => ({
   readCancelledWithPendingPayment: async () => lists.cancelled,
   markCancelledPaymentFailed,
   recordPaymentAfterCancel,
+  // Fase 4 (nomor invoice FAT) di luar cakupan berkas ini.
+  fillPendingFatInvoiceNumbers: async () => [],
 }))
 vi.mock('@/lib/order-expiry', () => ({ expireOrder, revalidateAfterExpiry: vi.fn() }))
 vi.mock('@/lib/payment-settlement', () => ({ handlePaid }))

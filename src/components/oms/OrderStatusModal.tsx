@@ -208,8 +208,16 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {/* === Ringkasan order === */}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-            <dt className="text-gray-500">No. Invoice</dt>
+            {/* Penamaan sama dengan ekspor CSV (29 Nov 2026): No. Pesanan = nomor pembeli (INV-…, acak),
+                No. Invoice = nomor pembukuan tim FAT (SI.WEB.…, berurutan) yang baru ada setelah Lunas. */}
+            <dt className="text-gray-500">No. Pesanan</dt>
             <dd className="text-right font-semibold text-emerald-700">{invoice}</dd>
+            {order.nomorInvoiceFat && (
+              <>
+                <dt className="text-gray-500">No. Invoice</dt>
+                <dd className="text-right font-medium text-gray-900">{order.nomorInvoiceFat}</dd>
+              </>
+            )}
             <dt className="text-gray-500">Customer</dt>
             <dd className="text-right font-medium text-gray-900">{order.customerName}</dd>
             <dt className="text-gray-500">Total</dt>

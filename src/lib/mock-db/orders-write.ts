@@ -649,3 +649,52 @@ export async function releaseInvoiceIssue(orderId: string): Promise<void> {
     console.error('[orders] gagal melepas klaim penerbitan tagihan:', error.message)
   }
 }
+
+// === Nomor invoice FAT (migration 20261129120000) ===
+//
+// Nomor pembukuan berurutan SI.WEB.YYYY.MM.NNNNN di orders.nomor_invoice_fat, terpisah dari
+// nomor_invoice (INV-…) yang sengaja acak karena menjadi kunci pembeli membuka pesanannya. Seluruh
+// aturannya (kapan diberi, reset bulanan, minimal 5 digit) ada di fungsi SQL — di sini hanya pemanggil.
+
+// Pesanan Lunas sebelum batas ini tak diberi nomor: data uji sebelum go-live production 25 Nov 2026.
+// Sama dengan batas pengisian awal di migration 20261129120000.
+export const NOMOR_FAT_SEJAK = '2026-11-25T00:00:00+07:00'
+
+// Memberi nomor FAT pada satu pesanan Lunas. Mengembalikan nomornya, atau null bila belum bisa
+// (pesanan belum Lunas, migration belum jalan, atau DB gagal). TIDAK PERNAH melempar: dipanggil di
+// jalur pelunasan, dan uang pembeli yang sudah masuk tak boleh tertahan oleh nomor pembukuan — yang
+// tertinggal diisi cron lewat fillPendingFatInvoiceNumbers.
+export async function assignFatInvoiceNumber(invoice: string): Promise<string | null> {
+  try {
+    const supabase = createAdminClient()
+    const { data, error } = await supabase.rpc('beri_nomor_invoice_fat', { p_nomor_invoice: invoice })
+    if (error) {
+      console.error(`[nomor-fat] invoice=${invoice} gagal diberi nomor FAT: ${error.message}`)
+      return null
+    }
+    return typeof data === 'string' ? data : null
+  } catch (e) {
+    console.error(`[nomor-fat] invoice=${invoice} gagal diberi nomor FAT:`, e instanceof Error ? e.message : e)
+    return null
+  }
+}
+
+// Mengisi nomor FAT pesanan Lunas yang tertinggal (sejak NOMOR_FAT_SEJAK), urut waktu bayar.
+// Mengembalikan nomor invoice (INV-…) yang baru bernomor. Tak pernah melempar.
+export async function fillPendingFatInvoiceNumbers(limit: number): Promise<string[]> {
+  try {
+    const supabase = createAdminClient()
+    const { data, error } = await supabase.rpc('isi_nomor_invoice_fat_tertunda', {
+      p_sejak: NOMOR_FAT_SEJAK,
+      p_batas: limit,
+    })
+    if (error) {
+      console.error(`[nomor-fat] gagal mengisi nomor FAT yang tertinggal: ${error.message}`)
+      return []
+    }
+    return Array.isArray(data) ? data.filter((v): v is string => typeof v === 'string') : []
+  } catch (e) {
+    console.error('[nomor-fat] gagal mengisi nomor FAT yang tertinggal:', e instanceof Error ? e.message : e)
+    return []
+  }
+}

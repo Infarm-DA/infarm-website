@@ -24,6 +24,9 @@ export type OrderItem = {
   komponenPaket?: PaketItem[]
   // Nama/varian/SKU tiap isi paket (kunci = paketItemKey), di-resolve saat baca — daftar kemas OMS.
   komponenLabels?: Record<string, KomponenLabel>
+  // Potret saat beli untuk ekspor PPN tim FAT (order_items.kena_ppn & harga_normal, 26 Nov 2026).
+  kenaPpn?: boolean // produk dikenai PPN (harga sudah termasuk PPN)
+  hargaNormal?: number // harga satuan sebelum potongan paket/combo; tak ada untuk baris lama
 }
 
 // Status pembayaran pesanan (app-facing). DB: PENDING→Menunggu, PAID→Lunas, FAILED→Gagal.
@@ -213,6 +216,9 @@ export type Order = {
   // selain itu waktu server saat ditandai Lunas. Kosong untuk pesanan yang lunas sebelum kolom
   // ini ada — jangan diisi dari created_at, itu tanggal lain.
   paidAt?: string // ISO 8601
+  // Nomor invoice pembukuan tim FAT, SI.WEB.YYYY.MM.NNNNN (migration 20261129120000). Diisi saat Lunas;
+  // tak ada untuk pesanan yang belum dibayar. BUKAN untuk pembeli — kunci pembeli tetap orderId (acak).
+  nomorInvoiceFat?: string
   // Identitas pengiriman di sisi MENGANTAR — bukan nomor invoice kita, bukan nomor resi.
   // Diperlukan untuk membatalkan penjemputan (DELETE /order), yang hanya menerima kedua nilai ini
   // dan menolak nomor resi. undefined pada pesanan yang dibooking sebelum 2026-09-09 sampai

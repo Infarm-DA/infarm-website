@@ -397,3 +397,30 @@ describe('parseXlsx', () => {
     expect(() => readSheet('produk.ods', new Uint8Array())).toThrow('tidak didukung')
   })
 })
+
+// Kolom opsional kena_ppn (masukan tim FAT 26 Nov 2026) — hanya untuk ekspor, harga tak berubah.
+describe('buildPlan — kolom kena_ppn', () => {
+  it('"ya" → kenaPpn; kosong atau "tidak" → tidak kena', () => {
+    const { products, issues } = buildPlan([
+      HEADER,
+      row({ ...Object.fromEntries(HEADER.map((c, i) => [c, simple[i]])), kena_ppn: 'Ya' }),
+      row({ ...Object.fromEntries(HEADER.map((c, i) => [c, simple[i]])), sku_produk: 'BNH-002', kena_ppn: 'tidak' }),
+      row({ ...Object.fromEntries(HEADER.map((c, i) => [c, simple[i]])), sku_produk: 'BNH-003' }),
+    ])
+    expect(issues).toEqual([])
+    expect(products.map((p) => [p.sku, p.kenaPpn ?? false])).toEqual([
+      ['BNH-001', true],
+      ['BNH-002', false],
+      ['BNH-003', false],
+    ])
+  })
+
+  it('isi selain ya/tidak DITOLAK, bukan dianggap tidak', () => {
+    const { products, issues } = buildPlan([
+      HEADER,
+      row({ ...Object.fromEntries(HEADER.map((c, i) => [c, simple[i]])), kena_ppn: '11%' }),
+    ])
+    expect(products).toHaveLength(0)
+    expect(issues[0]?.message).toContain('kena_ppn')
+  })
+})

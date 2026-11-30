@@ -14,6 +14,7 @@ import 'server-only'
 import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import {
+  assignFatInvoiceNumber,
   claimPaidTransition,
   getOrderByOrderId,
   fillPaymentMethodIfEmpty,
@@ -95,6 +96,12 @@ export async function handlePaid(
   }
 
   const updated = claim.order
+
+  // Nomor invoice pembukuan FAT (SI.WEB.…), hanya pada perpindahan ke Lunas yang berhasil ini.
+  // Tak pernah melempar dan TIDAK mengubah balasan ke gateway: uang sudah sah masuk, dan nomor yang
+  // gagal diberi di sini diisi cron expire-orders pada jalan berikutnya.
+  const nomorFat = await assignFatInvoiceNumber(invoice)
+  if (nomorFat) updated.nomorInvoiceFat = nomorFat
 
   // Stok TIDAK disentuh: checkout sudah memotongnya saat pesanan dibuat (order PENDING = sudah
   // commit stok). Yang berubah hanya makna angka "terjual" bagi agregasi penjualan.

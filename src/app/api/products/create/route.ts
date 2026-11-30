@@ -99,6 +99,8 @@ function validatePayload(body: unknown, isPaket = false): { input: CreateProduct
       description: (b.description as string).trim(),
       imageUrl: typeof b.imageUrl === 'string' ? b.imageUrl : undefined,
       images: b.images as string[],
+      // Penanda PPN (opsional; hanya untuk ekspor FAT). Selain boolean true dianggap tidak kena.
+      kenaPpn: b.kenaPpn === true,
     },
   }
 }

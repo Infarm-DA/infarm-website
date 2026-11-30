@@ -44,8 +44,26 @@ function order(partial: Partial<Order>): Order {
 const fmt = (iso: string) => `tgl:${iso}`
 const gudang = () => 'Gudang Utama'
 
+type Kolom = (typeof ORDER_ITEM_EXPORT_HEADERS)[number]
+// Isi satu kolom berdasarkan NAMA header, supaya test tak bergantung pada urutan kolom.
+function kol(row: (string | number)[], nama: Kolom): string | number {
+  return row[ORDER_ITEM_EXPORT_HEADERS.indexOf(nama)]
+}
+// Kolom hitungan satu baris, urut seperti di berkas.
+const HITUNGAN: Kolom[] = ['Kena PPN', 'Qty', 'Harga Satuan', 'Diskon Barang', 'Subtotal', 'PPN', 'Diskon Pesanan', 'Grand Total']
+const hitungan = (row: (string | number)[]) => HITUNGAN.map((n) => kol(row, n))
+
+describe('ORDER_ITEM_EXPORT_HEADERS', () => {
+  it('urutan kolom = template tim FAT 27 Nov 2026: keterangan di kiri, hitungan di kanan', () => {
+    expect(ORDER_ITEM_EXPORT_HEADERS).toEqual([
+      'Tanggal', 'No. Invoice', 'No. Pesanan', 'Status', 'SKU', 'Nama Produk', 'Isi per Paket', 'Gudang', 'Kurir',
+      'Kena PPN', 'Qty', 'Harga Satuan', 'Diskon Barang', 'Subtotal', 'PPN', 'Diskon Pesanan', 'Grand Total',
+    ])
+  })
+})
+
 describe('orderItemExportRows', () => {
-  it('satu baris per produk, invoice & status diulang, subtotal = harga × jumlah', () => {
+  it('satu baris per produk, invoice & status diulang, subtotal = harga × qty', () => {
     const rows = orderItemExportRows(
       [
         order({
@@ -59,10 +77,24 @@ describe('orderItemExportRows', () => {
       gudang,
     )
     expect(rows).toEqual([
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', 2, 18000, 36000, '', 'Gudang Utama', 'J&T'],
-      ['tgl:2026-10-26T07:55:00Z', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', 1, 25000, 25000, '', 'Gudang Utama', 'J&T'],
+      ['tgl:2026-10-26T07:55:00Z', '', 'INV-20261026-AAAA1111', 'Diproses', 'NT-AKAR-100', 'Nutrisi Akar - 100 ml', '', 'Gudang Utama', 'J&T', 'Tidak', 2, 18000, 0, 36000, 0, 0, 36000],
+      ['tgl:2026-10-26T07:55:00Z', '', 'INV-20261026-AAAA1111', 'Diproses', 'MT-COCOBLOCK-1KG', 'Cocoblock', '', 'Gudang Utama', 'J&T', 'Tidak', 1, 25000, 0, 25000, 0, 0, 25000],
     ])
     expect(rows[0]).toHaveLength(ORDER_ITEM_EXPORT_HEADERS.length)
+  })
+
+  it('No. Invoice (FAT, SI.WEB) lalu No. Pesanan (INV); No. Invoice kosong bila belum Lunas', () => {
+    const item = { productId: 'p1', name: 'A', sku: 'A', quantity: 1, price: 1 }
+    const [lunas, belum] = orderItemExportRows(
+      [
+        order({ nomorInvoiceFat: 'SI.WEB.2026.11.00001', items: [item] }),
+        order({ status: 'Menunggu Pembayaran', items: [item] }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect([kol(lunas, 'No. Invoice'), kol(lunas, 'No. Pesanan')]).toEqual(['SI.WEB.2026.11.00001', 'INV-20261026-AAAA1111'])
+    expect(kol(belum, 'No. Invoice')).toBe('')
   })
 
   it('pesanan Dibatalkan tidak ikut', () => {
@@ -72,7 +104,7 @@ describe('orderItemExportRows', () => {
       fmt,
       gudang,
     )
-    expect(rows.map((r) => r[2])).toEqual(['Menunggu Pembayaran'])
+    expect(rows.map((r) => kol(r, 'Status'))).toEqual(['Menunggu Pembayaran'])
   })
 
   it('produk paket menuliskan isi per paket; hadiah promo ditandai', () => {
@@ -99,8 +131,110 @@ describe('orderItemExportRows', () => {
       fmt,
       gudang,
     )
-    expect(paket[8]).toBe('NT-AKAR-100 x1, Tanpa SKU x2')
-    expect(hadiah[4]).toBe('Suntik (hadiah promo)')
-    expect(hadiah[7]).toBe(0)
+    expect(kol(paket, 'Isi per Paket')).toBe('NT-AKAR-100 x1, Tanpa SKU x2')
+    expect(kol(hadiah, 'Nama Produk')).toBe('Suntik (hadiah promo)')
+    expect(kol(hadiah, 'Subtotal')).toBe(0)
+  })
+})
+
+// === Kolom hitungan untuk tim FAT (26–27 Nov 2026) ===
+// Harga di toko SUDAH termasuk PPN 11%. PPN = (Subtotal ÷ 1,11) × 11%, per produk.
+// Harga Satuan = harga SEBELUM potongan paket, jadi Qty × Harga Satuan − Diskon Barang = Subtotal.
+describe('orderItemExportRows — kolom hitungan', () => {
+  it('diskon per produk (combo 10.000 dipotong 3.000) → PPN dari 7.000 = 694', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'SKU A', sku: 'A', quantity: 1, price: 7000, hargaNormal: 10000, comboId: 'c1', kenaPpn: true },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(hitungan(row)).toEqual(['Ya', 1, 10000, 3000, 7000, 694, 0, 7000])
+  })
+
+  it('combo lebih dari satu unit: Qty × Harga Satuan − Diskon Barang = Subtotal', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 3, price: 8000, hargaNormal: 10000, comboId: 'c1', kenaPpn: true },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    const [, qty, hargaSatuan, diskonBarang, subtotal] = hitungan(row) as [string, number, number, number, number]
+    expect([hargaSatuan, diskonBarang, subtotal]).toEqual([10000, 6000, 24000])
+    expect(qty * hargaSatuan - diskonBarang).toBe(subtotal)
+  })
+
+  it('diskon per pesanan: PPN tetap per produk dari harganya; diskon dibagi proporsional; tak kena PPN → 0', () => {
+    const rows = orderItemExportRows(
+      [
+        order({
+          discount: 5000,
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 1, price: 11000, kenaPpn: true },
+            { productId: 'b', name: 'B', sku: 'B', quantity: 1, price: 11000 },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(hitungan(rows[0])).toEqual(['Ya', 1, 11000, 0, 11000, 1090, 2500, 8500])
+    expect(hitungan(rows[1])).toEqual(['Tidak', 1, 11000, 0, 11000, 0, 2500, 8500])
+  })
+
+  it('harga coret biasa (bukan combo) bukan Diskon Barang; baris lama tanpa harga normal memakai harga dibayar', () => {
+    const rows = orderItemExportRows(
+      [
+        order({
+          items: [
+            { productId: 'a', name: 'A', sku: 'A', quantity: 2, price: 5000, hargaNormal: 6000 },
+            { productId: 'b', name: 'B', sku: 'B', quantity: 1, price: 4000 },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    // Harga Satuan = harga dibayar (bukan 6.000), karena potongannya tak dicatat sebagai Diskon Barang.
+    expect(hitungan(rows[0]).slice(1, 5)).toEqual([2, 5000, 0, 10000])
+    expect(hitungan(rows[1]).slice(1, 5)).toEqual([1, 4000, 0, 4000])
+  })
+})
+
+// Keputusan pemilik 27 Nov 2026: produk paket ber-SKU sendiri = produk satuan, bukan potongan paket.
+describe('orderItemExportRows — produk paket ber-SKU sendiri', () => {
+  it('Diskon Barang 0 walau isinya lebih mahal bila dibeli satuan', () => {
+    const [row] = orderItemExportRows(
+      [
+        order({
+          items: [
+            {
+              productId: 'pk',
+              name: 'Paket 5 Benih',
+              sku: 'INF-SM-010',
+              quantity: 2,
+              price: 9000,
+              hargaNormal: 9000,
+              komponenPaket: [
+                { productId: 'b1', quantity: 3 },
+                { productId: 'b2', quantity: 2 },
+              ],
+            },
+          ],
+        }),
+      ],
+      fmt,
+      gudang,
+    )
+    expect(hitungan(row)).toEqual(['Tidak', 2, 9000, 0, 18000, 0, 0, 18000])
   })
 })

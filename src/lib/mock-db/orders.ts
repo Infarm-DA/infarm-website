@@ -56,12 +56,15 @@ export type {
 } from '@/lib/mock-db/orders-read'
 export {
   INVOICE_CLAIM_STALE_MS,
+  NOMOR_FAT_SEJAK,
+  assignFatInvoiceNumber,
   attachAnalyticsIdentifiers,
   attachDeliveryEstimate,
   claimExpiredTransition,
   claimInvoiceIssue,
   claimPaidTransition,
   fillPaymentMethodIfEmpty,
+  fillPendingFatInvoiceNumbers,
   markCancelledPaymentFailed,
   recordPaymentAfterCancel,
   releaseInvoiceIssue,

@@ -5,7 +5,14 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-type Row = { id: string; username: string; name: string | null; is_active: boolean | null; role?: string }
+type Row = {
+  id: string
+  username: string
+  name: string | null
+  is_active: boolean | null
+  role?: string
+  boleh_refund?: boolean
+}
 
 const state = {
   row: null as Row | null,
@@ -42,7 +49,7 @@ vi.mock('next/headers', () => ({
 }))
 
 const { getAdminById } = await import('@/lib/mock-db/admins')
-const { requireAdmin, requireAdminRole, getAdminIdentity } = await import('@/lib/oms-guard')
+const { requireAdmin, requireAdminRole, requireRefunder, getAdminIdentity } = await import('@/lib/oms-guard')
 
 const AKTIF: Row = { id: 'admin-1', username: 'a@infarm.id', name: 'Admin', is_active: true, role: 'admin' }
 
@@ -58,7 +65,7 @@ beforeEach(() => {
 
 describe('getAdminById', () => {
   it('akun aktif → identitas', async () => {
-    expect(await getAdminById('admin-1')).toEqual({ id: 'admin-1', name: 'Admin', role: 'admin' })
+    expect(await getAdminById('admin-1')).toEqual({ id: 'admin-1', name: 'Admin', role: 'admin', canRefund: false })
   })
 
   it('akun NONAKTIF → null', async () => {
@@ -89,7 +96,7 @@ describe('getAdminById', () => {
 
     selects.length = 0
     state.row = { id: 'admin-1', username: 'a@infarm.id', name: null, is_active: true }
-    expect(await getAdminById('admin-1')).toEqual({ id: 'admin-1', name: 'a@infarm.id', role: 'admin' })
+    expect(await getAdminById('admin-1')).toEqual({ id: 'admin-1', name: 'a@infarm.id', role: 'admin', canRefund: false })
   })
 })
 
@@ -126,5 +133,40 @@ describe('requireAdminRole & getAdminIdentity', () => {
     state.row = { ...AKTIF, is_active: false }
     expect((await requireAdminRole('x'))?.status).toBe(401)
     expect(await getAdminIdentity()).toBeNull()
+  })
+})
+
+// Masukan tim FAT 26 Nov 2026: pengembalian dana (refund gateway & "Catat pengembalian") hanya
+// untuk akun ber-izin boleh_refund — bukan untuk setiap akun berperan 'admin'.
+describe('izin pengembalian dana (boleh_refund)', () => {
+  it('boleh_refund true → canRefund true dan requireRefunder lolos', async () => {
+    state.row = { ...AKTIF, boleh_refund: true }
+    expect((await getAdminById('admin-1'))?.canRefund).toBe(true)
+    expect(await requireRefunder()).toBeNull()
+  })
+
+  it('admin TANPA izin → 403 FORBIDDEN_REFUND', async () => {
+    state.row = { ...AKTIF, boleh_refund: false }
+    const res = await requireRefunder()
+    expect(res?.status).toBe(403)
+    expect((await res?.json())?.code).toBe('FORBIDDEN_REFUND')
+  })
+
+  it('kolom boleh_refund belum di-migrate → tak boleh refund, tapi peran staff TETAP terbaca', async () => {
+    state.firstError = { code: '42703', message: 'column boleh_refund does not exist' }
+    state.row = { ...AKTIF, role: 'staff' }
+    const identity = await getAdminById('admin-1')
+    expect(identity).toEqual({ id: 'admin-1', name: 'Admin', role: 'staff', canRefund: false })
+    expect(selects[1]).toContain('role')
+    expect(selects[1]).not.toContain('boleh_refund')
+  })
+
+  it('tanpa sesi → 401; lintas situs → 403 tanpa menyentuh database', async () => {
+    state.sessionAdminId = null
+    expect((await requireRefunder())?.status).toBe(401)
+    state.sessionAdminId = 'admin-1'
+    state.fetchSite = 'cross-site'
+    expect((await requireRefunder())?.status).toBe(403)
+    expect(selects).toHaveLength(0)
   })
 })

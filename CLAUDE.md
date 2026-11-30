@@ -645,7 +645,7 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   password yang bisa dipakai**) & `20260814120000_add_admin_users_role.sql`.
 - **Verifikasi password**: `src/lib/mock-db/admins.ts` (server-only, `node:crypto` scrypt +
   `timingSafeEqual`). `authenticateAdmin(username, password)` & `getAdminById(id)` — keduanya
-  mengembalikan `AdminIdentity { id, name, role }`. `admin_users` **tak punya kolom email**; nama
+  mengembalikan `AdminIdentity { id, name, role, canRefund }`. `admin_users` **tak punya kolom email**; nama
   tampilan = `name`, fallback `username`.
 - **Daftar hitam kredensial bocor** (`KNOWN_COMPROMISED_HASHES` di `admins.ts`, temuan SEC-011):
   seed awal dulu ditulis lengkap dengan password DAN hash-nya di file yang ikut ter-commit. Rotasi
@@ -674,6 +674,14 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   - Guard tulis stok: **`requireStockEditor()`** → `401` bila tak login, **`403`** bila peran salah
     (ia sudah login; yang kurang wewenang). Dipakai `POST /api/warehouses/stock/set`.
     `canEdit` yang dikirim endpoint matrix HANYA untuk menyembunyikan tombol — UI bukan penjagaan.
+- **Izin pengembalian dana (`admin_users.boleh_refund`, 26 Nov 2026)** — TERPISAH dari peran: hanya
+  akun tim FAT yang boleh refund gateway (`/api/oms/refunds/xendit`) dan menutup baris refund
+  (`PATCH /api/oms/refunds`: Catat pengembalian / Tidak perlu dikembalikan). Guard
+  **`requireRefunder()`** → 403 `FORBIDDEN_REFUND`; halaman Pengembalian Dana memudarkan tombolnya
+  lewat `canRefund` dari `/api/oms/me`. Sengaja bukan peran baru: peran selain `admin` kena sensor
+  data pembeli. Kolom belum di-migrate → tak ada yang boleh refund (gagal-tertutup). Kolom yang
+  lahir belakangan dibaca lewat jalur cadangan `readAdminRow()` di `admins.ts` — urutannya menjaga
+  `role` tetap terbaca bila hanya `boleh_refund` yang belum ada.
 - **Token sesi**: `src/lib/oms-auth.ts` — `createSessionToken`/`verifySessionToken`
   (HMAC-SHA256 via Web Crypto, jalan di edge & node), `sanitizeOmsRedirect`,
   `OMS_SESSION_COOKIE`. Secret diambil **malas** lewat `requireServerSecret('OMS_SESSION_SECRET')`
@@ -1229,6 +1237,11 @@ OMS dan penerbitan tagihan yang menolak dengan pesan jelas. Lapis 3 tetap berlak
   — jangan "menyederhanakannya" kembali ke HMAC(orderId) polos: itu membuat tautan berlaku selamanya
   dan satu-satunya cara mencabutnya adalah merotasi secret, yang sekaligus mematikan token seluruh
   pesanan lain. Format lama sengaja DITOLAK, bukan diterima demi kompatibilitas.
+- **`orders.nomor_invoice` (INV-…) WAJIB tetap acak — jangan diganti nomor berurutan.** Nomor itu
+  kunci pembeli membuka pesanannya di `/track`; nomor berurutan bisa ditebak (00389 → 00390) untuk
+  mengintip pesanan orang lain, dan nomornya juga sudah tercatat di Midtrans, Mengantar, dan email.
+  Kebutuhan nomor urut untuk pembukuan dipenuhi kolom TERPISAH `orders.nomor_invoice_fat`
+  (SI.WEB.YYYY.MM.NNNNN, diberi saat Lunas, tak pernah ditampilkan ke pembeli) — migration 20261129120000.
 - **Endpoint publik jangan mengembalikan nama pelanggan.** `GET /api/orders/get` dulu mengembalikan
   `customerName` utuh padahal terbuka tanpa token dan nomor invoicenya mudah ditebak — nama
   pelanggan bisa dipanen massal. Kini field itu dihapus dari respons, dan `reviews/create` mengisi
