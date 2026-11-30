@@ -40,6 +40,7 @@ export {
   readOrders,
   readOrdersFiltered,
   readOrdersForRevenue,
+  readOrderStatusSnapshots,
   readTrackingSyncCandidateByTracking,
   readTrackingSyncCandidates,
   searchOrdersByCustomerName,
@@ -50,6 +51,7 @@ export {
 export type {
   OmsSearchRowResult,
   OrderFilterOptions,
+  OrderStatusSnapshot,
   TrackingSyncCandidate,
 } from '@/lib/mock-db/orders-read'
 export {

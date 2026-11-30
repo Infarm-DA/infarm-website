@@ -349,6 +349,50 @@ export async function readTrackingSyncCandidates(
   })
 }
 
+// Potret status terkini beberapa pesanan — untuk penyegaran berkala tabel Pesanan OMS.
+export type OrderStatusSnapshot = {
+  orderId: string
+  status: OrderFulfillmentStatus
+  paymentStatus: OrderPaymentStatus
+  trackingNumber?: string
+}
+
+// Status, pembayaran, dan resi pesanan-pesanan yang diminta, dari DB (satu query, tiga kolom).
+//
+// KENAPA ADA: sejak webhook Mengantar (29 Nov 2026) status bisa berubah di DB tanpa halaman OMS
+// tahu. Penyegaran berkala tabel cukup MEMBACA kolom ini — tak perlu bertanya ke API kurir yang
+// lambat (sampai 4 dtk per resi). Sengaja ramping: tanpa item, alamat, atau data pembeli, jadi tak
+// ada yang perlu disensor untuk peran staff.
+export async function readOrderStatusSnapshots(invoices: string[]): Promise<OrderStatusSnapshot[]> {
+  if (invoices.length === 0) return []
+
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('nomor_invoice, order_status, status_pembayaran, no_tracking')
+    .in('nomor_invoice', invoices)
+
+  if (error) {
+    console.error('Gagal membaca status pesanan:', error.message)
+    return []
+  }
+
+  const rows =
+    (data as Pick<OrderRow, 'nomor_invoice' | 'order_status' | 'status_pembayaran' | 'no_tracking'>[]) ?? []
+  return rows.flatMap((row) => {
+    const status = DB_TO_STATUS[row.order_status]
+    if (!row.nomor_invoice || !status) return []
+    return [
+      {
+        orderId: row.nomor_invoice,
+        status,
+        paymentStatus: DB_TO_PAYMENT[row.status_pembayaran] ?? 'Menunggu',
+        trackingNumber: row.no_tracking?.trim() || undefined,
+      },
+    ]
+  })
+}
+
 // Satu kandidat sinkron status, dicari dari NOMOR RESI — untuk webhook Mengantar, yang hanya
 // mengirim `cnote_no` (+ ORDER_ID Mengantar), bukan nomor invoice kita.
 //
