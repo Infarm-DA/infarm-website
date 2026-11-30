@@ -1041,6 +1041,15 @@ CRON_SECRET                      # server-only, WAJIB. Vercel otomatis menyisipk
                                  # tahu URL-nya bisa memicu pembuatan slot pickup baru di Mengantar.
                                  # Tanpa var ini endpoint membalas 500 (bukan 401) — salah
                                  # konfigurasi kita, bukan serangan.
+MENGANTAR_WEBHOOK_SECRET         # server-only, WAJIB bila Webhook URL diisi di akun Mengantar.
+                                 # Webhook Secret yang muncul SETELAH Webhook URL pertama kali disimpan
+                                 # (Pengaturan Akun → Integrasi → Webhook, butuh kode verifikasi email
+                                 # akun). Dipakai POST /api/webhooks/mengantar memverifikasi HMAC
+                                 # x-signature. Secret SANDBOX → scope Preview, secret akun asli →
+                                 # scope Production (tiap akun punya secret sendiri). Kosong = endpoint
+                                 # membalas 500 dan Mengantar MENJEDA webhook setelah 20 gagal — isi
+                                 # env-nya SEBELUM mengisi Webhook URL. Production: URL
+                                 # https://shop.infarm.co.id/api/webhooks/mengantar
 
 NEXT_PUBLIC_SITE_URL             # PUBLIC/client, OPSIONAL. Asal URL situs (mis.
                                  # https://infarm.id) untuk menyusun success/failure redirect

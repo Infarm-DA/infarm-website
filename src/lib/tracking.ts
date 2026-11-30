@@ -86,6 +86,10 @@ export function getCurrentStepIndex(status: OrderFulfillmentStatus | undefined):
 // karena paket SUDAH pernah dikirim. Stepper menunjukkan sejauh mana paket berjalan, bukan apakah
 // akhirnya berhasil — keterangannya ada di daftar peristiwa di bawah stepper.
 export const COURIER_STATUS_MAP: { keywords: string[]; step: number; label: string }[] = [
+  // WAJIB di atas 'delivered': "UNDELIVERED" (status_category webhook & status pesanan Mengantar)
+  // MEMUAT kata "delivered", dan tanpa entri ini paket yang GAGAL diantar dianggap sudah diterima —
+  // hak ulasan terbuka dan stepper menyala "Sampai" untuk paket yang masih di kurir.
+  { keywords: ['undelivered'], step: 2, label: 'Pengantaran gagal' },
   { keywords: ['delivered', 'diterima', 'received by', 'sampai tujuan', 'pod'], step: 3, label: 'Paket diterima' },
   { keywords: ['returned to sender', 'returned'], step: 2, label: 'Paket dikembalikan ke pengirim' },
   { keywords: ['max attempts'], step: 2, label: 'Pengantaran gagal berulang' },

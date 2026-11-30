@@ -27,11 +27,16 @@ import type {
   RefundStatus,
 } from '@/types/order'
 import { formatDateTime, formatRupiah } from '@/lib/format'
+import {
+  applyStatusSnapshots,
+  shouldRefreshOnFocus,
+  type StatusSnapshot,
+} from '@/lib/order-status-refresh'
 
-// Jeda polling sinkronisasi status kurir selama tab OMS dibuka.
-// 90 detik: cukup rapat untuk terasa hidup bagi admin yang sedang memantau, cukup longgar untuk
-// tidak menghujani API kurir. Scan kurir sendiri tertunda menit-an, jadi memperkecil angka ini
-// tak membuat datanya lebih segar — hanya menambah panggilan.
+// Jeda penyegaran status (baca DB, /api/oms/orders/statuses) selama tab OMS dibuka.
+// 90 detik: cukup rapat untuk terasa hidup bagi admin yang sedang memantau. Sejak 30 Nov 2026 yang
+// dipanggil tiap putaran hanya query DB kecil, bukan lagi API kurir — perubahan dari webhook
+// Mengantar muncul paling lambat satu putaran, atau seketika saat admin kembali ke tab.
 const SYNC_INTERVAL_MS = 90_000
 
 // === Konfigurasi Tab & Pagination ===
@@ -433,7 +438,11 @@ function OrdersContent() {
   useEffect(() => {
     if (!pageInvoices) return
     let active = true
+    let lastRefreshMs: number | null = null
 
+    // Bertanya ke API KURIR (lambat, sampai 4 dtk per resi) lalu menaikkan status yang tertinggal.
+    // Sejak webhook Mengantar mendorong status langsung ke DB, ini hanya CADANGAN untuk webhook
+    // yang hilang — cukup sekali saat baris yang tampil berubah, tidak lagi tiap 90 detik.
     async function sync() {
       try {
         const res = await fetch('/api/orders/sync-tracking', {
@@ -468,17 +477,48 @@ function OrdersContent() {
       }
     }
 
+    // Membaca status/pembayaran/resi TERKINI dari DB kita (satu query kecil, tanpa panggilan kurir).
+    // Inilah yang membuat perubahan dari webhook Mengantar, webhook pembayaran, atau admin lain
+    // muncul tanpa admin me-refresh halaman.
+    async function refreshStatuses() {
+      lastRefreshMs = Date.now()
+      try {
+        const res = await fetch('/api/oms/orders/statuses', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ invoices: pageInvoices.split(',') }),
+        })
+        if (!res.ok || !active) return
+        const data: { orders?: StatusSnapshot[] } = await res.json()
+        if (!active) return
+        setSyncedAt(new Date())
+        // Sama seperti sync(): baris di-patch di tempat, tidak dimuat ulang (lihat komentar di
+        // atas) — baris yang kini tak cocok dengan tab filter tetap tampil sampai muat ulang.
+        setOrders((prev) => applyStatusSnapshots(prev, data.orders ?? []))
+      } catch {
+        // Gangguan jaringan: tabel dibiarkan apa adanya, dicoba lagi di putaran berikutnya.
+      }
+    }
+
     sync()
 
-    // Polling ringan selama tab dibuka, supaya admin yang sedang memantau tak perlu me-refresh.
-    // Dilewati saat tab tersembunyi: tak ada yang melihat = tak perlu memanggil kurir.
+    // Penyegaran berkala selama tab terlihat. Dilewati saat tab tersembunyi: tak ada yang melihat.
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') sync()
+      if (document.visibilityState === 'visible') refreshStatuses()
     }, SYNC_INTERVAL_MS)
+
+    // Kembali ke tab OMS → segarkan saat itu juga, tak perlu menunggu putaran berikutnya.
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible' && shouldRefreshOnFocus(lastRefreshMs, Date.now())) {
+        refreshStatuses()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [pageInvoices])
 
@@ -623,7 +663,7 @@ function OrdersContent() {
                 sesegar apa, tak perlu disuruh mengkliknya. */}
             {syncedAt && (
               <p className="mt-1 text-xs text-gray-400">
-                Status kurir disinkronkan {formatClock(syncedAt)}
+                Status diperbarui {formatClock(syncedAt)}
               </p>
             )}
           </div>

@@ -5,8 +5,13 @@
 // ── Kenapa endpoint ini ada ──
 // `order_status` hanya bergerak bila ada yang menggerakkannya: webhook Xendit (→ Diproses) atau
 // admin lewat OMS. Booking kurir mengisi `no_tracking` tapi SENGAJA tak mengubah status (booking ≠
-// barang sudah jalan), dan Mengantar tak punya webhook. Akibatnya pesanan yang paketnya sudah di
-// jalan tetap tampil "Diproses" di OMS sampai ada admin yang mengubahnya manual.
+// barang sudah jalan). Akibatnya pesanan yang paketnya sudah di jalan tetap tampil "Diproses" di
+// OMS sampai ada admin yang mengubahnya manual.
+//
+// Sejak 29 Nov 2026 Mengantar juga MENDORONG kabar lewat webhook (`/api/webhooks/mengantar`).
+// Endpoint ini tetap dipertahankan: pengiriman webhook best effort (gagal 3× = hilang), jadi
+// penarikan saat halaman dibuka adalah jaring pengamannya. Keduanya memakai aturan yang sama lewat
+// lib/courier-status-sync.ts.
 //
 // ── Kenapa dipicu saat halaman dibuka, bukan cron ──
 // Admin butuh data benar SAAT IA MELIHAT layar. Vercel plan Hobby hanya mengizinkan cron 1×/hari,
@@ -18,13 +23,9 @@
 import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { requireAdmin } from '@/lib/oms-guard'
-import {
-  readTrackingSyncCandidates,
-  updateOrderStatus,
-  markOrderDelivered,
-} from '@/lib/mock-db/orders'
+import { readTrackingSyncCandidates } from '@/lib/mock-db/orders'
+import { applyCourierLabels } from '@/lib/courier-status-sync'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
-import { isDeliveredByCourier, planStatusAdvance } from '@/lib/tracking'
 import type { OrderFulfillmentStatus } from '@/types/order'
 
 // createAdminClient (Supabase) butuh runtime Node.js, bukan Edge
@@ -129,43 +130,14 @@ async function syncOne(candidate: {
     return { status: 'failed' }
   }
 
-  // Jalur & pagarnya (hanya maju, satu langkah per transisi, tak pernah sampai 'Selesai') ada di
-  // planStatusAdvance — satu tempat, dipakai bersama bila nanti ada pemicu lain (mis. cron).
   // trackingLabelsOf, BUKAN result.events saja: status paket terkini (`courierStatus`) ikut
   // menggerakkan tahap, dan OMS harus memakai daftar yang SAMA PERSIS dengan halaman lacak pembeli.
   // Kalau tidak, pembeli bisa melihat "Sampai Tujuan" sementara OMS masih berkata "Diproses".
-  const labels = trackingLabelsOf(result)
-
-  // Tanggal terima dikunci TERPISAH dari kenaikan status, dan sengaja lebih dulu.
-  //
-  // Keduanya menjawab pertanyaan berbeda: `order_status` adalah urusan administratif yang berhenti
-  // di 'Dikirim' karena 'Selesai' mengunci pesanan, sedangkan `delivered_at` adalah hak ulas
-  // pembeli. Menaruhnya di sini berarti hak itu tak pernah bergantung pada berhasil-tidaknya
-  // penulisan status di bawah — dan pesanan yang statusnya memang sudah benar ('Dikirim', jalur
-  // `path.length === 0`) tetap mendapat tanggal terimanya.
-  if (isDeliveredByCourier(labels)) await markOrderDelivered(candidate.orderId)
-
-  const path = planStatusAdvance(candidate.status, labels)
-  if (path.length === 0) return { status: 'unchanged' }
-
-  let current = candidate.status
-  for (const next of path) {
-    // Resi & kurir sudah tersimpan sejak booking, jadi `logistics` tak perlu dikirim ulang —
-    // updateOrderStatus hanya menulis field yang disertakan.
-    // `current` ikut menjadi syarat UPDATE (SEC-020): kalau admin membatalkan pesanan selagi resi
-    // diperiksa ke kurir, hasil sinkron yang terlambat tak boleh menghidupkannya kembali.
-    const saved = await updateOrderStatus(candidate.orderId, next, undefined, [current])
-    if (!saved) {
-      console.error(`${LOG} gagal menulis ${candidate.orderId} → ${next}`)
-      // Sebagian jalur mungkin sudah tersimpan; laporkan sejauh yang berhasil, bukan anggap gagal
-      // total — status yang sudah naik memang sudah naik.
-      break
-    }
-    current = next
+  // Penerapannya (tanggal terima + kenaikan status + pagarnya) ada di lib/courier-status-sync.ts,
+  // dipakai bersama webhook Mengantar.
+  const outcome = await applyCourierLabels(candidate, trackingLabelsOf(result), LOG)
+  if (outcome.status === 'advanced') {
+    return { status: 'advanced', order: { orderId: candidate.orderId, status: outcome.to } }
   }
-
-  if (current === candidate.status) return { status: 'failed' }
-
-  console.log(`${LOG} ${candidate.orderId}: ${candidate.status} → ${current}`)
-  return { status: 'advanced', order: { orderId: candidate.orderId, status: current } }
+  return { status: outcome.status }
 }
