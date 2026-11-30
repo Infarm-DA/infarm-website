@@ -268,3 +268,18 @@ mengambang. Jangan menambah lapis baru tanpa memperbarui tabel ini.
   `CartCheckoutBar` untuk menulis `--sticky-bar-h`, tapi **sementara tak ada yang membacanya**
   (dulu tombol WA). Dipertahankan supaya elemen mengambang berikutnya tinggal membaca variable itu.
 
+
+## Halaman Business & Partnership (`/business-partnership`)
+
+- Dibuka dari footer beranda ("Jelajahi Pilihan" → Business & Partnership, menggantikan "Reseller"
+  yang dulu tak bisa diklik, 30 Nov 2026). Server Component statis di `(store)/business-partnership/`,
+  tanpa baca DB; footer ikut dipasang di bawahnya.
+- Isi: hero + kolase foto kategori, tiga jalur (Reseller, Corporate, Pembelian Partai Besar),
+  keuntungan reseller, rincian corporate & partai besar, kategori produk (tautan ke katalog),
+  empat langkah bermitra, dan **Hubungi Tim Kami** (`#kontak`).
+- Kontak tim sales di **`src/lib/data/business-contact.ts`** (`SALES_PHONES` dua nomor format
+  `08…`, `SALES_EMAIL`). Nomor/email kosong atau tak valid → kartu "Segera tersedia" tanpa tombol;
+  selama semua nomor kosong, tombol hero menuju `#kontak` dan muncul tautan WhatsApp CS. Jangan
+  isi nomor contoh — sama seperti `WHATSAPP_CS_NUMBER`.
+- Klaim di halaman (harga khusus mitra, materi promosi, dokumen pengadaan) bersifat umum; angka
+  diskon/minimal order sengaja tak ditulis sampai disepakati tim sales.

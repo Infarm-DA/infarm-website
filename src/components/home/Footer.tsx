@@ -37,13 +37,16 @@ const LEGAL_LINKS = [
 // jadi pembeli yang mengkliknya mendarat di 404. Begitu halamannya dibuat, cukup isi `href`-nya
 // di sini.
 //
+// "Reseller" diganti "Business & Partnership" (30 Nov 2026): satu halaman yang melayani reseller,
+// corporate, dan pembelian partai besar.
+//
 // Products menunjuk /products (katalog). Dulu /produk — rute itu hanya punya halaman detail
 // /produk/[id], sehingga /produk sendiri 404.
 const SITEMAP: { label: string; href: string | null }[] = [
   { label: 'Home', href: '/' },
   { label: 'Products', href: '/products' },
   { label: 'Affiliate', href: null },
-  { label: 'Reseller', href: null },
+  { label: 'Business & Partnership', href: '/business-partnership' },
   { label: 'Career', href: null },
 ]
 
