@@ -80,6 +80,28 @@ export type CustomProductsPayload = {
   adjustedIndex: number | null // baris penampung selisih berat (null = tak ada selisih)
 }
 
+// Panjang maksimal Deskripsi Paket (`parcelContent`) yang dikirim ke kurir.
+export const PARCEL_CONTENT_MAX = 100
+
+// Deskripsi Paket di label resi: "SKU xJumlah" per baris, dipisah koma — mis.
+// "NT-POC-BUAH500 x1, NT-PKT-CABE x1" (permintaan pemilik 1 Des 2026). Label standar Mengantar hanya
+// mencetak kolom ini, bukan tabel customProducts, jadi SKU untuk tim gudang harus ada di sini.
+// Baris tanpa SKU memakai nama produk. Kosong → 'Produk pertanian'. Dipotong rapi di 100 karakter.
+export function buildParcelDescription(
+  items: { name: string; sku?: string; quantity: number }[],
+): string {
+  const parts = items
+    .map((i) => {
+      const label = (i.sku?.trim() || i.name?.trim() || '').replace(/\s+/g, ' ')
+      if (!label) return ''
+      const qty = Math.floor(i.quantity)
+      return Number.isFinite(qty) && qty > 0 ? `${label} x${qty}` : label
+    })
+    .filter(Boolean)
+  const joined = parts.length > 0 ? parts.join(', ') : 'Produk pertanian'
+  return joined.length > PARCEL_CONTENT_MAX ? `${joined.slice(0, PARCEL_CONTENT_MAX - 1)}…` : joined
+}
+
 function clampText(text: string): string {
   const t = text.trim()
   return t.length > CUSTOM_PRODUCT_TEXT_MAX ? `${t.slice(0, CUSTOM_PRODUCT_TEXT_MAX - 1)}…` : t

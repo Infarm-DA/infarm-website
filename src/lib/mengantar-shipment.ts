@@ -52,7 +52,11 @@ import 'server-only'
 import { describeCourierRejection } from '@/lib/mengantar-booking-response'
 import { courierIdFromLabel } from '@/lib/mengantar-estimate'
 import { isIdempotencyRejection } from '@/lib/mengantar-idempotency'
-import { buildCustomProducts, type MengantarCustomProduct } from '@/lib/mengantar-custom-products'
+import {
+  buildCustomProducts,
+  buildParcelDescription,
+  type MengantarCustomProduct,
+} from '@/lib/mengantar-custom-products'
 import { mengantarWriteHost } from '@/lib/mengantar-host'
 import { getTodayPickupTimeId } from '@/lib/mengantar-pickup'
 import { readProducts } from '@/lib/mock-db/products'
@@ -77,9 +81,6 @@ const PICKUP_VOLUME = 'volumeMotor'
 // paket", 20 Agt 2026) tak pernah punya sumber maupun bukti uji dan bertentangan dengan dokumentasi
 // resmi; apakah ongkir berubah saat quantity > 1 dibuktikan lewat booking sandbox (29 Nov 2026).
 const PARCEL_QUANTITY = 1
-
-// Panjang maksimal deskripsi isi paket yang dikirim ke kurir.
-const PARCEL_CONTENT_MAX = 100
 
 export type ShipmentResult =
   | {
@@ -113,13 +114,9 @@ export type ShipmentFailureReason =
 
 // === Penyusunan payload ===
 
-// Deskripsi isi paket dari nama produk. Kurir hanya butuh gambaran umum, bukan rincian lengkap.
+// Deskripsi Paket di label: "SKU xJumlah" per produk (lihat buildParcelDescription).
 function buildParcelContent(order: Order): string {
-  const names = order.items.map((i) => i.name).filter(Boolean)
-  const joined = names.length > 0 ? names.join(', ') : 'Produk pertanian'
-  return joined.length > PARCEL_CONTENT_MAX
-    ? `${joined.slice(0, PARCEL_CONTENT_MAX - 1)}…`
-    : joined
+  return buildParcelDescription(order.items)
 }
 
 // Nilai barang (rupiah, INTEGER) — dasar asuransi kurir.

@@ -6,7 +6,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   CUSTOM_PRODUCT_TEXT_MAX,
+  PARCEL_CONTENT_MAX,
   buildCustomProducts,
+  buildParcelDescription,
   sumCustomProductWeight,
 } from '@/lib/mengantar-custom-products'
 import { shippingWeightKg, type WeighableItem } from '@/lib/shipping-weight'
@@ -158,5 +160,26 @@ describe('buildCustomProducts', () => {
     expect(buildCustomProducts([{ name: 'A', quantity: 1, berat: 2000 }], 1)).not.toBeNull()
     // Target jauh di bawah berat sebenarnya untuk baris ber-qty 2 → berat per satuan negatif.
     expect(buildCustomProducts([{ name: 'A', quantity: 2, berat: 2000 }], 0.000001)).toBeNull()
+  })
+})
+
+describe('buildParcelDescription (Deskripsi Paket di label)', () => {
+  it('SKU xJumlah dipisah koma; tanpa SKU memakai nama', () => {
+    expect(
+      buildParcelDescription([
+        { name: 'Pupuk Organik Cair Buah', sku: 'NT-POC-BUAH500', quantity: 1 },
+        { name: 'Paket Perawatan Cabe', sku: 'NT-PKT-CABE', quantity: 2 },
+        { name: 'Pot Hitam', sku: ' ', quantity: 3 },
+      ]),
+    ).toBe('NT-POC-BUAH500 x1, NT-PKT-CABE x2, Pot Hitam x3')
+  })
+
+  it('kosong → Produk pertanian; panjang dipotong di batas', () => {
+    expect(buildParcelDescription([])).toBe('Produk pertanian')
+    const panjang = buildParcelDescription(
+      Array.from({ length: 20 }, (_, i) => ({ name: 'x', sku: `SKU-PANJANG-${i}`, quantity: 1 })),
+    )
+    expect(panjang.length).toBe(PARCEL_CONTENT_MAX)
+    expect(panjang.endsWith('…')).toBe(true)
   })
 })
