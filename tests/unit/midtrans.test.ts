@@ -291,6 +291,20 @@ describe('buildSnapPayload', () => {
     expect(p.shopeepay).toEqual({ callback_url: sukses })
   })
 
+  // Regresi uji beli asli production 1 Des 2026: Midtrans menolak seluruh tagihan bila callback
+  // ShopeePay dikirim sementara shopeepay tak ada di enabled_payments.
+  it('callback dompet hanya dikirim untuk metode yang ada di enabled_payments', () => {
+    const p = buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['other_qris', 'gopay', 'bni_va'] })
+    expect(p).toHaveProperty('gopay')
+    expect(p).not.toHaveProperty('shopeepay')
+    const q = buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['other_qris', 'bca_va'] })
+    expect(q).not.toHaveProperty('gopay')
+    expect(q).not.toHaveProperty('shopeepay')
+    const r = buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['shopeepay', 'gopay'] })
+    expect(r).toHaveProperty('gopay')
+    expect(r).toHaveProperty('shopeepay')
+  })
+
   it('enabled_payments hanya dikirim bila env terisi', () => {
     expect(buildSnapPayload(order, 'https://x.id', { now })).not.toHaveProperty('enabled_payments')
     expect(buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['gopay', 'other_qris'] }).enabled_payments).toEqual([
