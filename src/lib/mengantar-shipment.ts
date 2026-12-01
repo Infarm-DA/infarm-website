@@ -114,7 +114,7 @@ export type ShipmentFailureReason =
 
 // === Penyusunan payload ===
 
-// Deskripsi Paket di label: "SKU xJumlah" per produk (lihat buildParcelDescription).
+// Deskripsi Paket di label: "JumlahX SKU" per produk (lihat buildParcelDescription).
 function buildParcelContent(order: Order): string {
   return buildParcelDescription(order.items)
 }
