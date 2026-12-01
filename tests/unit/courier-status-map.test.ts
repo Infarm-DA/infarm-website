@@ -28,6 +28,23 @@ describe('status_category webhook Mengantar', () => {
     }
   })
 
+  it('scan hub J&T "Diterima Oleh DC_…" BUKAN diterima pembeli', () => {
+    for (const s of [
+      'Paket Telah Diterima Oleh DC_SUKOLILO',
+      'Paket telah diterima oleh SUB_GATEWAY',
+      'Paket telah diterima di TH_SURABAYA',
+    ]) {
+      expect(mapCourierEvent(s), s).toEqual({ step: 2, label: 'Tiba di hub transit' })
+      expect(isDeliveredByCourier([s]), s).toBe(false)
+    }
+    expect(planStatusAdvance('Diproses', ['Paket Telah Diterima Oleh DC_SUKOLILO'])).toEqual(['Dikirim'])
+  })
+
+  it('bukti terima pembeli tetap diterima', () => {
+    expect(isDeliveredByCourier(['Paket telah diterima oleh Budi Santoso'])).toBe(true)
+    expect(isDeliveredByCourier(['Paket telah diterima oleh: YBS'])).toBe(true)
+  })
+
   it('tak pernah menaikkan ke Selesai, dan tak menyentuh pesanan Dibatalkan', () => {
     expect(planStatusAdvance('Dikirim', ['DELIVERED'])).toEqual([])
     expect(planStatusAdvance('Dibatalkan', ['DELIVERED'])).toEqual([])

@@ -749,6 +749,9 @@ tetap jalan sebagai jaring pengaman karena pengiriman webhook best effort.
   CANCELED/CANCELLED hanya dicatat — pembatalan tetap keputusan admin.
 - **⚠️ UNDELIVERED** memuat kata "delivered"; tanpa entri khusus di `COURIER_STATUS_MAP` paket yang
   GAGAL diantar dianggap diterima (membuka hak ulasan). Entri itu sengaja di atas 'delivered'.
+- **⚠️ Scan hub J&T "Paket Telah Diterima Oleh DC_SUKOLILO"** juga memuat "diterima". Penerima
+  berkode garis bawah (DC_…, SUB_GATEWAY, TH_…) = gudang sortir → tahap Dikirim, bukan diterima
+  (`SCAN_HUB_DITERIMA` di `lib/tracking.ts`, ditemukan 1 Des 2026 pada INV-20261201-V8FPYS67).
 - **Jawaban**: semua kiriman SAH dijawab 200, termasuk yang diabaikan (resi bukan milik toko, status
   yang tak menggerakkan apa pun). Mengantar MENJEDA webhook setelah 20 gagal beruntun dalam 24 jam
   (aktifkan lagi di Pengaturan → Integrasi → Webhook), jadi galat hanya untuk salah konfigurasi
