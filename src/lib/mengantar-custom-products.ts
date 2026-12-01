@@ -58,6 +58,9 @@ const UNDER_TARGET_MAX_KG = 0.001
 // Satu baris pesanan yang akan dicetak di label.
 export type CustomProductLine = {
   name: string
+  // SKU (varian bila ada, selain itu produk). Bila terisi, label mencetak SKU — bukan nama — agar tim
+  // gudang mencocokkan barang saat packing (permintaan pemilik 1 Des 2026). Kosong → nama + varian.
+  sku?: string
   variantName?: string
   quantity: number
   berat?: number | null // gram per satuan (products.berat); kosong → berat cadangan
@@ -75,6 +78,28 @@ export type CustomProductsPayload = {
   quantity: number // Σ qty — WAJIB dipakai sebagai `quantity` pesanan
   weight: number // Σ (qty × weight) — WAJIB dipakai sebagai `weight` pesanan
   adjustedIndex: number | null // baris penampung selisih berat (null = tak ada selisih)
+}
+
+// Panjang maksimal Deskripsi Paket (`parcelContent`) yang dikirim ke kurir.
+export const PARCEL_CONTENT_MAX = 100
+
+// Deskripsi Paket di label resi: "SKU xJumlah" per baris, dipisah koma — mis.
+// "NT-POC-BUAH500 x1, NT-PKT-CABE x1" (permintaan pemilik 1 Des 2026). Label standar Mengantar hanya
+// mencetak kolom ini, bukan tabel customProducts, jadi SKU untuk tim gudang harus ada di sini.
+// Baris tanpa SKU memakai nama produk. Kosong → 'Produk pertanian'. Dipotong rapi di 100 karakter.
+export function buildParcelDescription(
+  items: { name: string; sku?: string; quantity: number }[],
+): string {
+  const parts = items
+    .map((i) => {
+      const label = (i.sku?.trim() || i.name?.trim() || '').replace(/\s+/g, ' ')
+      if (!label) return ''
+      const qty = Math.floor(i.quantity)
+      return Number.isFinite(qty) && qty > 0 ? `${label} x${qty}` : label
+    })
+    .filter(Boolean)
+  const joined = parts.length > 0 ? parts.join(', ') : 'Produk pertanian'
+  return joined.length > PARCEL_CONTENT_MAX ? `${joined.slice(0, PARCEL_CONTENT_MAX - 1)}…` : joined
 }
 
 function clampText(text: string): string {
@@ -132,12 +157,14 @@ export function buildCustomProducts(
   for (const line of lines) {
     const qty = Math.floor(line.quantity)
     if (!Number.isFinite(qty) || qty <= 0) continue
+    // SKU sudah membedakan varian, jadi kolom varian hanya dipakai saat jatuh ke nama produk.
+    const sku = line.sku?.trim() ?? ''
     const product: MengantarCustomProduct = {
-      name: clampText(line.name) || 'Produk',
+      name: clampText(sku || line.name) || 'Produk',
       qty,
       weight: effectiveWeightGram(line.berat) / 1000,
     }
-    const variant = line.variantName ? clampText(line.variantName) : ''
+    const variant = !sku && line.variantName ? clampText(line.variantName) : ''
     if (variant) product.variant = variant
     products.push(product)
   }
