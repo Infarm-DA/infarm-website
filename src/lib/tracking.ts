@@ -128,8 +128,17 @@ function cocokKataKunci(text: string, kata: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${kata}([^a-z0-9]|$)`).test(text)
 }
 
+// Scan HUB berbahasa Indonesia yang memakai kata "diterima": J&T menulis kedatangan paket di gudang
+// sortir sebagai "Paket Telah Diterima Oleh DC_SUKOLILO" — kata yang sama dengan bukti terima
+// pembeli ("Paket telah diterima oleh Budi"). Pembedanya nama penerimanya: hub J&T bernama kode
+// berhuruf kapital dengan garis bawah (DC_…, SUB_GATEWAY, TH_…), nama orang tak pernah. Dicek
+// SEBELUM daftar kata kunci, karena 'diterima' di sana langsung bertahap 3 dan membuka hak ulasan
+// (terjadi pada INV-20261201-V8FPYS67: /track menyala "Selesai" saat paket baru tiba di DC asal).
+const SCAN_HUB_DITERIMA = /diterima\s+(oleh|di)\s*:?\s*[a-z0-9]*_[a-z0-9_]*/
+
 export function mapCourierEvent(raw: string): { step: number; label: string | null } {
   const text = raw.toLowerCase()
+  if (SCAN_HUB_DITERIMA.test(text)) return { step: 2, label: 'Tiba di hub transit' }
   const hit = COURIER_STATUS_MAP.find((m) => m.keywords.some((k) => cocokKataKunci(text, k)))
   return hit ? { step: hit.step, label: hit.label } : { step: -1, label: null }
 }
