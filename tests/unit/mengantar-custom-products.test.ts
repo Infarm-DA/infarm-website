@@ -11,7 +11,7 @@ import {
 } from '@/lib/mengantar-custom-products'
 import { shippingWeightKg, type WeighableItem } from '@/lib/shipping-weight'
 
-type Line = { name: string; variantName?: string; quantity: number; berat?: number | null }
+type Line = { name: string; sku?: string; variantName?: string; quantity: number; berat?: number | null }
 
 // Membangun seperti buildParcel: target = berat yang dikutip ke pembeli.
 function build(lines: Line[]) {
@@ -32,6 +32,19 @@ describe('buildCustomProducts', () => {
     expect(r!.quantity).toBe(3)
     expect(r!.weight).toBe(2)
     expect(r!.adjustedIndex).toBeNull()
+  })
+
+  it('label mencetak SKU bila ada (tanpa kolom varian); tanpa SKU jatuh ke nama + varian', () => {
+    const r = build([
+      { name: 'Benih Cabai', sku: 'BN-CABAI-50', variantName: '50 Biji', quantity: 2, berat: 500 },
+      { name: 'Pupuk Organik', sku: '  ', quantity: 1, berat: 1000 },
+      { name: 'Pot Hitam', variantName: '20 cm', quantity: 1, berat: 1000 },
+    ])
+    expect(r!.customProducts).toEqual([
+      { name: 'BN-CABAI-50', qty: 2, weight: 0.5 },
+      { name: 'Pupuk Organik', qty: 1, weight: 1 },
+      { name: 'Pot Hitam', variant: '20 cm', qty: 1, weight: 1 },
+    ])
   })
 
   it('weight yang dikirim = Σ qty × weight persis (syarat Mengantar)', () => {

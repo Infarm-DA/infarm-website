@@ -626,7 +626,10 @@ Dipanggil `src/lib/mengantar-cancel.ts`, lewat alur pembatalan OMS. Terverifikas
   (`collectPartialErrors`) dan dianggap **gagal**.
 - **`customProducts` = tabel produk di label resi** (sejak 29 Nov 2026,
   `src/lib/mengantar-custom-products.ts`; kontrak: [create-order.md](https://api-public.mengantar.com/docs/id/create-order.md)).
-  Satu baris per produk (`name`, `qty`, `variant`, `weight` kg per satuan; `price` sengaja tidak
+  Satu baris per produk (`name` = **SKU** sejak 1 Des 2026 agar gudang mudah mencocokkan saat
+  packing — tanpa `variant`, karena SKU varian sudah membedakannya; SKU kosong → nama produk +
+  `variant`. Kolom Isi Paket `parcelContent` tetap nama produk karena dibaca kurir), `qty`,
+  `weight` kg per satuan; `price` sengaja tidak
   dikirim karena dokumentasinya bertentangan soal field itu). Dua syarat Mengantar, pelanggarannya
   = seluruh booking ditolak 400: **`quantity` = Σ qty** dan **`weight` = Σ qty × weight**.
   Berat pesanan tetap = berat yang dikutip ke pembeli (`shippingWeightKg`); selisih pembulatan &

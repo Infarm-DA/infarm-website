@@ -147,6 +147,7 @@ async function buildParcel(order: Order): Promise<{
   const beratById = new Map(products.map((p) => [p.id, p.berat]))
   const lines = order.items.map((i) => ({
     name: i.name,
+    sku: i.sku,
     variantName: i.variantName,
     quantity: i.quantity,
     berat: beratById.get(i.productId),
