@@ -160,6 +160,14 @@ export function buildSnapPayload(order: Order, origin: string, opts: SnapPayload
   const phone = order.customerPhone?.trim()
   const items = opts.withItems === false ? undefined : buildItemDetails(order)
 
+  // Objek callback dompet hanya boleh dikirim bila metodenya ikut tampil. Midtrans MENOLAK seluruh
+  // tagihan ("Shopeepay callback url can't be used if shopeepay payment type is not enabled") bila
+  // `shopeepay.callback_url` dikirim sementara `shopeepay` tak ada di enabled_payments — terjadi di
+  // uji beli asli production 1 Des 2026 (INV-20261201-91HFX69G), karena daftar production belum
+  // memuat ShopeePay. Daftar kosong = semua metode aktif di akun tampil → callback tetap dikirim.
+  const daftar = opts.enabledPayments && opts.enabledPayments.length > 0 ? opts.enabledPayments : null
+  const metodeTampil = (kode: string) => daftar === null || daftar.includes(kode)
+
   return {
     transaction_details: { order_id: order.orderId, gross_amount: order.totalAmount },
     ...(items ? { item_details: items } : {}),
@@ -179,8 +187,9 @@ export function buildSnapPayload(order: Order, origin: string, opts: SnapPayload
     // Dua objek ini memberi tahu aplikasi dompet ke mana kembali (docs Snap: gopay.enable_callback +
     // callback_url, shopeepay.callback_url). GoPay hanya menghormati URL dari request API, bukan
     // dari dashboard. Tujuannya sama dengan `finish` — halaman yang membaca status dari database.
-    gopay: { enable_callback: true, callback_url: finish },
-    shopeepay: { callback_url: finish },
+    // Hanya untuk metode yang ada di enabled_payments (lihat `metodeTampil` di atas).
+    ...(metodeTampil('gopay') ? { gopay: { enable_callback: true, callback_url: finish } } : {}),
+    ...(metodeTampil('shopeepay') ? { shopeepay: { callback_url: finish } } : {}),
     // `expiry` = umur TRANSAKSI, dihitung dari saat tagihan dibuat (bukan saat pembeli memilih metode —
     // tanpa start_time, Midtrans menghitungnya dari pemilihan metode dan tenggat cron kita jadi meleset).
     // `page_expiry` = umur HALAMAN Snap; disamakan supaya tautan yang tersimpan mati bersamaan.
