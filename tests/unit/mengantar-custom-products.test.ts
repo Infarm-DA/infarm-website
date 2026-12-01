@@ -164,14 +164,14 @@ describe('buildCustomProducts', () => {
 })
 
 describe('buildParcelDescription (Deskripsi Paket di label)', () => {
-  it('SKU xJumlah dipisah koma; tanpa SKU memakai nama', () => {
+  it('JumlahX SKU dipisah koma; tanpa SKU memakai nama', () => {
     expect(
       buildParcelDescription([
         { name: 'Pupuk Organik Cair Buah', sku: 'NT-POC-BUAH500', quantity: 1 },
         { name: 'Paket Perawatan Cabe', sku: 'NT-PKT-CABE', quantity: 2 },
         { name: 'Pot Hitam', sku: ' ', quantity: 3 },
       ]),
-    ).toBe('NT-POC-BUAH500 x1, NT-PKT-CABE x2, Pot Hitam x3')
+    ).toBe('1x NT-POC-BUAH500, 2x NT-PKT-CABE, 3x Pot Hitam')
   })
 
   it('kosong → Produk pertanian; panjang dipotong di batas', () => {

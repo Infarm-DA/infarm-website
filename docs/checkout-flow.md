@@ -628,8 +628,8 @@ Dipanggil `src/lib/mengantar-cancel.ts`, lewat alur pembatalan OMS. Terverifikas
   `src/lib/mengantar-custom-products.ts`; kontrak: [create-order.md](https://api-public.mengantar.com/docs/id/create-order.md)).
   Satu baris per produk (`name` = **SKU** sejak 1 Des 2026 agar gudang mudah mencocokkan saat
   packing — tanpa `variant`, karena SKU varian sudah membedakannya; SKU kosong → nama produk +
-  `variant`. **Deskripsi Paket `parcelContent` juga berisi SKU**: "SKU xJumlah" dipisah koma, mis.
-  `NT-POC-BUAH500 x1, NT-PKT-CABE x1`, maks. 100 karakter — terbukti di sandbox 1 Des 2026 bahwa
+  `variant`. **Deskripsi Paket `parcelContent` juga berisi SKU**: "JumlahX SKU" dipisah koma, mis.
+  `2x NT-POC-BUAH500, 1x NT-PKT-CABE`, maks. 100 karakter — terbukti di sandbox 1 Des 2026 bahwa
   label standar Mengantar hanya mencetak Deskripsi Paket, bukan tabel customProducts), `qty`,
   `weight` kg per satuan; `price` sengaja tidak
   dikirim karena dokumentasinya bertentangan soal field itu). Dua syarat Mengantar, pelanggarannya
