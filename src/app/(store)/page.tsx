@@ -9,6 +9,7 @@ import CategoryGrid from '@/components/home/CategoryGrid'
 import BestSellingProducts from '@/components/home/BestSellingProducts'
 import Footer from '@/components/home/Footer'
 import { getBestSellingCatalogPage } from '@/lib/mock-db/cached-reads'
+import { HOME_CATALOG_PAGE_SIZE } from '@/lib/home-catalog'
 import { serializeJsonLd, websiteJsonLd } from '@/lib/seo'
 import type { Metadata } from 'next'
 
@@ -21,9 +22,6 @@ export const metadata: Metadata = { alternates: { canonical: '/' } }
 // (lihat STOREFRONT_REVALIDATE di cached-reads.ts, 29 Okt 2026).
 export const revalidate = 3600
 
-// Jumlah produk halaman pertama yang di-render server (selaras PAGE_SIZE di BestSellingProducts)
-const FIRST_PAGE_SIZE = 10
-
 // Homepage publik infarm — merakit Hero, value proposition, kategori, produk terlaris, dan footer
 // menjadi satu halaman yang menyesuaikan diri di berbagai ukuran layar.
 export default async function HomePage() {
@@ -31,7 +29,7 @@ export default async function HomePage() {
   // Efeknya: kembali ke beranda menampilkan card seketika, tanpa skeleton/refetch client.
   const { products: initialProducts, hasMore: initialHasMore } = await getBestSellingCatalogPage(
     0,
-    FIRST_PAGE_SIZE,
+    HOME_CATALOG_PAGE_SIZE,
   )
 
   return (

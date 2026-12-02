@@ -1,18 +1,26 @@
 'use client'
 
 // src/components/home/BestSellingProducts.tsx
-// Section beranda "Katalog Terlaris": grid produk diurut penjualan, dengan INFINITE SCROLL.
-// Client Component. HALAMAN PERTAMA di-render SERVER (via props initialProducts) sehingga sudah
-// jadi bagian HTML ISR beranda → saat kembali ke beranda card langsung tampil TANPA skeleton/fetch.
-// Halaman berikutnya (2+) tetap diambil client via GET /api/products/best-selling-catalog,
-// trigger pakai IntersectionObserver native (tanpa library).
+// Section beranda "Katalog Terlaris": grid produk diurut penjualan, dibatasi per LANGKAH lalu
+// dibuka bertahap lewat tombol "Tampilkan Lebih Banyak" (bukan infinite scroll — dulu kartu terus
+// bertambah saat digulir sehingga pembeli tak pernah sampai ke bawah beranda).
+//
+// Satu langkah = 16 kartu di layar < xl (mobile 2 kolom = 8 baris) dan 20 kartu di xl+ (5 kolom =
+// 4 baris); angkanya di lib/home-catalog.ts. HALAMAN PERTAMA (20 produk) di-render SERVER lewat
+// props initialProducts → bagian HTML ISR beranda, kembali ke beranda tak berkedip. Pembatasan per
+// ukuran layar memakai kelas CSS (bukan JS media query) supaya HTML server dan client sama persis.
+// Klik tombol → langkah +1; bila produk yang sudah dimuat kurang dari kebutuhan langkah berikutnya,
+// satu halaman lagi diambil dari GET /api/products/best-selling-catalog.
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import Link from 'next/link'
 import type { CatalogCardProduct } from '@/types/product'
 import ProductCard from '@/components/product/ProductCard'
-
-const PAGE_SIZE = 10
+import {
+  HOME_CATALOG_PAGE_SIZE,
+  HOME_CATALOG_STEP_DESKTOP,
+  HOME_CATALOG_STEP_MOBILE,
+} from '@/lib/home-catalog'
 
 export default function BestSellingProducts({
   initialProducts = [],
@@ -21,55 +29,58 @@ export default function BestSellingProducts({
   initialProducts?: CatalogCardProduct[]
   initialHasMore?: boolean
 }) {
-  // State awal dari data server (halaman 0). page mulai dari 1 karena 0 sudah ter-render server.
   const [products, setProducts] = useState<CatalogCardProduct[]>(initialProducts)
-  // Bila server mengirim halaman 0 (initialProducts terisi) → mulai fetch dari page 1.
-  // Bila kosong (fallback, mis. server gagal) → mulai dari page 0 agar halaman pertama tak terlewat.
+  // Halaman API berikutnya. 0 sudah di-render server; bila server gagal (kosong) mulai dari 0.
   const [page, setPage] = useState(initialProducts.length > 0 ? 1 : 0)
   const [hasMore, setHasMore] = useState(initialHasMore)
-  const [isLoading, setIsLoading] = useState(false) // sedang fetch?
+  const [steps, setSteps] = useState(1) // berapa kali "langkah" sudah dibuka
+  const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState(false)
 
-  const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const loadingRef = useRef(false) // guard sinkron: cegah dua fetch bersamaan
+  const loadingRef = useRef(false) // guard sinkron: cegah dua fetch bersamaan (klik ganda)
 
-  // Ambil satu halaman berikutnya lalu APPEND (bukan replace)
-  const loadMore = useCallback(async () => {
-    if (loadingRef.current || !hasMore) return
+  // === Ambil satu halaman berikutnya lalu APPEND. true bila berhasil. ===
+  const fetchNextPage = useCallback(async (): Promise<boolean> => {
+    if (loadingRef.current) return false
     loadingRef.current = true
     setIsLoading(true)
     setError(false)
     try {
-      const res = await fetch(`/api/products/best-selling-catalog?page=${page}&pageSize=${PAGE_SIZE}`)
+      const res = await fetch(
+        `/api/products/best-selling-catalog?page=${page}&pageSize=${HOME_CATALOG_PAGE_SIZE}`,
+      )
       if (!res.ok) throw new Error('fetch failed')
       const data = (await res.json()) as { products: CatalogCardProduct[]; hasMore: boolean }
       setProducts((prev) => [...prev, ...data.products])
       setHasMore(data.hasMore)
       setPage((p) => p + 1)
+      return true
     } catch {
       setError(true)
+      return false
     } finally {
       setIsLoading(false)
       loadingRef.current = false
     }
-  }, [page, hasMore])
+  }, [page])
 
-  // Halaman pertama (page 0) sudah di-render server via initialProducts → tak perlu fetch saat mount.
-  // Halaman berikutnya diambil oleh IntersectionObserver di bawah.
+  // === Tombol "Tampilkan Lebih Banyak" ===
+  const showMore = async () => {
+    const nextSteps = steps + 1
+    // Satu halaman API (20) = satu langkah desktop ≥ satu langkah mobile, jadi cukup satu fetch.
+    if (hasMore && products.length < nextSteps * HOME_CATALOG_STEP_DESKTOP) {
+      const ok = await fetchNextPage()
+      if (!ok) return
+    }
+    setSteps(nextSteps)
+  }
 
-  // IntersectionObserver: fetch berikutnya saat sentinel mendekati viewport
-  useEffect(() => {
-    const el = sentinelRef.current
-    if (!el || !hasMore) return
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) loadMore()
-      },
-      { rootMargin: '200px' }, // mulai memuat sebelum benar-benar terlihat
-    )
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [loadMore, hasMore])
+  const visibleMobile = steps * HOME_CATALOG_STEP_MOBILE
+  const visibleDesktop = steps * HOME_CATALOG_STEP_DESKTOP
+  // Tombol dihitung per ukuran layar: di mobile bisa masih ada kartu tersembunyi walau di desktop
+  // semua kartu yang dimuat sudah tampil.
+  const moreOnMobile = hasMore || products.length > visibleMobile
+  const moreOnDesktop = hasMore || products.length > visibleDesktop
 
   const showInitialSkeleton = isLoading && products.length === 0
   const showEmpty = !isLoading && !error && products.length === 0 && !hasMore
@@ -83,14 +94,14 @@ export default function BestSellingProducts({
 
         {/* === Grid produk === */}
         <ul className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 xl:grid-cols-5">
-          {products.map((product) => (
-            <li key={product.id}>
+          {products.slice(0, visibleDesktop).map((product, i) => (
+            // Kartu di luar jatah mobile hanya tampil di xl+ (5 kolom).
+            <li key={product.id} className={i >= visibleMobile ? 'hidden xl:block' : undefined}>
               <ProductCard product={product} />
             </li>
           ))}
-          {/* Skeleton saat fetch (baik load awal maupun halaman berikutnya) */}
-          {isLoading &&
-            Array.from({ length: showInitialSkeleton ? PAGE_SIZE : 5 }).map((_, i) => (
+          {showInitialSkeleton &&
+            Array.from({ length: HOME_CATALOG_STEP_MOBILE }).map((_, i) => (
               <li key={`skeleton-${i}`}>
                 <SkeletonCard />
               </li>
@@ -98,34 +109,33 @@ export default function BestSellingProducts({
         </ul>
 
         {/* === Kondisi kosong === */}
-        {showEmpty && (
-          <p className="py-16 text-center text-sm text-zinc-400">Belum ada produk.</p>
-        )}
+        {showEmpty && <p className="py-16 text-center text-sm text-zinc-400">Belum ada produk.</p>}
 
-        {/* === Error + retry === */}
-        {error && (
-          <div className="py-8 text-center">
-            <p className="text-sm text-zinc-500">Gagal memuat produk.</p>
+        {/* === Error === */}
+        {error && <p className="pt-6 text-center text-sm text-zinc-500">Gagal memuat produk. Coba lagi.</p>}
+
+        {/* === Tampilkan lebih banyak ===
+            Juga jadi cadangan bila server gagal mengirim halaman pertama (kartu kosong, hasMore
+            masih true): klik memuat halaman 0 dari client. */}
+        {(moreOnMobile || moreOnDesktop || error) && (
+          <div
+            className={`pt-6 text-center ${moreOnMobile || error ? '' : 'max-xl:hidden'} ${
+              moreOnDesktop || error ? '' : 'xl:hidden'
+            }`}
+          >
             <button
               type="button"
-              onClick={loadMore}
-              className="mt-2 rounded-lg border border-brand-primary px-4 py-2 text-sm font-semibold text-brand-primary transition hover:bg-brand-surface"
+              onClick={showMore}
+              disabled={isLoading}
+              className="rounded-xl border border-brand-primary bg-white px-6 py-2.5 text-sm font-semibold text-brand-primary transition hover:bg-brand-surface disabled:opacity-60"
             >
-              Coba lagi
+              {isLoading ? 'Memuat…' : 'Tampilkan Lebih Banyak'}
             </button>
           </div>
         )}
 
-        {/* === Sentinel infinite scroll (hanya saat masih ada & tak error) === */}
-        {hasMore && !error && <div ref={sentinelRef} aria-hidden className="h-1 w-full" />}
-
-        {/* === Pesan akhir === */}
-        {!hasMore && products.length > 0 && (
-          <p className="py-6 text-center text-sm text-zinc-400">Semua produk sudah ditampilkan</p>
-        )}
-
         {/* === Tombol lihat semua produk === */}
-        <div className="pb-2">
+        <div className="pb-2 pt-6">
           <Link
             href="/products"
             className="flex w-full items-center justify-center rounded-xl bg-brand-primary px-6 py-3 text-base font-bold text-white shadow-sm transition hover:brightness-90 active:scale-[0.99]"
@@ -138,7 +148,7 @@ export default function BestSellingProducts({
   )
 }
 
-// Kartu skeleton (placeholder) saat produk sedang dimuat
+// Kartu skeleton (placeholder) saat halaman pertama dimuat di client
 function SkeletonCard() {
   return (
     <div className="animate-pulse overflow-hidden rounded-xl border border-zinc-100 bg-white">

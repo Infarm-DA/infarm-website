@@ -106,6 +106,17 @@
     Enter tanpa hasil, atau diam 1,5 dtk setelah saran tiba. Kata yang sama tak dilaporkan dua kali selama
     komponen hidup. Payload: `search_term`, `results_count` (0 = dicari tapi tak ada), item hasil.
 
+## Beranda — Katalog Terlaris (tombol, bukan infinite scroll)
+
+- **`BestSellingProducts`** dibatasi per langkah: **16 kartu di layar < xl** (mobile 2 kolom = 8 baris) dan
+  **20 kartu di xl+** (5 kolom = 4 baris); tombol **Tampilkan Lebih Banyak** membuka satu langkah lagi.
+  Angkanya di `src/lib/home-catalog.ts`, dipakai server (halaman pertama ISR) dan client sekaligus.
+- Halaman pertama (20 produk) di-render server; tiap klik mengambil satu halaman 20 lagi dari
+  `/api/products/best-selling-catalog` bila yang dimuat belum cukup. Pembatasan per layar memakai kelas CSS
+  (`hidden xl:block`), bukan JS media query, supaya HTML server = client (tak ada kedip/hidrasi beda).
+- Alasan (2 Des 2026): infinite scroll membuat beranda tak pernah berujung — footer & tombol
+  "Lihat Semua Produk" tak terjangkau, dan tiap guliran mengunduh foto (egress Supabase).
+
 ## Halaman Katalog `/products` — Filter Lengkap
 
 - **`ProductCatalog`** (client) merakit filter + grid; `products/page.tsx` hanya membungkus dengan `<Suspense>`

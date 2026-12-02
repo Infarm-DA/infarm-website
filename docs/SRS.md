@@ -108,7 +108,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 
 | ID | Kebutuhan | Status |
 |---|---|---|
-| KAT-01 | Beranda menampilkan hero, keunggulan, kategori, banner mitra, dan katalog terlaris | ✅ |
+| KAT-01 | Beranda menampilkan hero, keunggulan, kategori, banner mitra, dan katalog terlaris (16 kartu di mobile / 20 di desktop, sisanya lewat tombol Tampilkan Lebih Banyak) | ✅ |
 | KAT-02 | Katalog `/products` hanya memuat produk OMS yang boleh tampil; filter kategori (banyak pilihan) dan rentang harga; urutan terbaru, harga terendah, harga tertinggi | ✅ |
 | KAT-03 | Katalog menampilkan 20 kartu per "Muat lebih banyak" | ✅ |
 | KAT-04 | Pencarian dengan saran di header, maksimal 8 hasil | ✅ |
