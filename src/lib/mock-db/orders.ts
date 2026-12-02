@@ -34,6 +34,7 @@ export {
   getOrdersByPhone,
   getRecentOrders,
   markOrderDelivered,
+  markPickupFailed,
   readCancelledWithPendingPayment,
   readDeliveredCheckCandidates,
   readExpiredPendingInvoices,

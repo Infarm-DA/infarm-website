@@ -12,7 +12,7 @@
 
 import { AlertTriangle, Check, PackageSearch } from 'lucide-react'
 import type { TrackingEvent, TrackingFailureReason } from '@/lib/mengantar-tracking'
-import { mapCourierEvent } from '@/lib/tracking'
+import { isPickupFailedText, mapCourierEvent } from '@/lib/tracking'
 import { courierTrackingUrl } from '@/lib/courier-tracking-url'
 import CourierTrackingLink from '@/components/track/CourierTrackingLink'
 
@@ -86,13 +86,23 @@ export default function TrackingDetail({
             // ditampilkan kecil di bawahnya — bila pemetaan meleset atau kurir memakai istilah baru,
             // pembeli masih membaca kabar aslinya, bukan tebakan kita.
             const mapped = mapCourierEvent(event.label)
+            // Penjemputan gagal bukan kemajuan — centang hijau membuatnya terbaca seperti kabar baik.
+            const gagal = isPickupFailedText(event.label)
             return (
               <li key={`${event.timestamp}-${event.label}-${i}`} className="flex gap-3">
                 {/* Kolom penanda: bulatan centang + garis vertikal ke peristiwa berikutnya.
                     Garis disembunyikan pada baris terakhir supaya tak menggantung di bawah. */}
                 <div className="flex flex-col items-center">
-                  <span className="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-brand-primary text-white">
-                    <Check className="h-3 w-3" strokeWidth={3} />
+                  <span
+                    className={`flex h-5 w-5 flex-none items-center justify-center rounded-full text-white ${
+                      gagal ? 'bg-amber-500' : 'bg-brand-primary'
+                    }`}
+                  >
+                    {gagal ? (
+                      <AlertTriangle className="h-3 w-3" strokeWidth={3} />
+                    ) : (
+                      <Check className="h-3 w-3" strokeWidth={3} />
+                    )}
                   </span>
                   {!isLast && <span className="w-0.5 flex-1 bg-zinc-200" aria-hidden />}
                 </div>

@@ -68,10 +68,15 @@ export async function readOrderIssues(nowMs: number = Date.now()): Promise<Order
   // lonceng OMS tak boleh kosong hanya karena satu migration belum dijalankan.
   //   stock_restore_pending → migration 20261111120000 (alarm stok gagal kembali)
   //   pickup_date           → migration 20261009120000 (alarm jadwal jemput)
+  //   pickup_failed_at      → migration 20261202120000 (alarm gagal pickup)
   let { data, error } = await baca(
-    `${ISSUE_COLUMNS}, pickup_date, stock_restore_pending`,
+    `${ISSUE_COLUMNS}, pickup_date, stock_restore_pending, pickup_failed_at`,
     ORDER_ISSUE_CANDIDATE_FILTER,
   )
+  if (kolomHilang(error)) {
+    console.error('[order-issues] kolom pickup_failed_at belum di-migrate — alarm gagal pickup nonaktif')
+    ;({ data, error } = await baca(`${ISSUE_COLUMNS}, pickup_date, stock_restore_pending`, ORDER_ISSUE_CANDIDATE_FILTER))
+  }
   if (kolomHilang(error)) {
     console.error('[order-issues] kolom stock_restore_pending belum di-migrate — alarm stok gagal kembali nonaktif')
     ;({ data, error } = await baca(`${ISSUE_COLUMNS}, pickup_date`, ORDER_ISSUE_CANDIDATE_FILTER_LEGACY))
@@ -101,7 +106,9 @@ export async function readOrderIssues(nowMs: number = Date.now()): Promise<Order
       customer: row.nama_customer?.trim() || 'Pembeli',
       total: row.jumlah_total ?? 0,
       since:
-        kind === 'jadwal_jemput_terlewat' && row.pickup_date
+        kind === 'gagal_pickup' && row.pickup_failed_at
+          ? row.pickup_failed_at
+          : kind === 'jadwal_jemput_terlewat' && row.pickup_date
           ? row.pickup_date
           : kind === 'diproses_terlalu_lama' && row.shipment_booked_at
             ? row.shipment_booked_at

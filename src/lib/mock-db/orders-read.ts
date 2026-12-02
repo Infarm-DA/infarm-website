@@ -501,6 +501,35 @@ export async function markOrderDelivered(
   return Boolean(data)
 }
 
+// Mencatat bahwa kurir melaporkan paket GAGAL DIJEMPUT (sumber notifikasi "Gagal pickup" di OMS).
+// Hanya mengisi bila masih kosong, dan hanya untuk pesanan yang masih Diproses — kabar gagal yang
+// terlambat datang untuk paket yang sudah dijemput tak boleh membunyikan alarm.
+// true = baru saja ditandai. Kolom belum di-migrate (20261202120000) → dilewati dengan peringatan.
+export async function markPickupFailed(
+  orderId: string,
+  failedAtIso = new Date().toISOString(),
+): Promise<boolean> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ pickup_failed_at: failedAtIso })
+    .eq('nomor_invoice', orderId)
+    .eq('order_status', STATUS_TO_DB['Diproses'])
+    .is('pickup_failed_at', null)
+    .select('id')
+    .maybeSingle()
+
+  if (error) {
+    if (error.code === '42703' || error.code === 'PGRST204') {
+      console.warn('[orders] kolom pickup_failed_at belum di-migrate — notifikasi gagal pickup dilewati')
+    } else {
+      console.error(`[orders] gagal menandai ${orderId} gagal pickup:`, error.message)
+    }
+    return false
+  }
+  return Boolean(data)
+}
+
 // Invoice pesanan yang pembayarannya SUDAH LEWAT TENGGAT dan tak akan pernah masuk.
 //
 // Dipakai penyapu kedaluwarsa (/api/cron/expire-orders). Mengembalikan nomor invoice saja, bukan

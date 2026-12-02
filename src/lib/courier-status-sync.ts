@@ -11,9 +11,9 @@
 
 import 'server-only'
 
-import { markOrderDelivered, updateOrderStatus } from '@/lib/mock-db/orders'
+import { markOrderDelivered, markPickupFailed, updateOrderStatus } from '@/lib/mock-db/orders'
 import type { TrackingSyncCandidate } from '@/lib/mock-db/orders'
-import { isDeliveredByCourier, planStatusAdvance } from '@/lib/tracking'
+import { hasPickupFailure, isDeliveredByCourier, planStatusAdvance } from '@/lib/tracking'
 import type { OrderFulfillmentStatus } from '@/types/order'
 
 export type CourierStatusOutcome =
@@ -37,9 +37,20 @@ export async function applyCourierLabels(
   // `path.length === 0`) tetap mendapat tanggal terimanya.
   const delivered = isDeliveredByCourier(labels) ? await markOrderDelivered(candidate.orderId) : false
 
-  // Jalur & pagarnya (hanya maju, satu langkah per transisi, tak pernah sampai 'Selesai') ada di
-  // planStatusAdvance.
+  // Penjemputan gagal → orders.pickup_failed_at → notifikasi "Gagal pickup" di lonceng OMS (tim
+  // sales tak membuka dashboard Mengantar). Hanya selagi Diproses; begitu kurir memindai paket,
+  // status naik ke Dikirim di bawah dan notifikasinya hilang sendiri.
+  // Riwayat yang SEKALIGUS memuat kabar dijemput (gagal pagi, dijemput sore) tak ditandai: path di
+  // bawah langsung menaikkannya ke Dikirim, jadi tak ada yang perlu ditindak.
   const path = planStatusAdvance(candidate.status, labels)
+  if (candidate.status === 'Diproses' && path.length === 0 && hasPickupFailure(labels)) {
+    if (await markPickupFailed(candidate.orderId)) {
+      console.warn(`${log} ${candidate.orderId}: kurir melaporkan penjemputan gagal`)
+    }
+  }
+
+  // Jalur & pagarnya (hanya maju, satu langkah per transisi, tak pernah sampai 'Selesai') ada di
+  // planStatusAdvance (dihitung di atas).
   if (path.length === 0) return { status: 'unchanged', delivered }
 
   let current = candidate.status
