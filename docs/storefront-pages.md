@@ -28,12 +28,19 @@
   + judul. Tanpa search/keranjang/akun.
   **Jangan menambah navigasi keluar baru di header ini**; logo tidak dibungkus `<Link>` agar user
   tak tercampak dari alur pembayaran karena menyenggolnya.
-- **Pembagian tugas navigasi header (jangan dicampur lagi)**: `MenuDrawer` = **navigasi katalog**
-  (beranda/produk/keranjang + kategori); `ProfileIconLink` = **layanan pesanan** (→ `/pesanan-saya`).
-  Section "Pesanan" DIHAPUS dari drawer agar tak tumpang tindih dengan ikon akun.
-- **`MenuDrawer`** (`components/ui/`, client) = tombol hamburger + panel geser dari kiri. Dua section:
-  Navigasi (Beranda / Semua Produk / Keranjang) dan Kategori Produk (dari `PRODUCT_CATEGORIES` —
-  satu sumber dengan `CategoryGrid` & filter katalog).
+- **Pembagian tugas navigasi header**: `MenuDrawer` = **navigasi katalog** (beranda/produk/keranjang
+  + kategori) plus **pintasan** layanan pesanan di bagian bawah; `ProfileIconLink` = pintu utama
+  layanan pesanan (→ `/pesanan-saya`). Pintasan di drawer dikembalikan 2 Des 2026 atas saran tim
+  Sales, tapi hanya dua tautan ke tab `/pesanan-saya` — bukan halaman/aksi tersendiri.
+- **`MenuDrawer`** (`components/ui/`, client) = tombol hamburger + panel geser dari kiri. Section:
+  Navigasi (Beranda / Semua Produk / Keranjang), Kategori Produk (dari `PRODUCT_CATEGORIES` —
+  satu sumber dengan `CategoryGrid` & filter katalog), dan **Pesanan Saya** yang menempel di bawah:
+  "Lacak Pesanan" (`?tab=aktif`, badge merah = pesanan aktif, cookie `infarm_active_orders` yang
+  sama dengan ikon akun) dan "Ulas Pesanan" (`?tab=selesai`, badge merah = siap diulas, cookie
+  `infarm_review_pending`). Ada yang siap diulas → titik merah di tombol hamburger. Angka disegarkan
+  `refreshOrderBadges()` (`lib/guest-order-badges.ts`) saat AppBar dimuat — satu panggilan
+  `track-by-email`, paling sering 30 menit sekali, hanya bila ada cookie `infarm_email` — dan
+  setiap `OrdersView` memuat daftar.
   Tutup lewat backdrop, tombol ×, `Escape`, atau klik tautan (`onClick` di `<nav>`, BUKAN efek
   `pathname` — lint `react-hooks/set-state-in-effect` melarangnya). Scroll body dikunci saat terbuka;
   panel `inert` saat tertutup.

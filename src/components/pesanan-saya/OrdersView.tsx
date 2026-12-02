@@ -22,6 +22,7 @@ import Link from 'next/link'
 import { Search, Star } from 'lucide-react'
 import { getGuestEmail } from '@/lib/guest-email'
 import { setActiveOrderCount } from '@/lib/guest-phone'
+import { setReviewPendingCount } from '@/lib/guest-order-badges'
 import { isValidEmail, normalizeEmail } from '@/lib/email'
 import { needsReview, splitBuyerOrders } from '@/lib/buyer-orders'
 import type { PublicTrackOrder } from '@/types/public-order'
@@ -95,11 +96,14 @@ export default function OrdersView({ initialTab }: { initialTab?: OrderTab }) {
     tabChoice ?? (activeOrders.length > 0 || finishedOrders.length === 0 ? 'aktif' : 'selesai')
   const shownOrders = tab === 'aktif' ? activeOrders : finishedOrders
 
-  // Badge pesanan aktif di header ikut akurat — hanya untuk email milik device ini (cookie),
-  // bukan email lain yang diketik manual.
+  // Badge pesanan aktif (header + sidebar) dan siap diulas (sidebar) ikut akurat — hanya untuk
+  // email milik device ini (cookie), bukan email lain yang diketik manual. perluDiulas ikut
+  // berubah setiap ulasan terkirim, jadi badge sidebar turun tanpa reload.
   useEffect(() => {
-    if (recognized && orders !== null) setActiveOrderCount(activeOrders.length)
-  }, [recognized, orders, activeOrders.length])
+    if (!recognized || orders === null) return
+    setActiveOrderCount(activeOrders.length)
+    setReviewPendingCount(perluDiulas)
+  }, [recognized, orders, activeOrders.length, perluDiulas])
 
   // Toast hilang sendiri
   useEffect(() => {

@@ -2,8 +2,9 @@
 
 // src/components/ui/MenuDrawer.tsx
 // Tombol hamburger di AppBar + panel navigasi geser dari kiri (drawer).
-// Isi: navigasi utama + daftar kategori produk. MURNI navigasi katalog — layanan pesanan
-// (lacak/batalkan/review) pindah ke dropdown ikon akun (ProfileIconLink) agar tak tumpang tindih.
+// Isi: navigasi utama + daftar kategori produk, dan di bagian bawah pintasan layanan pesanan
+// (Lacak Pesanan & Ulas Pesanan) ber-badge angka seperti ikon akun di header (ProfileIconLink).
+// Titik merah di tombol hamburger = ada pesanan yang siap diulas, supaya terlihat tanpa membuka menu.
 // Client component karena butuh state buka/tutup, tombol Escape, dan kunci scroll body.
 //
 // PENTING — panel & backdrop WAJIB di-portal ke <body>: AppBar memakai `backdrop-blur-md`, dan
@@ -15,9 +16,15 @@ import Link from 'next/link'
 import { createPortal } from 'react-dom'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { House, LayoutGrid, ShoppingCart, X, ChevronRight } from 'lucide-react'
+import { House, LayoutGrid, ShoppingCart, X, ChevronRight, Truck, Star } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
+import { ACTIVE_ORDERS_EVENT, getActiveOrderCount } from '@/lib/guest-phone'
+import {
+  REVIEW_PENDING_EVENT,
+  getReviewPendingCount,
+  refreshOrderBadges,
+} from '@/lib/guest-order-badges'
 
 // Satu tautan di drawer
 type DrawerLink = {
@@ -43,6 +50,17 @@ export default function MenuDrawer() {
   // agar snapshot server = false dan klien = true tanpa mismatch hidrasi.
   const isClient = useSyncExternalStore(subscribeNoop, () => true, () => false)
 
+  // Angka badge dari cookie estimasi (server snapshot 0 → tak ada mismatch hidrasi). Ikut berubah
+  // seketika saat checkout sukses, /pesanan-saya memuat daftar, atau ulasan terkirim.
+  const activeCount = useSyncExternalStore(subscribeOrderBadges, getActiveOrderCount, () => 0)
+  const reviewCount = useSyncExternalStore(subscribeOrderBadges, getReviewPendingCount, () => 0)
+
+  // Segarkan dari server sekali saat AppBar dimuat (dibatasi 30 menit di dalam fungsinya), supaya
+  // pesanan yang baru sampai langsung memunculkan badge "siap diulas".
+  useEffect(() => {
+    void refreshOrderBadges()
+  }, [])
+
   // Escape untuk menutup + kunci scroll body selama drawer terbuka
   useEffect(() => {
     if (!open) return
@@ -65,13 +83,16 @@ export default function MenuDrawer() {
     <>
       <button
         type="button"
-        aria-label="Buka menu"
+        aria-label={reviewCount > 0 ? `Buka menu, ${reviewCount} pesanan siap diulas` : 'Buka menu'}
         aria-expanded={open}
         aria-controls="menu-drawer"
         onClick={() => setOpen(true)}
-        className="rounded-md p-1 transition active:scale-95"
+        className="relative rounded-md p-1 transition active:scale-95"
       >
         <HamburgerIcon />
+        {reviewCount > 0 && (
+          <span aria-hidden className="absolute right-0 top-0 h-2.5 w-2.5 rounded-full bg-red-500 ring-2 ring-brand-header" />
+        )}
       </button>
 
       {isClient &&
@@ -136,6 +157,26 @@ export default function MenuDrawer() {
                   ))}
                 </DrawerSection>
               </nav>
+
+              {/* Pintasan layanan pesanan — menempel di bawah, di luar area scroll kategori. Keduanya
+                  membuka /pesanan-saya di tab yang sesuai; tanpa penanda aktif karena tab dibaca dari
+                  query (alasan sama dengan kategori di atas). */}
+              <div className="shrink-0 border-t border-zinc-200 px-3 py-3" onClick={() => setOpen(false)}>
+                <DrawerSection title="Pesanan Saya">
+                  <DrawerItem
+                    item={{ icon: Truck, label: 'Lacak Pesanan', href: '/pesanan-saya?tab=aktif' }}
+                    active={false}
+                    badge={activeCount}
+                    badgeLabel="pesanan aktif"
+                  />
+                  <DrawerItem
+                    item={{ icon: Star, label: 'Ulas Pesanan', href: '/pesanan-saya?tab=selesai' }}
+                    active={false}
+                    badge={reviewCount}
+                    badgeLabel="pesanan siap diulas"
+                  />
+                </DrawerSection>
+              </div>
             </aside>
           </>,
           document.body,
@@ -150,6 +191,16 @@ function subscribeNoop() {
   return () => {}
 }
 
+// Langganan perubahan cookie badge: pesanan aktif (guest-phone) & siap diulas (guest-order-badges).
+function subscribeOrderBadges(onChange: () => void) {
+  window.addEventListener(ACTIVE_ORDERS_EVENT, onChange)
+  window.addEventListener(REVIEW_PENDING_EVENT, onChange)
+  return () => {
+    window.removeEventListener(ACTIVE_ORDERS_EVENT, onChange)
+    window.removeEventListener(REVIEW_PENDING_EVENT, onChange)
+  }
+}
+
 // Kelompok tautan dengan judul kecil
 function DrawerSection({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -162,13 +213,25 @@ function DrawerSection({ title, children }: { title: string; children: React.Rea
   )
 }
 
-// Satu baris tautan berikon; halaman yang sedang dibuka ditandai hijau
-function DrawerItem({ item, active }: { item: DrawerLink; active: boolean }) {
+// Satu baris tautan berikon; halaman yang sedang dibuka ditandai hijau. `badge` > 0 menampilkan
+// angka merah dengan gaya yang sama dengan badge ikon akun & keranjang di header.
+function DrawerItem({
+  item,
+  active,
+  badge = 0,
+  badgeLabel,
+}: {
+  item: DrawerLink
+  active: boolean
+  badge?: number
+  badgeLabel?: string
+}) {
   return (
     <li>
       <Link
         href={item.href}
         aria-current={active ? 'page' : undefined}
+        aria-label={badge > 0 && badgeLabel ? `${item.label}, ${badge} ${badgeLabel}` : undefined}
         className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition active:scale-[0.99] ${
           active
             ? 'bg-brand-light/40 font-bold text-brand-primary'
@@ -177,6 +240,11 @@ function DrawerItem({ item, active }: { item: DrawerLink; active: boolean }) {
       >
         <item.icon className="h-5 w-5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{item.label}</span>
+        {badge > 0 && (
+          <span className="flex h-4 min-w-[1rem] shrink-0 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white">
+            {badge > 99 ? '99+' : badge}
+          </span>
+        )}
       </Link>
     </li>
   )
