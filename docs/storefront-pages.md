@@ -114,6 +114,8 @@
 - Halaman pertama (20 produk) di-render server; tiap klik mengambil satu halaman 20 lagi dari
   `/api/products/best-selling-catalog` bila yang dimuat belum cukup. Pembatasan per layar memakai kelas CSS
   (`hidden xl:block`), bukan JS media query, supaya HTML server = client (tak ada kedip/hidrasi beda).
+- Tombol "Lihat Semua Produk" di bawahnya DIHAPUS (2 Des 2026, pemilik): dua tombol bersebelahan
+  membingungkan; katalog lengkap tetap lewat menu & header.
 - Alasan (2 Des 2026): infinite scroll membuat beranda tak pernah berujung — footer & tombol
   "Lihat Semua Produk" tak terjangkau, dan tiap guliran mengunduh foto (egress Supabase).
 

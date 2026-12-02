@@ -13,7 +13,6 @@
 // satu halaman lagi diambil dari GET /api/products/best-selling-catalog.
 
 import { useCallback, useRef, useState } from 'react'
-import Link from 'next/link'
 import type { CatalogCardProduct } from '@/types/product'
 import ProductCard from '@/components/product/ProductCard'
 import {
@@ -133,16 +132,8 @@ export default function BestSellingProducts({
             </button>
           </div>
         )}
-
-        {/* === Tombol lihat semua produk === */}
-        <div className="pb-2 pt-6">
-          <Link
-            href="/products"
-            className="flex w-full items-center justify-center rounded-xl bg-brand-primary px-6 py-3 text-base font-bold text-white shadow-sm transition hover:brightness-90 active:scale-[0.99]"
-          >
-            Lihat Semua Produk
-          </Link>
-        </div>
+        {/* Tombol "Lihat Semua Produk" dihapus 2 Des 2026 (keputusan pemilik): berdampingan dengan
+            "Tampilkan Lebih Banyak" membingungkan. Katalog lengkap tetap lewat menu & header. */}
       </div>
     </section>
   )
