@@ -114,11 +114,12 @@ export default function BestSellingProducts({
         {error && <p className="pt-6 text-center text-sm text-zinc-500">Gagal memuat produk. Coba lagi.</p>}
 
         {/* === Tampilkan lebih banyak ===
+            Gaya = tombol hijau penuh bekas "Lihat Semua Produk" (permintaan pemilik 2 Des 2026).
             Juga jadi cadangan bila server gagal mengirim halaman pertama (kartu kosong, hasMore
             masih true): klik memuat halaman 0 dari client. */}
         {(moreOnMobile || moreOnDesktop || error) && (
           <div
-            className={`pt-6 text-center ${moreOnMobile || error ? '' : 'max-xl:hidden'} ${
+            className={`pb-2 pt-6 ${moreOnMobile || error ? '' : 'max-xl:hidden'} ${
               moreOnDesktop || error ? '' : 'xl:hidden'
             }`}
           >
@@ -126,7 +127,7 @@ export default function BestSellingProducts({
               type="button"
               onClick={showMore}
               disabled={isLoading}
-              className="rounded-xl border border-brand-primary bg-white px-6 py-2.5 text-sm font-semibold text-brand-primary transition hover:bg-brand-surface disabled:opacity-60"
+              className="flex w-full items-center justify-center rounded-xl bg-brand-primary px-6 py-3 text-base font-bold text-white shadow-sm transition hover:brightness-90 active:scale-[0.99] disabled:opacity-60"
             >
               {isLoading ? 'Memuat…' : 'Tampilkan Lebih Banyak'}
             </button>
