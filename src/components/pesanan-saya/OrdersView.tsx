@@ -35,7 +35,18 @@ import ReviewSheet from '@/components/pesanan-saya/ReviewSheet'
 // tetap membedakannya).
 export type OrderTab = 'aktif' | 'selesai'
 
-export default function OrdersView({ initialTab }: { initialTab?: OrderTab }) {
+// 'semua' = halaman Pesanan Saya biasa (tab Aktif/Selesai). 'ulas' = dibuka dari menu "Ulas Pesanan"
+// di sidebar: HANYA pesanan yang siap diulas, tanpa tab, supaya pembeli langsung melihat produk yang
+// bisa diulas tanpa menyisir seluruh pesanannya (saran tim Sales 2 Des 2026).
+export type OrdersViewMode = 'semua' | 'ulas'
+
+export default function OrdersView({
+  initialTab,
+  mode = 'semua',
+}: {
+  initialTab?: OrderTab
+  mode?: OrdersViewMode
+}) {
   const [email, setEmail] = useState('')
   const [honeypot, setHoneypot] = useState('')
   const [orders, setOrders] = useState<PublicTrackOrder[] | null>(null) // null = belum cari
@@ -89,7 +100,8 @@ export default function OrdersView({ initialTab }: { initialTab?: OrderTab }) {
     () => splitBuyerOrders(orders ?? []),
     [orders],
   )
-  const perluDiulas = useMemo(() => finishedOrders.filter(needsReview).length, [finishedOrders])
+  const reviewOrders = useMemo(() => finishedOrders.filter(needsReview), [finishedOrders])
+  const perluDiulas = reviewOrders.length
 
   // Tab awal: Aktif bila ada yang berjalan; kalau semuanya final, langsung Selesai.
   const tab: OrderTab =
@@ -168,10 +180,13 @@ export default function OrdersView({ initialTab }: { initialTab?: OrderTab }) {
         </div>
       ) : (
         <div className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
-          <h1 className="text-xl font-bold text-gray-900">Lacak dengan Email</h1>
+          <h1 className="text-xl font-bold text-gray-900">
+            {mode === 'ulas' ? 'Ulas Pesanan' : 'Lacak dengan Email'}
+          </h1>
           <p className="mt-2 text-sm text-gray-500">
-            Masukkan email yang Anda gunakan saat checkout untuk melihat, membatalkan, atau
-            mengulas pesanan Anda.
+            {mode === 'ulas'
+              ? 'Masukkan email yang Anda gunakan saat checkout untuk melihat produk yang bisa Anda ulas.'
+              : 'Masukkan email yang Anda gunakan saat checkout untuk melihat, membatalkan, atau mengulas pesanan Anda.'}
           </p>
 
           <form onSubmit={handleSubmit} className="mt-5 space-y-3">
@@ -222,6 +237,35 @@ export default function OrdersView({ initialTab }: { initialTab?: OrderTab }) {
                 yang ada di bukti checkout.
               </p>
             </div>
+          ) : mode === 'ulas' ? (
+            // Mode ulas: hanya pesanan yang boleh diulas dan masih punya produk belum diulas.
+            // Pesanan yang semua produknya selesai diulas otomatis hilang dari daftar ini.
+            <>
+              <p className="flex items-center gap-1.5 px-1 text-sm text-gray-500">
+                <Star className="h-4 w-4 fill-brand-accent text-brand-accent" />
+                {perluDiulas > 0
+                  ? `${perluDiulas} pesanan menunggu ulasan Anda`
+                  : 'Tidak ada pesanan yang menunggu ulasan'}
+              </p>
+              {perluDiulas === 0 ? (
+                <div className="rounded-2xl border border-gray-100 bg-white px-4 py-8 text-center shadow-sm">
+                  <p className="text-sm text-gray-500">Semua pesanan Anda sudah diulas, atau belum ada yang sampai.</p>
+                  <p className="mt-2 text-xs text-gray-400">
+                    Ulasan bisa diberikan setelah paket diterima.
+                  </p>
+                </div>
+              ) : (
+                reviewOrders.map((o) => (
+                  <OrderCard key={o.orderId} order={o} onReview={setReviewTarget} />
+                ))
+              )}
+              <Link
+                href="/pesanan-saya"
+                className="block px-1 pt-1 text-center text-sm font-semibold text-brand-primary underline transition hover:no-underline"
+              >
+                Lihat semua pesanan
+              </Link>
+            </>
           ) : (
             <>
               <p className="px-1 text-sm text-gray-500">{orders.length} pesanan ditemukan untuk email ini</p>

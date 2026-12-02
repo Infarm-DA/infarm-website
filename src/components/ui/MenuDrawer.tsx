@@ -170,7 +170,7 @@ export default function MenuDrawer() {
                     badgeLabel="pesanan aktif"
                   />
                   <DrawerItem
-                    item={{ icon: Star, label: 'Ulas Pesanan', href: '/pesanan-saya?tab=selesai' }}
+                    item={{ icon: Star, label: 'Ulas Pesanan', href: '/pesanan-saya?tab=ulas' }}
                     active={false}
                     badge={reviewCount}
                     badgeLabel="pesanan siap diulas"

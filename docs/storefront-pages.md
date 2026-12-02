@@ -36,7 +36,7 @@
   Navigasi (Beranda / Semua Produk / Keranjang), Kategori Produk (dari `PRODUCT_CATEGORIES` —
   satu sumber dengan `CategoryGrid` & filter katalog), dan **Pesanan Saya** yang menempel di bawah:
   "Lacak Pesanan" (`?tab=aktif`, badge merah = pesanan aktif, cookie `infarm_active_orders` yang
-  sama dengan ikon akun) dan "Ulas Pesanan" (`?tab=selesai`, badge merah = siap diulas, cookie
+  sama dengan ikon akun) dan "Ulas Pesanan" (`?tab=ulas` = hanya pesanan siap diulas, tanpa tab; badge merah = jumlahnya, cookie
   `infarm_review_pending`). Ada yang siap diulas → titik merah di tombol hamburger. Angka disegarkan
   `refreshOrderBadges()` (`lib/guest-order-badges.ts`) saat AppBar dimuat — satu panggilan
   `track-by-email`, paling sering 30 menit sekali, hanya bila ada cookie `infarm_email` — dan
