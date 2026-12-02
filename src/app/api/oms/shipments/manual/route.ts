@@ -34,7 +34,7 @@ export async function POST(request: Request) {
 
   const invoice = normalizeInvoiceId(body.invoice)
   if (!invoice) {
-    return NextResponse.json({ error: 'Sertakan `invoice` yang berbentuk nomor invoice.' }, { status: 400 })
+    return NextResponse.json({ error: 'Sertakan `invoice` yang berbentuk no. pesanan (INV-…).' }, { status: 400 })
   }
 
   const isian = validateManualShipment(body)

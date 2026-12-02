@@ -170,7 +170,7 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
         gagal.push({
           judul: `Tagihan ${midtrans ? 'Midtrans' : 'Xendit'} MASIH BISA DIBAYAR`,
           penjelasan: midtrans
-            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari nomor invoice (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
+            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari No. Pesanan / Order ID (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
             : 'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
           detail: `${tagihan.reason ?? 'unknown'}${tagihan.detail ? `: ${tagihan.detail}` : ''}`,
         })

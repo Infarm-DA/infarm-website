@@ -65,7 +65,7 @@ export async function POST(request: Request) {
   }
   const invoices = daftar.map(normalizeInvoiceId)
   if (invoices.some((i) => i === null)) {
-    return NextResponse.json({ error: 'Ada nomor invoice yang tidak valid.' }, { status: 400 })
+    return NextResponse.json({ error: 'Ada no. pesanan yang tidak valid.' }, { status: 400 })
   }
 
   const actor = await getAdminIdentity()

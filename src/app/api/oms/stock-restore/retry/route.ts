@@ -30,7 +30,7 @@ export async function POST(request: Request) {
 
   const invoice = normalizeInvoiceId(body.invoice)
   if (!invoice) {
-    return NextResponse.json({ error: 'Nomor invoice tidak valid.' }, { status: 400 })
+    return NextResponse.json({ error: 'No. pesanan tidak valid.' }, { status: 400 })
   }
 
   const hasil = await retryStockRestore(invoice)

@@ -348,7 +348,7 @@ export default async function DashboardPage({
               <table className="w-full text-left text-sm">
                 <thead className="text-xs font-semibold uppercase tracking-wide text-gray-400">
                   <tr>
-                    <th className="px-6 py-3">No. Invoice</th>
+                    <th className="px-6 py-3">No. Pesanan</th>
                     <th className="px-6 py-3">Pelanggan</th>
                     <th className="px-6 py-3">Total</th>
                     <th className="px-6 py-3">Pembayaran</th>
