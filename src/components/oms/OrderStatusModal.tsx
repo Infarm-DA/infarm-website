@@ -13,6 +13,7 @@ import { nextStatuses, isFinalStatus } from '@/lib/order-status-machine'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
 import { PROMOTION_TYPE_LABELS, type PromotionType } from '@/types/promotion'
+import DeliveryProofSection from '@/components/oms/DeliveryProofSection'
 
 type OrderStatusModalProps = {
   order: Order
@@ -325,6 +326,12 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
               )}
             </ul>
           </div>
+
+          {/* === Bukti pengiriman (foto/video kurir, khusus admin) === */}
+          <DeliveryProofSection
+            invoice={order.orderId.replace(/^#/, '')}
+            delivered={Boolean(order.deliveredAt) || order.status === 'Selesai'}
+          />
 
           {/* === Status pesanan === */}
           <div className="mt-5">

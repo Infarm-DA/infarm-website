@@ -51,7 +51,8 @@ const securityHeaders = [
       "object-src 'none'",
       // Supabase Storage (foto produk) + data: untuk pratinjau gambar sebelum diunggah.
       // www.facebook.com: Meta Pixel mengirim event sebagai beacon gambar ke /tr (juga <noscript>).
-      "img-src 'self' data: blob: https://*.supabase.co https://www.facebook.com",
+      // *.jntexpress.id: foto bukti pengiriman J&T di modal Detail Pesanan OMS (jmsfile.jntexpress.id).
+      "img-src 'self' data: blob: https://*.supabase.co https://www.facebook.com https://*.jntexpress.id",
       "font-src 'self' data:",
       // 'unsafe-inline' & 'unsafe-eval': lihat alasan di atas (hidrasi Next + Turbopack dev).
       // connect.facebook.net: fbevents.js milik Meta Pixel (MetaPixelGate).
