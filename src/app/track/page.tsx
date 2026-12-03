@@ -168,7 +168,10 @@ async function TrackResult({ order }: { order: Order }) {
           yang sedang saya lacak"), kanan: status pengiriman & tujuan. Di mobile grid runtuh jadi
           satu kolom dan urutannya mengikuti urutan DOM: pesanan → produk → status → riwayat →
           kurir → alamat. `items-start` supaya kolom yang lebih pendek tak ikut meregang. */}
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+      {/* grid-cols-1 = minmax(0, 1fr): tanpa itu kolom tunggal di mobile ikut selebar isi
+          terlebarnya (min-content), dan satu teks tanpa spasi bisa mendorong seluruh halaman
+          melewati layar — terjadi 3 Des 2026 pada alamat tersamar. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
         {/* === Kolom kiri === */}
         <div className="space-y-4">
           {/* 1 — Nomor pesanan + tanggal + badge status */}
@@ -287,7 +290,8 @@ async function TrackResult({ order }: { order: Order }) {
           Alamat Pengiriman
         </h2>
         <p className="text-sm font-semibold text-gray-900">{maskName(order.customerName)}</p>
-        <p className="mt-1 text-sm leading-relaxed text-gray-600">{formatAddress(order)}</p>
+        {/* break-words: teks panjang tanpa spasi (alamat, nama kurir) dipatah, tak melebarkan halaman */}
+        <p className="mt-1 break-words text-sm leading-relaxed text-gray-600">{formatAddress(order)}</p>
         {order.customerPhone && (
           <p className="mt-2 flex items-center gap-1.5 text-sm text-gray-600">
             <Phone className="h-3.5 w-3.5 text-gray-400" />
