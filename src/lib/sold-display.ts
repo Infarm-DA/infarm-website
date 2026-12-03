@@ -16,18 +16,30 @@ export type TerjualChannelLain = {
 }
 
 // Gabungkan angka website (per product id) dengan angka channel lain (per SKU).
-// `products` = pemetaan id ↔ SKU; SKU yang tak dikenal diabaikan.
+// `products` = pemetaan id ↔ SKU produk; `variants` = pemetaan SKU varian → produk induk.
+// SKU varian DIJUMLAHKAN ke produk induknya (keputusan pemilik 2026-12-03: satu kartu = satu angka,
+// mis. Polybag INF-150 + INF-225 + INF-400 → kartu Polybag). SKU yang tak dikenal diabaikan.
+// Tiap SKU dihitung sekali saja, walau (tak semestinya) muncul sebagai SKU produk sekaligus varian.
 export function mergeSoldCounts(
   website: Record<string, number>,
   data: TerjualChannelLain,
   products: { id: string; sku?: string }[],
+  variants: { productId: string; sku: string }[] = [],
 ): Record<string, number> {
   if (data.tampilkan !== true) return website
   const hasil: Record<string, number> = { ...website }
-  for (const p of products) {
-    const n = p.sku ? data.terjual[p.sku] : undefined
-    if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) continue
-    hasil[p.id] = (hasil[p.id] ?? 0) + Math.floor(n)
+  const terpakai = new Set<string>()
+  const tambah = (productId: string, sku: string | undefined) => {
+    if (!sku || terpakai.has(sku)) return
+    const n = data.terjual[sku]
+    if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return
+    terpakai.add(sku)
+    hasil[productId] = (hasil[productId] ?? 0) + Math.floor(n)
   }
+  for (const p of products) tambah(p.id, p.sku)
+  // Hanya varian dari produk yang dikenal: produk induk yang tak ada di daftar (mis. diarsipkan
+  // dan disaring pemanggil) tak boleh muncul lewat SKU variannya.
+  const dikenal = new Set(products.map((p) => p.id))
+  for (const v of variants) if (dikenal.has(v.productId)) tambah(v.productId, v.sku)
   return hasil
 }

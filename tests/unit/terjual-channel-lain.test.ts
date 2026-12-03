@@ -36,6 +36,25 @@ describe('mergeSoldCounts', () => {
     mergeSoldCounts(w, data(true), products)
     expect(w).toEqual({ 'id-a': 1 })
   })
+
+  it('SKU varian dijumlahkan ke produk induk (satu kartu = satu angka)', () => {
+    const d: TerjualChannelLain = {
+      tampilkan: true,
+      diperbarui: '2026-12-03',
+      terjual: { B: 5, 'B-150': 10, 'B-225': 20, 'Z-1': 99 },
+    }
+    const variants = [
+      { productId: 'id-b', sku: 'B-150' },
+      { productId: 'id-b', sku: 'B-225' },
+      { productId: 'id-tak-dikenal', sku: 'Z-1' }, // induk tak ada di daftar → diabaikan
+    ]
+    expect(mergeSoldCounts({ 'id-b': 1 }, d, products, variants)).toEqual({ 'id-b': 36 })
+  })
+
+  it('SKU yang tercantum sebagai produk sekaligus varian dihitung sekali', () => {
+    const d: TerjualChannelLain = { tampilkan: true, diperbarui: null, terjual: { A: 7 } }
+    expect(mergeSoldCounts({}, d, products, [{ productId: 'id-a', sku: 'A' }])).toEqual({ 'id-a': 7 })
+  })
 })
 
 describe('file data di repo', () => {

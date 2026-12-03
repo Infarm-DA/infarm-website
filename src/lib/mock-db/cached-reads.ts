@@ -24,7 +24,7 @@ import { readProducts, getProductById } from './products'
 import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct } from './reviews'
 import { readActiveCombosPublic } from './combos'
 import { getSalesCountByProduct } from './orders'
-import { getVariantsByIds, getVariantsByProduct } from './variants'
+import { getVariantsByIds, getVariantsByProduct, readVariantSkus } from './variants'
 import { getMinOrderAmount } from './settings'
 import { mergeSoldCounts, type TerjualChannelLain } from '@/lib/sold-display'
 import terjualChannelLain from '@/data/terjual-channel-lain.json'
@@ -74,9 +74,19 @@ export const getCachedSalesCountByProduct = unstable_cache(
 export async function getCachedDisplaySoldCounts(): Promise<Record<string, number>> {
   const data = terjualChannelLain as TerjualChannelLain
   if (data.tampilkan !== true) return getCachedSalesCountByProduct()
-  const [website, products] = await Promise.all([getCachedSalesCountByProduct(), getCachedProducts()])
-  return mergeSoldCounts(website, data, products)
+  const [website, products, variants] = await Promise.all([
+    getCachedSalesCountByProduct(),
+    getCachedProducts(),
+    getCachedVariantSkus(),
+  ])
+  return mergeSoldCounts(website, data, products, variants)
 }
+
+// Pasangan (produk induk, SKU varian) untuk menjumlahkan angka channel lain per SKU varian.
+const getCachedVariantSkus = unstable_cache(readVariantSkus, ['storefront-variant-skus'], {
+  revalidate: REVALIDATE,
+  tags: ['variants'],
+})
 
 // Minimum total belanja (store_settings). Jarang berubah tapi dibaca di tiap kunjungan
 // keranjang/checkout → cache + tag 'settings' (di-invalidasi saat admin menyimpan pengaturan).

@@ -12,6 +12,10 @@ yang sama di channel lain (marketplace, toko mitra). Ditambahkan 2026-10-22 atas
 
 - `tampilkan: true` → toko menampilkan website + angka di `terjual`; `false` → website saja.
 - `terjual` = **total** unit per SKU (bukan tambahan). SKU yang tak ada di produk diabaikan.
+- **SKU varian boleh dipakai** (mis. Polybag `INF-150`, `INF-225`, `INF-400`): angkanya
+  **dijumlahkan ke produk induknya**, jadi kartu Polybag menampilkan satu angka gabungan (keputusan
+  pemilik 2026-12-03). Tim sales tak perlu menjumlahkan sendiri. Jangan menulis angka yang sama di
+  SKU induk DAN di SKU varian — keduanya akan ikut terjumlah.
 - Yang terpengaruh HANYA angka tampilan (`getCachedDisplaySoldCounts`, `lib/sold-display.ts`).
   Urutan Katalog Terlaris, dashboard OMS, laporan, dan kolom terjual di OMS Produk tetap website saja.
 - Berlaku setelah perubahan file di-commit, di-merge, dan di-deploy (±2–3 menit setelah merge).
