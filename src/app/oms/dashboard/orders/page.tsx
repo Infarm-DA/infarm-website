@@ -893,7 +893,7 @@ function OrdersContent() {
                       className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
                     />
                   </th>
-                  <th className="px-3 py-3">No. Invoice</th>
+                  <th className="px-3 py-3">No. Pesanan</th>
                   <th className="px-3 py-3">Customer</th>
                   <th className="px-3 py-3">Total</th>
                   <th className="px-3 py-3">Logistik</th>
@@ -942,7 +942,7 @@ function OrdersContent() {
                           className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
                         />
                       </td>
-                      {/* No. Invoice */}
+                      {/* No. Pesanan */}
                       <td className="px-3 py-3 font-semibold text-emerald-700">
                         {formatInvoice(order.orderId)}
                       </td>

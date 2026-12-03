@@ -21,6 +21,7 @@ import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { readTrackingSyncCandidateByTracking } from '@/lib/mock-db/orders'
 import { applyCourierLabels } from '@/lib/courier-status-sync'
+import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
 import {
   WEBHOOK_MAX_BODY_BYTES,
   isCourierCancellation,
@@ -33,6 +34,9 @@ import {
 export const runtime = 'nodejs'
 
 const LOG = '[mengantar-webhook]'
+
+// Status webhook yang memicu pembacaan riwayat pelacakan (deteksi penjemputan gagal).
+const PERLU_BACA_RIWAYAT = /pending\s*pick\s*-?\s*up|pick\s*-?\s*up\s*fail/i
 
 export async function POST(request: Request) {
   // Secret dibaca di sini, bukan lewat requireServerSecret: di dev fungsi itu mengganti nilai kosong
@@ -93,7 +97,18 @@ export async function POST(request: Request) {
   // OMS (COURIER_STATUS_MAP lewat applyCourierLabels): DELIVERED → tanggal terima + 'Dikirim',
   // PICKED UP / ON DELIVERY → 'Dikirim', sisanya (PENDING PICKUP, UNDELIVERED, RTS, …) tak
   // menggerakkan status. 'Selesai' tak pernah ditulis otomatis.
-  const outcome = await applyCourierLabels(candidate, [statusCategory], LOG)
+  //
+  // PENDING PICKUP pada pesanan yang masih Diproses bisa berarti PENJEMPUTAN GAGAL: Mengantar tak
+  // mengirim status khusus untuk itu — kabar "Pesanan gagal di-pick up" hanya ada di riwayat
+  // pelacakan (SPX 1 Des 2026: gagal 13.03, webhook PENDING PICKUP 13.19). Jadi riwayatnya dibaca
+  // (GET, gratis, tanpa efek samping) dan ikut dinilai, supaya OMS langsung menandai gagal pickup.
+  // Gagal membaca riwayat tak menggagalkan webhook — sinkron halaman Pesanan OMS jaring pengamannya.
+  const labels = [statusCategory]
+  if (candidate.status === 'Diproses' && PERLU_BACA_RIWAYAT.test(statusCategory)) {
+    const detail = await fetchTrackingDetail(trackingNumber, { fresh: true })
+    labels.push(...trackingLabelsOf(detail))
+  }
+  const outcome = await applyCourierLabels(candidate, labels, LOG)
 
   if (outcome.status === 'advanced' || outcome.delivered) {
     // Halaman lacak pembeli dirender server; buang cache-nya hanya bila memang ada yang berubah.

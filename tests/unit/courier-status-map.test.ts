@@ -4,7 +4,7 @@
 // Termasuk seluruh status_category webhook Mengantar yang disebut dokumentasi.
 
 import { describe, expect, it } from 'vitest'
-import { isDeliveredByCourier, mapCourierEvent, planStatusAdvance } from '@/lib/tracking'
+import { hasPickupFailure, isDeliveredByCourier, mapCourierEvent, planStatusAdvance } from '@/lib/tracking'
 
 describe('status_category webhook Mengantar', () => {
   it('DELIVERED = diterima', () => {
@@ -48,5 +48,34 @@ describe('status_category webhook Mengantar', () => {
   it('tak pernah menaikkan ke Selesai, dan tak menyentuh pesanan Dibatalkan', () => {
     expect(planStatusAdvance('Dikirim', ['DELIVERED'])).toEqual([])
     expect(planStatusAdvance('Dibatalkan', ['DELIVERED'])).toEqual([])
+  })
+})
+
+describe('penjemputan gagal', () => {
+  const SPX = 'Pesanan gagal di-pick up . Segera jadwalkan ulang pick up pesanan.'
+
+  it('teks asli SPX dan variannya terdeteksi', () => {
+    for (const s of [SPX, 'Penundaan Penjemputan', 'PICKUP FAILED', 'Paket gagal dijemput kurir', 'Failed to pick up']) {
+      expect(hasPickupFailure([s]), s).toBe(true)
+    }
+    expect(mapCourierEvent(SPX)).toEqual({ step: 1, label: 'Penjemputan gagal' })
+  })
+
+  it('kabar normal tidak terdeteksi gagal', () => {
+    for (const s of [
+      'Pengirim telah mengatur pengiriman. Menunggu pesanan diserahkan ke pihak jasa kirim.',
+      'Pesanan dikirim dari lokasi transit Kenjeran First Mile Hub.',
+      'Pesanan tiba di lokasi transit Kenjeran First Mile Hub.',
+      'PENDING PICKUP',
+      'PICKED UP',
+      'Manifes',
+    ]) {
+      expect(hasPickupFailure([s]), s).toBe(false)
+    }
+  })
+
+  it('gagal pickup tidak menggerakkan status maupun tanggal terima', () => {
+    expect(planStatusAdvance('Diproses', [SPX])).toEqual([])
+    expect(isDeliveredByCourier([SPX])).toBe(false)
   })
 })

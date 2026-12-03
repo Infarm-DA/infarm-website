@@ -43,7 +43,7 @@ const REFUND_LABEL: Record<RefundStatus, string> = {
 }
 
 const MATCH_LABEL: Record<OmsSearchResult['matchedBy'], string> = {
-  invoice: 'cocok: invoice',
+  invoice: 'cocok: no. pesanan',
   resi: 'cocok: resi',
   phone: 'cocok: nomor HP',
   name: 'cocok: nama',

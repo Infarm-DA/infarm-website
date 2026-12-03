@@ -93,7 +93,7 @@ export async function POST(request: Request) {
   const orderId = normalizeInvoiceId(body.orderId)
   const dryRun = body.dryRun === true
   if (!orderId) {
-    return NextResponse.json({ error: 'orderId wajib ada dan berbentuk nomor invoice.' }, { status: 400 })
+    return NextResponse.json({ error: 'orderId wajib ada dan berbentuk no. pesanan (INV-…).' }, { status: 400 })
   }
 
   const order = await getOrderByOrderId(orderId)

@@ -325,11 +325,17 @@ function normalizeEvent(raw: unknown): TrackingEvent | null {
 //
 // TIDAK menyentuh DB — pemanggil yang menyediakan `awb` dari `orders.no_tracking`, supaya modul ini
 // tetap bisa diuji tanpa Supabase.
-export async function fetchTrackingDetail(awb: string): Promise<TrackingResult> {
+//
+// `fresh` melewati cache baca (hasilnya tetap disimpan): webhook Mengantar memakainya karena ia
+// datang TEPAT SAAT riwayat berubah — salinan 10 menit lalu justru belum memuat kabar barunya.
+export async function fetchTrackingDetail(
+  awb: string,
+  opts: { fresh?: boolean } = {},
+): Promise<TrackingResult> {
   const trimmed = awb.trim()
   if (!trimmed) return { ok: false, reason: 'no-awb', detail: 'nomor resi kosong' }
 
-  const cached = readCache(trimmed)
+  const cached = opts.fresh ? null : readCache(trimmed)
   if (cached) return cached
 
   const key = process.env.MENGANTAR_API_KEY

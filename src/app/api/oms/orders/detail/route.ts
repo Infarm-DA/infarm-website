@@ -23,7 +23,7 @@ export async function GET(request: NextRequest) {
 
   const invoice = normalizeInvoiceId(request.nextUrl.searchParams.get('invoice'))
   if (!invoice) {
-    return NextResponse.json({ error: 'Nomor invoice tidak valid.' }, { status: 400 })
+    return NextResponse.json({ error: 'No. pesanan tidak valid.' }, { status: 400 })
   }
 
   const order = await getOrderByOrderId(invoice)

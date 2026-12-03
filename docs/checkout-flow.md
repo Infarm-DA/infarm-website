@@ -752,6 +752,12 @@ tetap jalan sebagai jaring pengaman karena pengiriman webhook best effort.
 - **⚠️ Scan hub J&T "Paket Telah Diterima Oleh DC_SUKOLILO"** juga memuat "diterima". Penerima
   berkode garis bawah (DC_…, SUB_GATEWAY, TH_…) = gudang sortir → tahap Dikirim, bukan diterima
   (`SCAN_HUB_DITERIMA` di `lib/tracking.ts`, ditemukan 1 Des 2026 pada INV-20261201-V8FPYS67).
+- **Penjemputan gagal tak punya status webhook sendiri.** SPX 1 Des 2026: riwayat pelacakan memuat
+  "Pesanan gagal di-pick up . Segera jadwalkan ulang pick up pesanan." pukul 13.03, tapi webhook
+  yang datang 13.19 hanya `PENDING PICKUP`. Karena itu `PENDING PICKUP` pada pesanan Diproses
+  membaca riwayat (`fetchTrackingDetail(awb, { fresh: true })`) lalu `applyCourierLabels` mengisi
+  `orders.pickup_failed_at` → notifikasi `gagal_pickup` di lonceng OMS (KRM-20). Pola kalimatnya
+  di `PENJEMPUTAN_GAGAL` (`lib/tracking.ts`); kalimat J&T belum pernah teramati.
 - **Jawaban**: semua kiriman SAH dijawab 200, termasuk yang diabaikan (resi bukan milik toko, status
   yang tak menggerakkan apa pun). Mengantar MENJEDA webhook setelah 20 gagal beruntun dalam 24 jam
   (aktifkan lagi di Pengaturan → Integrasi → Webhook), jadi galat hanya untuk salah konfigurasi

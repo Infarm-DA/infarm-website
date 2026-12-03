@@ -18,11 +18,19 @@ const INVOICE = 'INV-20261129-908DG26G'
 const readTrackingSyncCandidateByTracking = vi.fn()
 const markOrderDelivered = vi.fn(async () => true)
 const updateOrderStatus = vi.fn(async () => ({ orderId: INVOICE }))
+const markPickupFailed = vi.fn(async () => true)
 
 vi.mock('@/lib/mock-db/orders', () => ({
   readTrackingSyncCandidateByTracking,
   markOrderDelivered,
+  markPickupFailed,
   updateOrderStatus,
+}))
+type Riwayat = { ok: true; events: { timestamp: string; label: string }[] } | { ok: false }
+const fetchTrackingDetail = vi.fn(async (): Promise<Riwayat> => ({ ok: true, events: [] }))
+vi.mock('@/lib/mengantar-tracking', () => ({
+  fetchTrackingDetail,
+  trackingLabelsOf: (r: Riwayat) => (r.ok ? r.events.map((e) => e.label) : []),
 }))
 const revalidatePath = vi.fn()
 vi.mock('next/cache', () => ({ revalidatePath }))
@@ -159,5 +167,37 @@ describe('POST /api/webhooks/mengantar', () => {
     const { POST } = await import('@/app/api/webhooks/mengantar/route')
     const res = await POST(kiriman({}, { raw: 'x'.repeat(20 * 1024) }))
     expect(res.status).toBe(413)
+  })
+})
+
+describe('PENDING PICKUP → deteksi penjemputan gagal dari riwayat', () => {
+  it('riwayat memuat "gagal di-pick up" → pesanan ditandai gagal pickup, status tetap', async () => {
+    fetchTrackingDetail.mockResolvedValueOnce({
+      ok: true,
+      events: [
+        { timestamp: '1 Des 13.03', label: 'Pesanan gagal di-pick up . Segera jadwalkan ulang pick up pesanan.' },
+        { timestamp: '1 Des 09.29', label: 'Pengirim telah mengatur pengiriman. Menunggu pesanan diserahkan ke pihak jasa kirim.' },
+      ],
+    })
+    const { POST } = await import('@/app/api/webhooks/mengantar/route')
+    const res = await POST(kiriman(status('PENDING PICKUP')))
+    expect(res.status).toBe(200)
+    expect(fetchTrackingDetail).toHaveBeenCalledWith(AWB, { fresh: true })
+    expect(markPickupFailed).toHaveBeenCalledWith(INVOICE)
+    expect(updateOrderStatus).not.toHaveBeenCalled()
+  })
+
+  it('riwayat normal → tak ditandai; riwayat gagal dibaca tak menggagalkan webhook', async () => {
+    const { POST } = await import('@/app/api/webhooks/mengantar/route')
+    expect((await POST(kiriman(status('PENDING PICKUP')))).status).toBe(200)
+    fetchTrackingDetail.mockResolvedValueOnce({ ok: false })
+    expect((await POST(kiriman(status('PENDING PICKUP')))).status).toBe(200)
+    expect(markPickupFailed).not.toHaveBeenCalled()
+  })
+
+  it('status lain tak membaca riwayat', async () => {
+    const { POST } = await import('@/app/api/webhooks/mengantar/route')
+    await POST(kiriman(status('ON DELIVERY')))
+    expect(fetchTrackingDetail).not.toHaveBeenCalled()
   })
 })

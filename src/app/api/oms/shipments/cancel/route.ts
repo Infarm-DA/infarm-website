@@ -71,7 +71,7 @@ export async function POST(request: Request) {
     return NextResponse.json(
       {
         error:
-          'Sertakan `invoice` yang berbentuk nomor invoice, atau `probe: true` untuk uji tanpa menghapus.',
+          'Sertakan `invoice` yang berbentuk no. pesanan (INV-…), atau `probe: true` untuk uji tanpa menghapus.',
       },
       { status: 400 },
     )

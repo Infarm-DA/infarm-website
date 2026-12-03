@@ -42,8 +42,18 @@ export function maskEmail(email: string): string {
 // Samarkan detail jalan/nomor rumah (teks bebas paling sensitif), pertahankan sedikit awalan+akhiran.
 // Region (kelurahan/kecamatan/kota/provinsi) TIDAK disamarkan agar user tetap bisa mengenali pesanannya.
 // Contoh: "Jl. Merpati No. 12 RT 03" → "Jl. M••••••••••03"
+//
+// SPASI DIPERTAHANKAN (3 Des 2026): versi lama mengganti seluruh tengah — termasuk spasi — dengan
+// bintang, sehingga alamat panjang menjadi SATU "kata" berisi puluhan bintang tanpa titik patah.
+// Di /track kata itu tak bisa dibungkus, melebarkan kolom grid melewati layar ponsel: seluruh
+// halaman terpotong di kanan dan Safari iPhone memperkecil tampilannya. Panjang & letak spasi
+// memang membocorkan bentuk alamat (jumlah kata), tapi isi tiap kata tetap tersamar.
 export function maskStreet(street: string): string {
   const s = street.trim()
   if (!s) return s
-  return maskMiddle(s, 5, 2)
+  const KEEP_START = 5
+  const KEEP_END = 2
+  if (s.length <= KEEP_START + KEEP_END) return maskMiddle(s, KEEP_START, KEEP_END)
+  const middle = s.slice(KEEP_START, s.length - KEEP_END).replace(/\S/g, '*')
+  return s.slice(0, KEEP_START) + middle + s.slice(s.length - KEEP_END)
 }

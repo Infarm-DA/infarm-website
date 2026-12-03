@@ -25,6 +25,7 @@
 export type OrderIssueKind =
   | 'penjemputan_belum_dihapus' // shipment_status CANCEL_FAILED — kurir tetap datang, saldo tertahan
   | 'booking_gagal' // shipment_status FAILED — sudah dibayar, kurir belum dibooking
+  | 'gagal_pickup' // kurir melaporkan penjemputan gagal, paket masih di gudang (pickup_failed_at)
   | 'lunas_tanpa_resi' // lunas, tak ada resi, tak ada tanda FAILED — webhook/booking macet diam-diam
   | 'tagihan_masih_hidup' // dibatalkan tapi tagihan Xendit gagal dimatikan — masih bisa dibayar
   | 'perlu_refund' // uang pembeli masih di kita
@@ -63,6 +64,7 @@ export type OrderIssueInput = {
   shipment_status?: string | null
   shipment_booked_at?: string | null
   pickup_date?: string | null // YYYY-MM-DD (WIB) — jadwal kurir datang; null untuk pesanan lama
+  pickup_failed_at?: string | null // kurir melaporkan penjemputan gagal (migration 20261202120000)
   refund_status?: string | null
   invoice_expire_error?: string | null
   invoice_expired_at?: string | null
@@ -100,6 +102,12 @@ export function classifyOrderIssue(row: OrderIssueInput, nowMs: number): OrderIs
   // 2. Sudah dibayar, booking kurir gagal dan tercatat. Pesanan tersangkut sampai dibooking ulang.
   //    Hanya untuk pesanan yang masih berjalan — yang sudah batal tak butuh kurir lagi.
   if (row.shipment_status === 'FAILED' && !dibatalkan) return 'booking_gagal'
+
+  // 2b. Kurir melaporkan penjemputan GAGAL dan paket masih di gudang (Diproses). Ditulis seketika
+  //     oleh webhook/sinkron (lib/courier-status-sync.ts), tak menunggu tanggal jemput lewat seperti
+  //     'jadwal_jemput_terlewat' — tim sales/gudang perlu tahu hari itu juga untuk menjadwal ulang.
+  //     Hilang sendiri begitu kurir memindai paket (status naik ke Dikirim) atau pesanan dibatalkan.
+  if (diproses && row.pickup_failed_at) return 'gagal_pickup'
 
   // 3. Sudah dibayar, tak ada resi, dan TIDAK ada tanda FAILED: booking tak pernah tercatat gagal
   //    karena memang tak pernah berjalan (webhook Xendit tak sampai) atau terputus di tengah.
@@ -205,6 +213,14 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
       'Sistem mencobanya lagi tiap pagi. Untuk sekarang, tekan "Coba kembalikan stok" di kolom Status; bila tetap gagal, cek Kelola Stok sebelum menambah stok manual.',
     href: '/oms/dashboard/orders?masalah=stok_gagal_kembali',
   },
+  gagal_pickup: {
+    kind: 'gagal_pickup',
+    label: 'Paket gagal dijemput kurir',
+    labelJamak: (n) => `${n} paket gagal dijemput kurir`,
+    tindakan:
+      'Pastikan paket sudah dikemas dan siap di gudang, lalu jadwalkan ulang penjemputan di dashboard Mengantar (Riwayat Pesanan → Pickup Assistance) atau hubungi CS Mengantar.',
+    href: '/oms/dashboard/orders?masalah=gagal_pickup',
+  },
   jadwal_jemput_terlewat: {
     kind: 'jadwal_jemput_terlewat',
     label: 'Paket tidak dijemput sesuai jadwal',
@@ -227,6 +243,7 @@ export const ORDER_ISSUE_ORDER: OrderIssueKind[] = [
   'penjemputan_belum_dihapus',
   'booking_gagal',
   'lunas_tanpa_resi',
+  'gagal_pickup',
   'tagihan_masih_hidup',
   'perlu_refund',
   'stok_gagal_kembali',

@@ -174,3 +174,20 @@ describe('classifyOrderIssue', () => {
     })
   })
 })
+
+describe('gagal_pickup (kurir melaporkan penjemputan gagal)', () => {
+  it('Diproses + pickup_failed_at → gagal_pickup, seketika tanpa menunggu tanggal jemput lewat', () => {
+    expect(classifyOrderIssue(pesanan({ pickup_failed_at: menitLalu(1) }), NOW)).toBe('gagal_pickup')
+  })
+
+  it('hilang sendiri begitu kurir memindai paket (Dikirim) atau pesanan dibatalkan', () => {
+    expect(classifyOrderIssue(pesanan({ order_status: 'SHIPPED', pickup_failed_at: menitLalu(60) }), NOW)).toBeNull()
+    expect(classifyOrderIssue(pesanan({ order_status: 'CANCELLED', pickup_failed_at: menitLalu(60) }), NOW)).toBeNull()
+  })
+
+  it('didahulukan dari jadwal jemput terlewat', () => {
+    expect(
+      classifyOrderIssue(pesanan({ pickup_date: '2026-09-20', pickup_failed_at: hariLalu(3) }), NOW),
+    ).toBe('gagal_pickup')
+  })
+})

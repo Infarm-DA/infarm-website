@@ -360,7 +360,7 @@ test.describe.serial('Pencarian cepat header OMS', () => {
     await expect(p.getByText('Diproses', { exact: true })).toBeVisible()
     await expect(p.getByText('Bayar: Lunas')).toBeVisible()
     await expect(p.getByText(pesananA.resi!)).toBeVisible()
-    await expect(p.getByText('cocok: invoice')).toBeVisible()
+    await expect(p.getByText('cocok: no. pesanan')).toBeVisible()
 
     await p.getByRole('button', { name: 'Detail & ubah status' }).click()
     const modal = page.getByRole('button', { name: 'Tutup', exact: true })

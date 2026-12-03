@@ -108,6 +108,8 @@ export type OrderRow = {
   delivered_at?: string | null
   // Tanggal lunas (migration 20261123130000) — optional, alasan sama.
   paid_at?: string | null
+  // Kurir melaporkan penjemputan gagal (migration 20261202120000) — optional, alasan sama.
+  pickup_failed_at?: string | null
   // Nomor invoice FAT (migration 20261129120000) — optional, alasan sama.
   nomor_invoice_fat?: string | null
   // Identitas pengiriman di sisi Mengantar (migration 20260909120000) — optional, alasan sama.

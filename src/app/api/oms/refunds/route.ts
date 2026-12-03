@@ -61,7 +61,7 @@ export async function PATCH(request: Request) {
 
   if (!orderId) {
     return NextResponse.json(
-      { error: 'orderId wajib ada dan berbentuk nomor invoice.' },
+      { error: 'orderId wajib ada dan berbentuk no. pesanan (INV-…).' },
       { status: 400 },
     )
   }

@@ -13,6 +13,7 @@ import { nextStatuses, isFinalStatus } from '@/lib/order-status-machine'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
 import { PROMOTION_TYPE_LABELS, type PromotionType } from '@/types/promotion'
+import DeliveryProofSection from '@/components/oms/DeliveryProofSection'
 
 type OrderStatusModalProps = {
   order: Order
@@ -169,7 +170,7 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
         gagal.push({
           judul: `Tagihan ${midtrans ? 'Midtrans' : 'Xendit'} MASIH BISA DIBAYAR`,
           penjelasan: midtrans
-            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari nomor invoice (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
+            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari No. Pesanan / Order ID (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
             : 'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
           detail: `${tagihan.reason ?? 'unknown'}${tagihan.detail ? `: ${tagihan.detail}` : ''}`,
         })
@@ -325,6 +326,12 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
               )}
             </ul>
           </div>
+
+          {/* === Bukti pengiriman (foto/video kurir, khusus admin) === */}
+          <DeliveryProofSection
+            invoice={order.orderId.replace(/^#/, '')}
+            delivered={Boolean(order.deliveredAt) || order.status === 'Selesai'}
+          />
 
           {/* === Status pesanan === */}
           <div className="mt-5">
