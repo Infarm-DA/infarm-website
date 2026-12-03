@@ -12,7 +12,17 @@ import { Plus, Pencil, Power, PowerOff, Trash2, Boxes, CheckCircle2 } from 'luci
 import OmsHeader from '@/components/oms/OmsHeader'
 import ComboPerformancePanel from '@/components/oms/ComboPerformancePanel'
 import { formatRupiah } from '@/lib/format'
-import { calcNormalPrice, primaryItem, type ProductCombo } from '@/types/combo'
+import { calcNormalPrice, comboPeriodStatus, primaryItem, type ProductCombo } from '@/types/combo'
+
+// Tanggal periode paket untuk dibaca manusia, menurut kalender WIB (mis. "23 Nov 2026").
+function formatTanggalWib(iso: string): string {
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Jakarta',
+  }).format(new Date(iso))
+}
 
 type StatusFilter = 'all' | 'active' | 'inactive'
 
@@ -81,6 +91,10 @@ export default function PaketComboPage() {
     window.setTimeout(() => setToast(null), 3000)
   }
 
+  // "Sekarang" untuk status periode, diambil sekali saat halaman dibuka (lazy initializer: tidak
+  // dipanggil ulang tiap render). Cukup untuk halaman daftar; muat ulang untuk status terbaru.
+  const [nowMs] = useState(() => Date.now())
+
   const filtered = useMemo(() => {
     if (filter === 'active') return combos.filter((c) => c.isActive)
     if (filter === 'inactive') return combos.filter((c) => !c.isActive)
@@ -117,11 +131,15 @@ export default function PaketComboPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: deleteTarget.id }),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        // 409 = paket sudah pernah terjual; pesannya menyarankan menonaktifkan.
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(data.error ?? 'Gagal menghapus combo.')
+      }
       setCombos((prev) => prev.filter((c) => c.id !== deleteTarget.id))
       showToast('Combo berhasil dihapus.')
-    } catch {
-      showToast('Gagal menghapus combo.')
+    } catch (e) {
+      showToast(e instanceof Error && e.message ? e.message : 'Gagal menghapus combo.')
     } finally {
       setDeleting(false)
       setDeleteTarget(null)
@@ -242,6 +260,7 @@ export default function PaketComboPage() {
                               Nonaktif
                             </span>
                           )}
+                          <ComboPeriodNote combo={combo} nowMs={nowMs} />
                         </td>
                         {/* Aksi ikon-saja: tiga tombol berlabel teks memakan lebar yang lebih
                             dibutuhkan kolom produk. Tiap tombol tetap punya aria-label (pembaca
@@ -356,4 +375,36 @@ function EmptyState({ hasAny }: { hasAny: boolean }) {
       )}
     </div>
   )
+}
+
+// Keterangan periode di bawah lencana Aktif/Nonaktif. Paket aktif yang Terjadwal/Berakhir TIDAK
+// tampil di toko — tanpa keterangan ini admin mengira paketnya rusak.
+function ComboPeriodNote({ combo, nowMs }: { combo: ProductCombo; nowMs: number }) {
+  if (!combo.startAt && !combo.endAt) return null
+  const status = comboPeriodStatus(combo, nowMs)
+  if (status === 'scheduled' && combo.startAt) {
+    return (
+      <span className="mt-1.5 block whitespace-nowrap text-[11px] leading-tight">
+        <span className="inline-flex rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
+          Terjadwal
+        </span>
+        <span className="mt-0.5 block text-gray-500">mulai {formatTanggalWib(combo.startAt)}</span>
+      </span>
+    )
+  }
+  if (status === 'ended' && combo.endAt) {
+    return (
+      <span className="mt-1.5 block whitespace-nowrap text-[11px] leading-tight">
+        <span className="inline-flex rounded-full bg-red-50 px-2 py-0.5 font-semibold text-red-600">
+          Berakhir
+        </span>
+        <span className="mt-0.5 block text-gray-500">{formatTanggalWib(combo.endAt)}</span>
+      </span>
+    )
+  }
+  return combo.endAt ? (
+    <span className="mt-1.5 block whitespace-nowrap text-[11px] text-gray-500">
+      s.d. {formatTanggalWib(combo.endAt)}
+    </span>
+  ) : null
 }

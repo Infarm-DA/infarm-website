@@ -3,6 +3,10 @@
 //   FASE 1 — pesanan hidup yang tenggat bayarnya lewat → tutup DAN kembalikan stoknya.
 //   FASE 2 — pesanan yang sudah dibatalkan tapi status BAYARNYA masih "Menunggu" → rapikan
 //            pembukuannya saja, tanpa menyentuh stok (stoknya sudah kembali saat dibatalkan).
+//   FASE 3 — pesanan batal yang sebagian stoknya GAGAL kembali (orders.stock_restore_pending,
+//            audit U4) → coba kembalikan lagi. Berhasil = alarm OMS-nya hilang sendiri.
+//   FASE 4 — pesanan Lunas yang belum punya nomor invoice FAT (SI.WEB.…) → beri nomor. Jaring
+//            pengaman bila pemberian nomor saat Lunas gagal (migration 20261129120000).
 //   GET (Authorization: Bearer $CRON_SECRET) → sapu, balas ringkasan.
 //   GET ?dryRun=1 → laporkan saja, tidak mengubah apa pun.
 //
@@ -19,19 +23,25 @@
 // pesanan sendiri — tidak bertanya ke Xendit, tidak menunggu dikabari siapa pun.
 //
 // ── Kenapa tetap tidak menggantikan webhook ──
-// Cron di Vercel plan Hobby hanya boleh 1×/hari, jadi pesanan bisa tertahan sampai ~24 jam lebih
-// lama daripada bila callback-nya tiba. Webhook tetap jalur cepat; penyapu adalah jaring pengaman
-// yang memastikan tak ada yang tertinggal selamanya.
+// Webhook tetap jalur cepat; penyapu adalah jaring pengaman yang memastikan tak ada yang tertinggal
+// selamanya. Sejak 13 Nov 2026 (audit U10, plan Pro) ia jalan TIAP JAM (vercel.json), bukan lagi
+// 1×/hari seperti batas plan Hobby dulu — stok pesanan yang tak dibayar kini kembali paling lambat
+// ±1 jam setelah tenggat (jendela bayar 24 jam + GRACE_MS), bukan sampai ~24 jam sesudahnya. Ketiga
+// fase aman diulang: masing-masing hanya memproses baris yang memenuhi syarat dan diklaim bersyarat.
 
 import { NextResponse } from 'next/server'
 import { timingSafeEqual } from 'node:crypto'
 import {
+  fillPendingFatInvoiceNumbers,
   getOrderByOrderId,
   readCancelledWithPendingPayment,
   readExpiredPendingInvoices,
-  updatePaymentStatus,
+  markCancelledPaymentFailed,
+  recordPaymentAfterCancel,
 } from '@/lib/mock-db/orders'
 import { expireOrder, revalidateAfterExpiry } from '@/lib/order-expiry'
+import { retryPendingStockRestores } from '@/lib/order-stock-return'
+import { readInvoicesWithPendingStock } from '@/lib/mock-db/stock-restore'
 import { SESSION_DURATION_SECONDS } from '@/lib/xendit/session'
 import { providerOfOrder } from '@/lib/payment-provider'
 import { reconcileBeforeExpire } from '@/lib/midtrans/reconcile'
@@ -56,8 +66,8 @@ const LOG = '[cron:expire-orders]'
 // Satu jam cukup lapang tanpa membuat stok tertahan lama.
 const GRACE_MS = 60 * 60 * 1000
 
-// Batas pesanan per jalannya. Menahan durasi fungsi tetap terduga; sisanya terbawa ke hari
-// berikutnya, dan karena urutannya terlama-dulu, yang paling lama tertahan selalu didahulukan.
+// Batas pesanan per jalannya. Menahan durasi fungsi tetap terduga; sisanya terbawa ke jalan
+// berikutnya (sejam lagi), dan karena urutannya terlama-dulu, yang paling lama tertahan didahulukan.
 const MAX_PER_RUN = 50
 
 // Satu pesanan bisa memicu beberapa penulisan (status, stok per gudang, riwayat mutasi), jadi
@@ -118,13 +128,35 @@ export async function GET(request: Request) {
       checked: invoices.length,
       wouldExpire: invoices,
       wouldMarkFailed: staleCancelled,
+      wouldRetryStock: await readInvoicesWithPendingStock(MAX_PER_RUN),
       cutoff: cutoffIso,
     })
   }
 
+  // FASE 3 lebih dulu dan TERPISAH dari dua fase lain: ia tak bergantung pada tenggat bayar, dan
+  // tetap harus berjalan pada pagi yang tak punya satu pun pesanan kedaluwarsa.
+  const stock = await retryPendingStockRestores(MAX_PER_RUN)
+  if (stock.productIds.length > 0) revalidateAfterExpiry(stock.productIds)
+  if (stock.restored.length > 0 || stock.stillFailing.length > 0) {
+    console.log(
+      `${LOG} stok tertunda: ${stock.restored.length} berhasil dikembalikan, ${stock.stillFailing.length} masih gagal`,
+    )
+  }
+  // FASE 4, juga terpisah: nomor FAT tak bergantung pada tenggat bayar. Tak pernah melempar.
+  const fatNumbered = await fillPendingFatInvoiceNumbers(MAX_PER_RUN)
+  if (fatNumbered.length > 0) console.log(`${LOG} nomor invoice FAT diisi untuk ${fatNumbered.length} pesanan`)
+
+  const stockSummary = { stockRestored: stock.restored, stockStillFailing: stock.stillFailing, fatNumbered }
+
   if (invoices.length === 0 && staleCancelled.length === 0) {
     console.log(`${LOG} tak ada yang perlu dibereskan (batas ${cutoffIso})`)
-    return NextResponse.json({ checked: 0, expired: [], markedFailed: [], cutoff: cutoffIso })
+    return NextResponse.json({
+      checked: 0,
+      expired: [],
+      markedFailed: [],
+      ...stockSummary,
+      cutoff: cutoffIso,
+    })
   }
 
   console.log(
@@ -155,7 +187,7 @@ export async function GET(request: Request) {
         // webhook — kunci "Lunas sekali" di dalamnya tetap menjaga dari booking ganda.
         console.warn(`${LOG} invoice=${invoice} SUDAH DIBAYAR di Midtrans tapi PENDING di DB — ditandai Lunas, bukan dibatalkan`)
         const tx = check.transaction
-        const res = await handlePaid(order, invoice, LOG, tx.transactionId, paymentMethodOf(tx))
+        const res = await handlePaid(order, invoice, LOG, tx.transactionId, paymentMethodOf(tx), tx.settlementTime)
         if (res.status >= 500) failed++
         else paidLate.push(invoice)
         continue
@@ -198,14 +230,25 @@ export async function GET(request: Request) {
     const order = await getOrderByOrderId(invoice)
     if (!order || order.paymentStatus !== 'Menunggu') continue
 
-    // Pesanan Midtrans yang dibatalkan bisa saja SUDAH dibayar (mis. dari tab Snap yang masih terbuka,
-    // atau notifikasinya hilang). Menandainya Gagal akan menghapus jejak uang yang nyata — jadi
-    // dilewati dan diteriakkan supaya admin me-refund-nya.
+    // Pesanan Midtrans yang dibatalkan bisa saja SUDAH dibayar (mis. DANA yang tak bisa ditutup, tab
+    // Snap yang masih terbuka, atau notifikasinya hilang). Menandainya Gagal akan menghapus jejak uang
+    // yang nyata — jadi pembayarannya dicatat dan pesanan masuk daftar Pengembalian Dana.
     if (providerOfOrder(order) === 'midtrans') {
       const check = await reconcileBeforeExpire(invoice, order.totalAmount, order.transactionId)
       if (check.action === 'paid') {
-        console.error(`${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — status bayar dibiarkan, perlu refund manual`)
-        skipped.push({ invoice, reason: 'PAID_BUT_CANCELLED' })
+        const tx = check.transaction
+        const recorded = await recordPaymentAfterCancel(invoice, {
+          ...(tx.transactionId ? { transactionId: tx.transactionId } : {}),
+          ...(paymentMethodOf(tx) ? { paymentMethod: paymentMethodOf(tx) } : {}),
+          // Waktu settlement dari Midtrans, bukan jam cron — cron bisa menemukannya berjam-jam kemudian.
+          ...(tx.settlementTime ? { paidAt: tx.settlementTime } : {}),
+        })
+        console.error(
+          `${LOG} invoice=${invoice} DIBATALKAN tapi SUDAH DIBAYAR di Midtrans — ` +
+            (recorded === 'error' ? 'gagal dicatat, dicoba lagi besok' : 'masuk daftar Pengembalian Dana'),
+        )
+        if (recorded === 'error') failed++
+        else skipped.push({ invoice, reason: 'PAID_BUT_CANCELLED' })
         continue
       }
       if (check.action === 'skip') {
@@ -214,10 +257,16 @@ export async function GET(request: Request) {
       }
     }
 
-    const saved = await updatePaymentStatus(invoice, 'Gagal')
-    if (!saved) {
+    // Bersyarat (Dibatalkan & masih Menunggu): pembayaran yang tercatat di sela pemeriksaan di atas
+    // dan penulisan ini tak boleh tertimpa Gagal.
+    const saved = await markCancelledPaymentFailed(invoice)
+    if (saved === 'error') {
       console.error(`${LOG} invoice=${invoice} gagal merapikan status bayar`)
       failed++
+      continue
+    }
+    if (saved === 'no-row') {
+      skipped.push({ invoice, reason: 'STATUS_CHANGED' })
       continue
     }
     markedFailed.push(invoice)
@@ -235,6 +284,7 @@ export async function GET(request: Request) {
     markedFailed,
     skipped,
     failed,
+    ...stockSummary,
     cutoff: cutoffIso,
     ranAt: new Date().toISOString(),
   })

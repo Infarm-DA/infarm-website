@@ -1,15 +1,17 @@
 // src/app/(store)/produk/[id]/page.tsx
 // Halaman Detail Produk dinamis. Header (AppBar) sudah disediakan oleh layout (store).
-// Merakit: slider foto, info utama, kombo hemat, deskripsi, "baru dilihat", ulasan, dan bilah aksi bawah.
+// Merakit: slider foto, info utama, isi paket (khusus produk paket), kombo hemat, deskripsi, "baru dilihat", ulasan, dan bilah aksi bawah.
 // Server Component — produk OMS dibaca dari Supabase; produk dummy lama dipakai sebagai fallback.
 
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
-// Halaman detail di-cache & revalidasi tiap 30 detik (ISR). Baca data lewat wrapper BER-CACHE
-// (cached-reads) agar query Supabase tak lagi memaksa halaman jadi dynamic. Update produk/ulasan/
-// combo/stok di OMS memicu revalidateTag(...) → cache langsung diperbarui tanpa tunggu 30 detik.
-export const revalidate = 30
+// Halaman detail di-cache (ISR) dengan cadangan 1 jam. Baca data lewat wrapper BER-CACHE
+// (cached-reads) agar query Supabase tak memaksa halaman jadi dynamic. Update produk/ulasan/
+// combo/varian/stok/pesanan memicu revalidateTag(...) → cache langsung diperbarui.
+// Masa ISR efektif = nilai terkecil di antara angka ini dan cache data yang dibaca halaman
+// (STOREFRONT_REVALIDATE di cached-reads.ts) — keduanya 1 jam sejak 29 Okt 2026.
+export const revalidate = 3600
 // Aktifkan ISR untuk route dinamis: tanpa ini Next 16 menandai [id] sebagai fully dynamic.
 // Return [] = tidak ada halaman di-prebuild saat build; tiap id di-render on-demand lalu
 // di-cache (ISR blocking) sesuai `revalidate`/`revalidateTag`.
@@ -26,13 +28,18 @@ import {
   getCachedRatingSummary,
   getCachedDisplaySoldCounts,
   getCachedVariantsByProduct,
+  getCachedVariantsByIds,
 } from '@/lib/mock-db/cached-reads'
+import { susunIsiPaket } from '@/lib/paket'
+import { absoluteUrl, metaDescription, productJsonLd, serializeJsonLd } from '@/lib/seo'
 import type { StoredProduct, ProductDetail, ProductReview } from '@/types/product'
 import { comboShowsOnProduct } from '@/types/combo'
 import ProductImageSlider from '@/components/product/ProductImageSlider'
+import { MAX_PRODUCT_IMAGES } from '@/lib/product-validation'
 import ProductInfo from '@/components/product/ProductInfo'
 import VariantSelector from '@/components/product/VariantSelector'
 import BundleOffer from '@/components/product/BundleOffer'
+import IsiPaket from '@/components/product/IsiPaket'
 import ProductDescription from '@/components/product/ProductDescription'
 import RecentlyViewed from '@/components/product/RecentlyViewed'
 import ProductReviews from '@/components/product/ProductReviews'
@@ -40,9 +47,10 @@ import StickyBuyBar from '@/components/product/StickyBuyBar'
 import CartToast from '@/components/product/CartToast'
 import TrackProductView from '@/components/product/TrackProductView'
 import ProductAnalytics from '@/components/product/ProductAnalytics'
+import { tampilDiToko } from '@/lib/khusus-paket'
 
 // Membangun ProductDetail dari produk Supabase (StoredProduct) + ulasan & rating real.
-// Galeri memakai kolom images (maks 9); fallback ke foto utama bila galeri kosong.
+// Galeri memakai kolom images (maks MAX_PRODUCT_IMAGES); fallback ke foto utama bila galeri kosong.
 function toProductDetail(
   p: StoredProduct,
   reviews: ProductReview[],
@@ -58,7 +66,7 @@ function toProductDetail(
     imageUrl: p.imageUrl,
     category: p.category,
     badge: p.badge,
-    images: p.images.length > 0 ? p.images.slice(0, 9) : [p.imageUrl],
+    images: p.images.length > 0 ? p.images.slice(0, MAX_PRODUCT_IMAGES) : [p.imageUrl],
     rating: summary.rating,
     reviewCount: summary.reviewCount,
     description: p.description?.trim() || 'Belum ada deskripsi untuk produk ini.',
@@ -75,11 +83,30 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { id } = await params
   const stored = await getCachedProductById(id)
-  const name = stored && !stored.archived ? stored.name : getProductDetail(id)?.name
+  const name = stored && tampilDiToko(stored) ? stored.name : getProductDetail(id)?.name
   if (!name) return { title: 'Produk — infarm.id' }
+  // Deskripsi asli produk (bukan kalimat seragam) supaya teks di bawah judul hasil Google berbeda
+  // per produk; canonical & og:image hanya untuk produk OMS — produk dummy lama tak perlu diindeks.
+  const live = stored && tampilDiToko(stored) ? stored : null
+  const description = metaDescription(name, live?.description)
+  const image = live ? (live.images[0] ?? live.imageUrl) : undefined
   return {
     title: `${name} — infarm.id`,
-    description: `Beli ${name} original di infarm.id.`,
+    description,
+    ...(live
+      ? {
+          alternates: { canonical: `/produk/${id}` },
+          openGraph: {
+            type: 'website',
+            title: name,
+            description,
+            url: `/produk/${id}`,
+            siteName: 'infarm',
+            locale: 'id_ID',
+            ...(image ? { images: [{ url: absoluteUrl(image) }] } : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -96,7 +123,7 @@ export default async function ProductDetailPage({
   // Fallback: produk dummy lama agar halaman contoh tetap bisa dibuka.
   const stored = await getCachedProductById(id)
   let product: ProductDetail | null
-  if (stored && !stored.archived) {
+  if (stored && tampilDiToko(stored)) {
     // Ambil ulasan tampil & rating agregat untuk produk ini
     const [reviews, summary] = await Promise.all([
       getCachedReviewsByProduct(stored.id),
@@ -112,11 +139,17 @@ export default async function ProductDetailPage({
   // ada stok. Cross-sell sengaja satu arah (lihat comboShowsOnProduct): paket "A + B" tayang di
   // halaman A saja, sehingga B bebas disandingkan produk lain di paket tersendiri.
   // Varian produk (opsional): kosong bila produk tak bervarian → tampil seperti biasa.
-  const [allCombos, allProducts, salesCounts, variants] = await Promise.all([
+  // Produk PAKET: isinya (dari applyEffectiveStock) dilengkapi nama/foto/harga. Produk isi diambil
+  // dari daftar produk yang memang sudah dibaca di bawah (termasuk yang diarsipkan); varian isi
+  // dibaca SEKALI untuk semua id varian. Produk biasa → tak ada query tambahan.
+  const paketItems = stored && tampilDiToko(stored) && stored.isPaket ? (stored.paketItems ?? []) : []
+  const paketVariantIds = paketItems.map((i) => i.variantId).filter((v): v is string => Boolean(v))
+  const [allCombos, allProducts, salesCounts, variants, paketVariants] = await Promise.all([
     getCachedCombos(),
     getCachedProducts(),
     getCachedDisplaySoldCounts(),
     getCachedVariantsByProduct(product.id),
+    getCachedVariantsByIds(paketVariantIds),
   ])
   const hasVariants = variants.length > 0
   const soldCount = salesCounts[product.id] ?? 0
@@ -126,6 +159,21 @@ export default async function ProductDetailPage({
     stockById[p.id] = p.stock
     imageById[p.id] = p.imageUrl
   }
+  const isiPaket =
+    paketItems.length === 0
+      ? []
+      : (() => {
+          const productById = new Map(allProducts.map((p) => [p.id, p]))
+          const variantById = new Map(paketVariants.map((v) => [v.id, v]))
+          return susunIsiPaket(
+            paketItems,
+            (pid) => {
+              const p = productById.get(pid)
+              return p && { name: p.name, imageUrl: p.imageUrl, price: p.promoPrice, archived: Boolean(p.archived), khususPaket: Boolean(p.khususPaket) }
+            },
+            (vid) => variantById.get(vid),
+          )
+        })()
   const productCombos = allCombos.filter(
     (c) =>
       c.isActive &&
@@ -143,12 +191,34 @@ export default async function ProductDetailPage({
     // pt-14: ruang untuk AppBar fixed (h-14). pb-24: ruang agar konten tak tertutup bilah aksi
     // mengambang — hanya perlu di mobile; di desktop (lg+) bilah itu statis, jadi padding dikecilkan.
     <main className="flex flex-1 flex-col bg-brand-surface pt-14 pb-24 lg:pb-8">
+      {/* Data terstruktur schema.org Product (lib/seo.ts): harga, stok, rating di hasil Google.
+          Hanya produk OMS; produk bervarian memakai harga varian termurah. */}
+      {stored && tampilDiToko(stored) && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: serializeJsonLd(
+              productJsonLd({
+                id: product.id,
+                name: product.name,
+                description: stored.description,
+                sku: product.sku,
+                images: product.images,
+                price: hasVariants ? Math.min(...variants.map((v) => v.price)) : product.promoPrice,
+                inStock: hasVariants ? variants.some((v) => v.stock > 0) : stored.stock > 0,
+                rating: product.rating,
+                reviewCount: product.reviewCount,
+              }),
+            ),
+          }}
+        />
+      )}
       {/* Container terpusat: full-bleed di mobile, dibatasi lebar di desktop */}
       <div className="mx-auto flex w-full max-w-6xl flex-col gap-2 lg:gap-4 lg:px-6 lg:py-4">
         {/* Bagian atas: 2 kolom sejajar di desktop (foto kiri, info kanan),
             stack vertikal di mobile (foto+thumbnail di atas, info di bawah) */}
         <div className="flex flex-col gap-2 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6">
-          {/* 2 — Slider foto produk (maks 9) + thumbnail + dots */}
+          {/* 2 — Slider foto produk (maks MAX_PRODUCT_IMAGES) + thumbnail + dots */}
           <div className="lg:sticky lg:top-16 lg:overflow-hidden lg:rounded-xl">
             <ProductImageSlider images={product.images} alt={product.name} />
           </div>
@@ -160,6 +230,13 @@ export default async function ProductDetailPage({
               <ProductInfo product={product} soldCount={soldCount} showPrice={!hasVariants} />
               {hasVariants && <VariantSelector productId={product.id} variants={variants} />}
             </div>
+
+            {/* 4a — Isi paket (hanya produk paket): daftar isi + hemat dibanding beli satuan */}
+            {isiPaket.length > 0 && (
+              <div className="lg:overflow-hidden lg:rounded-xl">
+                <IsiPaket isi={isiPaket} paketPrice={product.promoPrice} />
+              </div>
+            )}
 
             {/* 5 — Deskripsi / spesifikasi produk (di bawah info, kolom kanan desktop) */}
             <div className="lg:overflow-hidden lg:rounded-xl">
@@ -188,7 +265,7 @@ export default async function ProductDetailPage({
           <BundleOffer combos={productCombos} imageById={imageById} stockById={comboStockById} />
 
           {/* 6 — "Produk yang Pernah Anda Lihat" (dari localStorage real-time) */}
-          <RecentlyViewed currentProductId={id} allProducts={allProducts} />
+          <RecentlyViewed currentProductId={id} />
 
           {/* 7 — Ulasan pembeli: skor ringkas, filter, daftar komentar */}
           <ProductReviews

@@ -54,6 +54,15 @@ describe('classifyOrderIssue', () => {
   })
 
   describe('lunas tanpa resi', () => {
+    it('booking DITUNDA (DEFERRED) tidak berbunyi selama tanggal jemputnya belum lewat', () => {
+      const ditunda = pesanan({ no_tracking: null, shipment_status: 'DEFERRED', shipment_booked_at: null, created_at: hariLalu(3) })
+      // NOW = 23 Sep 2026 15.00 WIB
+      expect(classifyOrderIssue({ ...ditunda, pickup_date: '2026-09-28' }, NOW)).toBeNull()
+      expect(classifyOrderIssue({ ...ditunda, pickup_date: '2026-09-23' }, NOW)).toBeNull()
+      // Sudah lewat dan masih DEFERRED → cron gagal membooking → perlu tindakan.
+      expect(classifyOrderIssue({ ...ditunda, pickup_date: '2026-09-22' }, NOW)).toBe('lunas_tanpa_resi')
+    })
+
     it('menunggu toleransi sebelum berbunyi', () => {
       const macet = pesanan({ no_tracking: null, shipment_status: null, shipment_booked_at: null })
       expect(classifyOrderIssue({ ...macet, created_at: menitLalu(LUNAS_TANPA_RESI_MENIT - 1) }, NOW)).toBeNull()
@@ -163,5 +172,22 @@ describe('classifyOrderIssue', () => {
         classifyOrderIssue(pesanan({ pickup_date: null, shipment_booked_at: hariLalu(DIPROSES_TERLALU_LAMA_HARI) }), NOW),
       ).toBe('diproses_terlalu_lama')
     })
+  })
+})
+
+describe('gagal_pickup (kurir melaporkan penjemputan gagal)', () => {
+  it('Diproses + pickup_failed_at → gagal_pickup, seketika tanpa menunggu tanggal jemput lewat', () => {
+    expect(classifyOrderIssue(pesanan({ pickup_failed_at: menitLalu(1) }), NOW)).toBe('gagal_pickup')
+  })
+
+  it('hilang sendiri begitu kurir memindai paket (Dikirim) atau pesanan dibatalkan', () => {
+    expect(classifyOrderIssue(pesanan({ order_status: 'SHIPPED', pickup_failed_at: menitLalu(60) }), NOW)).toBeNull()
+    expect(classifyOrderIssue(pesanan({ order_status: 'CANCELLED', pickup_failed_at: menitLalu(60) }), NOW)).toBeNull()
+  })
+
+  it('didahulukan dari jadwal jemput terlewat', () => {
+    expect(
+      classifyOrderIssue(pesanan({ pickup_date: '2026-09-20', pickup_failed_at: hariLalu(3) }), NOW),
+    ).toBe('gagal_pickup')
   })
 })

@@ -3,7 +3,7 @@
 // sumbernya (e-wallet, QRIS, direct debit, kartu).
 //
 // ⚠️ INI MEMINDAHKAN UANG SUNGGUHAN dan tak bisa ditarik kembali. Satu-satunya endpoint di project
-// ini yang melakukannya. Dijaga requireAdminRole (peran 'admin', bukan sekadar sesi valid).
+// ini yang melakukannya. Dijaga requireRefunder (izin akun boleh_refund = tim FAT, 26 Nov 2026).
 //
 // ── Urutannya: KLAIM DULU, BARU BAYAR (SEC-045) ──
 // Versi pertama memeriksa `refundStatus` hasil query, memanggil Xendit, lalu baru menjalankan
@@ -28,7 +28,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
-import { requireAdminRole, getAdminIdentity } from '@/lib/oms-guard'
+import { requireRefunder, getAdminIdentity } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
 import {
   getOrderByOrderId,
@@ -63,8 +63,22 @@ const METODE = 'refund'
 // diperbaiki admin; mengirim uang dua kali tidak.
 const PENOLAKAN_PASTI = new Set(['http-error', 'not-refundable', 'not-configured'])
 
+// Pesan untuk admin saat Midtrans MENOLAK refund dengan jawaban yang jelas (uang belum keluar).
+// Kasus DANA yang dikenal: pembeli membatalkan pesanan lalu tetap membayar di halaman DANA yang
+// belum kedaluwarsa (±15 menit; tagihan DANA tak bisa ditutup lewat API). Refund pesanan seperti
+// itu ditolak DANA "418 Payment provider validation failed" (uji sandbox 18 Nov 2026,
+// INV-20261105-YNE5ARC0), sedangkan refund DANA yang dibayar normal lalu dibatalkan berhasil.
+function pesanPenolakanMidtrans(channel: string | null, detail: string): string {
+  const langkah = 'Uang belum dikembalikan. Transfer manual ke pembeli, lalu tekan "Catat pengembalian".'
+  const dana = channel?.toUpperCase() === 'DANA'
+  const kemungkinan = dana
+    ? ' Ini biasanya terjadi bila pembeli membayar lewat DANA SETELAH pesanannya dibatalkan.'
+    : ''
+  return `${channel ?? 'Midtrans'} menolak pengembalian otomatis (${detail}).${kemungkinan} ${langkah}`
+}
+
 export async function POST(request: Request) {
-  const denied = await requireAdminRole('Akun Anda tidak berwenang mengembalikan dana.')
+  const denied = await requireRefunder()
   if (denied) return denied
 
   let body: Record<string, unknown>
@@ -79,7 +93,7 @@ export async function POST(request: Request) {
   const orderId = normalizeInvoiceId(body.orderId)
   const dryRun = body.dryRun === true
   if (!orderId) {
-    return NextResponse.json({ error: 'orderId wajib ada dan berbentuk nomor invoice.' }, { status: 400 })
+    return NextResponse.json({ error: 'orderId wajib ada dan berbentuk no. pesanan (INV-…).' }, { status: 400 })
   }
 
   const order = await getOrderByOrderId(orderId)
@@ -467,17 +481,16 @@ async function refundViaMidtrans(order: Order, dryRun: boolean) {
     // Gangguan jaringan → klaim DIPERTAHANKAN: permintaannya mungkin sudah sampai; refund_key yang sama
     // membuat pengulangan dari dashboard aman, tapi admin harus memeriksanya dulu.
     const pasti = hasil.reason !== 'network'
-    if (pasti) await releaseRefundClaim(orderId, refundKey, `${hasil.reason} ${hasil.detail}`)
+    if (pasti) await releaseRefundClaim(orderId, refundKey, `${hasil.reason} ${hasil.detail}`, 'Midtrans')
     console.error(
       `${LOG} ${orderId} GAGAL: ${hasil.reason} ${hasil.detail} — ` +
         (pasti ? 'klaim dilepas, kembali ke daftar kerja.' : `klaim DIPERTAHANKAN (ref ${refundKey}); PERIKSA DASHBOARD MIDTRANS.`),
     )
     return NextResponse.json(
       {
-        error:
-          hasil.reason === 'not-refundable'
-            ? `Midtrans menolak: transaksi ini tidak bisa dikembalikan lewat API (${hasil.detail}). Kembalikan manual, lalu catat lewat "Catat pengembalian".`
-            : `Pengembalian dana gagal: ${hasil.detail}`,
+        error: pasti
+          ? pesanPenolakanMidtrans(info?.channel ?? null, hasil.detail)
+          : `Pengembalian dana gagal: ${hasil.detail}`,
         code: hasil.reason,
         metode: METODE,
         periksaDashboard: !pasti,

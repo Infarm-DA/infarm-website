@@ -23,10 +23,12 @@
 //
 // SERVER-ONLY: memakai createAdminClient() (service_role). Jangan diimpor dari komponen 'use client'.
 
+import 'server-only'
+import { unstable_cache } from 'next/cache'
 import { createAdminClient } from '@/lib/supabase/server'
 import { maskName } from '@/lib/mask'
 import { readProducts } from '@/lib/mock-db/products'
-import { readOrderIssues } from '@/lib/mock-db/order-issues'
+import { readOrderIssues, type OrderIssue } from '@/lib/mock-db/order-issues'
 import { ORDER_ISSUE_META } from '@/lib/order-issues'
 import { readPromotions } from '@/lib/mock-db/promotions'
 import { readStockRows, readWarehouses } from '@/lib/mock-db/warehouses'
@@ -38,6 +40,9 @@ import {
   type NotificationGroup,
 } from '@/lib/notification-groups'
 import { readLowStockCells } from '@/lib/mock-db/low-stock'
+import { readPaketItems } from '@/lib/mock-db/paket'
+import { deriveBundleStockPerWarehouse, paketItemKey } from '@/lib/paket'
+import { formatRupiah } from '@/lib/format'
 
 export type NotificationType = 'stok_habis' | 'stok_menipis' | 'ulasan_baru' | 'pesanan_bermasalah' | 'stok_hadiah'
 
@@ -70,11 +75,6 @@ export type NotificationPage = {
 // ribuan baris ke memori hanya untuk ditampilkan 10 teratas.
 const SOURCE_LIMIT = 200
 
-// Rupiah tanpa Intl: fungsi ini jalan di server dan hasilnya masuk ke pesan notifikasi,
-// jadi tak boleh bergantung pada locale mesin yang menjalankannya.
-function rupiah(value: number): string {
-  return `Rp${Math.round(value).toLocaleString('id-ID')}`
-}
 
 // Sumber "pesanan baru yang menunggu diproses" DIHAPUS 23 Sep 2026 (lihat catatan di atas).
 // Jangan dihidupkan lagi tanpa keputusan pemilik: satu-satunya fungsinya adalah mengubur
@@ -143,7 +143,9 @@ async function buildStockNotifications(): Promise<OmsNotification[]> {
     readLowStockCells(),
   ])
 
-  const habis = products.filter((p) => !p.archived && p.stock === 0)
+  // Produk paket dilewati: stoknya turunan dari isinya, jadi paket "habis" selalu berarti salah satu
+  // isinya habis — dan isi itu sudah punya notifikasinya sendiri, lengkap dengan jalan keluarnya.
+  const habis = products.filter((p) => !p.archived && !p.isPaket && p.stock === 0)
   const habisIds = new Set(habis.map((p) => p.id))
 
   const habisNotifs: OmsNotification[] = habis.map((p) => ({
@@ -250,8 +252,9 @@ async function buildReviewNotifications(): Promise<OmsNotification[]> {
 // Ikut aturan berkas ini: KEADAAN, bukan peristiwa — lenyap sendiri begitu kolomnya berubah.
 //
 // `maskBuyerNames` = penonton berperan 'staff' → nama pembeli tersensor (lib/oms-pii.ts).
-async function buildIssueNotifications(maskBuyerNames: boolean): Promise<OmsNotification[]> {
-  const issues = await readOrderIssues()
+// Menerima daftar masalah yang sudah dibaca (lihat readSharedSources): penyensoran nama adalah
+// urusan per penonton, jadi dilakukan SETELAH cache bersama, bukan di dalamnya.
+function buildIssueNotifications(issues: OrderIssue[], maskBuyerNames: boolean): OmsNotification[] {
   return issues.map((it) => {
     const meta = ORDER_ISSUE_META[it.kind]
     const customer = maskBuyerNames ? maskName(it.customer) : it.customer
@@ -259,7 +262,7 @@ async function buildIssueNotifications(maskBuyerNames: boolean): Promise<OmsNoti
       id: `issue:${it.kind}:${it.invoice}`,
       type: 'pesanan_bermasalah' as const,
       title: `${meta.label}: ${it.invoice}`,
-      message: `${customer} — ${rupiah(it.total)}`,
+      message: `${customer} — ${formatRupiah(it.total)}`,
       href: meta.href,
       createdAt: it.since,
       unread: false, // diisi pemanggil setelah lastSeen diketahui
@@ -293,7 +296,11 @@ async function buildGiftStockNotifications(): Promise<OmsNotification[]> {
   if (running.length === 0 || warehouses.length === 0) return []
 
   const giftIds = [...new Set(running.map((p) => p.freeProductId as string))]
-  const rows = await readStockRows({ productIds: giftIds })
+  // Hadiah berupa produk PAKET tak punya baris stok sendiri — stoknya per gudang diturunkan dari
+  // stok isinya di gudang itu (aturan yang sama dengan stok paket di katalog).
+  const paketMap = await readPaketItems(giftIds)
+  const componentIds = [...paketMap.values()].flatMap((items) => items.map((i) => i.productId))
+  const rows = await readStockRows({ productIds: [...new Set([...giftIds, ...componentIds])] })
   // Tak ada satu baris stok pun → tabel belum ada / gangguan baca / hadiah belum pernah distok di
   // gudang mana pun. Kasus terakhir sudah ditangkap notifikasi "stok habis" (stok 0 seluruh
   // gudang); membunyikan N peringatan per gudang di atas itu hanya menambah bising.
@@ -303,6 +310,19 @@ async function buildGiftStockNotifications(): Promise<OmsNotification[]> {
   for (const row of rows) {
     if (row.variantId) continue // hadiah promo tak mengenal varian
     stockAt.set(`${row.productId}::${row.warehouseId}`, row.stok)
+  }
+  if (paketMap.size > 0) {
+    const cellOf = new Map(rows.map((r) => [`${paketItemKey(r)}@${r.warehouseId}`, r.stok]))
+    for (const [paketId, items] of paketMap) {
+      const perGudang = deriveBundleStockPerWarehouse(
+        items,
+        warehouses.map((w) => w.id),
+        (item, warehouseId) => cellOf.get(`${paketItemKey(item)}@${warehouseId}`) ?? 0,
+      )
+      for (const [warehouseId, stok] of Object.entries(perGudang)) {
+        stockAt.set(`${paketId}::${warehouseId}`, stok)
+      }
+    }
   }
 
   // Kapan stok hadiah di gudang itu terakhir menyentuh 0 — waktu notifikasi (lihat
@@ -347,6 +367,50 @@ async function buildGiftStockNotifications(): Promise<OmsNotification[]> {
   return out
 }
 
+// === Cache bersama ===
+//
+// Lonceng OMS memanggil /api/notifications secara berkala dari SETIAP tab OMS yang terbuka, dan
+// tiap panggilan dulu menghitung ulang semuanya dari nol: seluruh produk + stok per gudang (317
+// produk sejak 26 Okt 2026), riwayat mutasi stok, ulasan, pesanan bermasalah. Observability Vercel
+// 29 Okt 2026: 566 panggilan / 12 jam, ±0,2 dtk CPU per panggilan = ±65% Fluid Active CPU proyek.
+//
+// Bagian mahal itu SAMA untuk semua admin, jadi dihitung sekali per NOTIF_CACHE_SECONDS dan dipakai
+// bersama. Yang khusus per admin — status dibaca (lastSeen), sensor nama pembeli untuk staff, tab,
+// paginasi — tetap dihitung per permintaan di getOmsNotifications, dari data cache yang sama.
+//
+// Konsekuensi yang diterima: notifikasi baru / yang sudah ditangani bisa terlambat berubah paling
+// lama NOTIF_CACHE_SECONDS. Lonceng hanya berisi peringatan (bukan alur transaksi), dan admin
+// yang baru menangani sesuatu sedang berada di halaman yang menampilkan data segar.
+//
+// Cache data Next.js tersimpan di server Vercel proyek ini (bukan di browser), jadi nama pembeli
+// di daftar masalah tidak terbuka ke siapa pun; sensor untuk staff tetap diterapkan saat dibaca.
+//
+// 3 menit, sengaja LEBIH PANJANG dari jeda polling lonceng (2 menit, NotificationBell.tsx): kalau
+// lebih pendek, satu tab yang memanggil tiap 2 menit selalu mendapati cache kedaluwarsa dan tetap
+// menghitung ulang di tiap panggilan — cache hanya menolong saat banyak tab/admin.
+const NOTIF_CACHE_SECONDS = 180
+
+type SharedSources = {
+  stock: OmsNotification[]
+  reviews: OmsNotification[]
+  issues: OrderIssue[]
+  giftStock: OmsNotification[]
+}
+
+const readSharedSources = unstable_cache(
+  async (): Promise<SharedSources> => {
+    const [stock, reviews, issues, giftStock] = await Promise.all([
+      buildStockNotifications(),
+      buildReviewNotifications(),
+      readOrderIssues(),
+      buildGiftStockNotifications(),
+    ])
+    return { stock, reviews, issues, giftStock }
+  },
+  ['oms-notifications-v1'],
+  { revalidate: NOTIF_CACHE_SECONDS, tags: ['oms-notifications'] },
+)
+
 // === Gabungan ===
 
 // Mengurutkan terbaru dulu. Notifikasi tanpa waktu (produk habis tanpa jejak mutasi) ditaruh
@@ -383,14 +447,9 @@ export async function getOmsNotifications(options: {
 }): Promise<NotificationPage> {
   const { lastSeen, limit = 10, offset = 0, group = 'semua', maskBuyerNames = false } = options
 
-  const [stock, reviews, issues, giftStock] = await Promise.all([
-    buildStockNotifications(),
-    buildReviewNotifications(),
-    buildIssueNotifications(maskBuyerNames),
-    buildGiftStockNotifications(),
-  ])
+  const { stock, reviews, issues, giftStock } = await readSharedSources()
 
-  const all = [...stock, ...reviews, ...issues, ...giftStock]
+  const all = [...stock, ...reviews, ...buildIssueNotifications(issues, maskBuyerNames), ...giftStock]
     .map((n) => ({
       ...n,
       // Notifikasi tanpa waktu dihitung belum dibaca HANYA sebelum admin pernah membuka panel.

@@ -10,6 +10,8 @@
 // sama — mengambilnya dari klien berarti dua panggilan untuk satu halaman.
 
 import type { Metadata } from 'next'
+import { headers } from 'next/headers'
+import { RATE_LIMITS, RATE_LIMIT_MESSAGE, getClientIp, isOverLimit, recordAttempt } from '@/lib/rate-limit'
 import Link from 'next/link'
 import Image from 'next/image'
 import { Phone, MapPin, Package, Clock } from 'lucide-react'
@@ -21,12 +23,14 @@ import OrderItemsCard from '@/components/track/OrderItemsCard'
 import TrackOrderActions from '@/components/track/TrackOrderActions'
 import { getOrderByOrderId, markOrderDelivered } from '@/lib/mock-db/orders'
 import {
+  DELIVERED_STEP,
   displayStatus,
   isDeliveredByCourier,
   isOrderCancelled,
   resolveStepIndex,
 } from '@/lib/tracking'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
+import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import { toTitleCase } from '@/lib/mengantar'
 import { maskName, maskPhone, maskStreet } from '@/lib/mask'
 import type { Order } from '@/types/order'
@@ -43,8 +47,28 @@ type TrackPageProps = {
 export default async function TrackPage({ searchParams }: TrackPageProps) {
   const { order } = await searchParams
   const hasQuery = typeof order === 'string' && order.trim().length > 0
+
+  // === Pembatas laju (SEC-067) ===
+  // Halaman ini menjawab "nomor invoice ini ada atau tidak" untuk siapa pun, dan tiap kunjungan
+  // ber-resi juga memanggil API pelacakan Mengantar. Ember SAMA dengan GET /api/orders/get (kunci
+  // order-get:*): ancamannya sama — menebak nomor invoice — jadi jatahnya tak boleh bisa dipecah ke
+  // dua pintu. Lapis meleset hanya menghitung nomor yang TIDAK ditemukan, supaya pembeli yang
+  // memuat ulang halaman pesanannya sendiri tak pernah tertahan.
+  let limited = false
+  let kunciMeleset = ''
+  if (hasQuery) {
+    const ip = getClientIp({ headers: await headers() })
+    const kunciUmum = `order-get:ip:${ip}`
+    kunciMeleset = `order-get:ip-miss:${ip}`
+    limited =
+      isOverLimit(kunciUmum, RATE_LIMITS.ORDER_GET_IP) ||
+      isOverLimit(kunciMeleset, RATE_LIMITS.ORDER_GET_IP_MISS)
+    if (!limited) recordAttempt(kunciUmum, RATE_LIMITS.ORDER_GET_IP)
+  }
+
   // Ambil order REAL dari Supabase (buang '#' di depan bila ada)
-  const found = hasQuery ? await getOrderByOrderId(order!.trim().replace(/^#/, '')) : null
+  const found = hasQuery && !limited ? await getOrderByOrderId(order!.trim().replace(/^#/, '')) : null
+  if (hasQuery && !limited && !found) recordAttempt(kunciMeleset, RATE_LIMITS.ORDER_GET_IP_MISS)
 
   return (
     <div className="flex min-h-screen flex-col bg-brand-surface pt-14 text-zinc-900">
@@ -70,7 +94,7 @@ export default async function TrackPage({ searchParams }: TrackPageProps) {
         {found ? (
           <TrackResult order={found} />
         ) : (
-          <SearchState hasQuery={hasQuery} query={order} />
+          <SearchState hasQuery={hasQuery} query={order} limited={limited} />
         )}
       </main>
     </div>
@@ -130,13 +154,24 @@ async function TrackResult({ order }: { order: Order }) {
   // keduanya bisa saling bertentangan di layar yang sama.
   const badgeStatus = displayStatus(order.status, eventLabels)
 
+  // Estimasi tiba memakai rumus yang SAMA dengan halaman sukses (estimateArrivalForOrder). Hanya
+  // untuk pesanan lunas yang paketnya belum sampai: sebelum lunas kurir belum dipesan (janji yang
+  // belum tentu ditepati), dan setelah sampai estimasi tak lagi berguna.
+  const arrivalEstimate =
+    !cancelled && order.paymentStatus === 'Lunas' && currentStep < DELIVERED_STEP
+      ? estimateArrivalForOrder(order)
+      : null
+
   return (
     <div className="space-y-4">
       {/* Dua kolom di lg+ — kiri: identitas pesanan & produk yang dibeli (menjawab "pesanan mana
           yang sedang saya lacak"), kanan: status pengiriman & tujuan. Di mobile grid runtuh jadi
           satu kolom dan urutannya mengikuti urutan DOM: pesanan → produk → status → riwayat →
           kurir → alamat. `items-start` supaya kolom yang lebih pendek tak ikut meregang. */}
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
+      {/* grid-cols-1 = minmax(0, 1fr): tanpa itu kolom tunggal di mobile ikut selebar isi
+          terlebarnya (min-content), dan satu teks tanpa spasi bisa mendorong seluruh halaman
+          melewati layar — terjadi 3 Des 2026 pada alamat tersamar. */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:items-start">
         {/* === Kolom kiri === */}
         <div className="space-y-4">
           {/* 1 — Nomor pesanan + tanggal + badge status */}
@@ -162,6 +197,12 @@ async function TrackResult({ order }: { order: Order }) {
         <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
           <h2 className="mb-5 text-sm font-bold text-gray-900">Status Pengiriman</h2>
           <ShippingStepper currentIndex={currentStep} />
+          {arrivalEstimate && (
+            <div className="mt-5 flex items-center gap-2 rounded-xl bg-brand-surface px-3 py-2.5 text-brand-primary">
+              <Clock className="h-4 w-4 shrink-0" />
+              <p className="text-sm font-semibold">Estimasi Tiba: {arrivalEstimate}</p>
+            </div>
+          )}
         </section>
       )}
 
@@ -249,7 +290,8 @@ async function TrackResult({ order }: { order: Order }) {
           Alamat Pengiriman
         </h2>
         <p className="text-sm font-semibold text-gray-900">{maskName(order.customerName)}</p>
-        <p className="mt-1 text-sm leading-relaxed text-gray-600">{formatAddress(order)}</p>
+        {/* break-words: teks panjang tanpa spasi (alamat, nama kurir) dipatah, tak melebarkan halaman */}
+        <p className="mt-1 break-words text-sm leading-relaxed text-gray-600">{formatAddress(order)}</p>
         {order.customerPhone && (
           <p className="mt-2 flex items-center gap-1.5 text-sm text-gray-600">
             <Phone className="h-3.5 w-3.5 text-gray-400" />
@@ -271,7 +313,7 @@ async function TrackResult({ order }: { order: Order }) {
 
 // === State pencarian / tidak ditemukan ===
 
-function SearchState({ hasQuery, query }: { hasQuery: boolean; query?: string }) {
+function SearchState({ hasQuery, query, limited }: { hasQuery: boolean; query?: string; limited?: boolean }) {
   return (
     // max-w-md dipertahankan di sini: form pencarian tak ikut melebar walau <main> kini max-w-5xl
     // di lg+ (pelebaran itu hanya untuk layout dua kolom hasil pelacakan).
@@ -287,7 +329,11 @@ function SearchState({ hasQuery, query }: { hasQuery: boolean; query?: string })
         {hasQuery && (
           <div role="alert" className="mt-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
             <AlertIcon />
-            <span>Nomor pesanan tidak ditemukan. Periksa kembali nomor pada email konfirmasi / nota belanja Anda.</span>
+            <span>
+              {limited
+                ? RATE_LIMIT_MESSAGE
+                : 'Nomor pesanan tidak ditemukan. Periksa kembali nomor pada email konfirmasi / nota belanja Anda.'}
+            </span>
           </div>
         )}
 

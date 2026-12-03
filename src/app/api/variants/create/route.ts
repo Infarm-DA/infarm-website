@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { createVariant, isVariantSkuTaken } from '@/lib/mock-db/variants'
+import { isUsedAsPlainComponent, readPaketItems } from '@/lib/mock-db/paket'
 import { validateName, validateSkuFormat, validatePrice, validateStock } from '@/lib/product-validation'
 import { logAdminActivity } from '@/lib/admin-activity'
 
@@ -31,6 +32,19 @@ export async function POST(request: Request) {
   if (!productId) return NextResponse.json({ error: 'id produk wajib ada.' }, { status: 400 })
   const err = validateName(name) ?? validateSkuFormat(sku) ?? validatePrice(price) ?? validateStock(stock)
   if (err) return NextResponse.json({ error: err }, { status: 422 })
+
+  // Produk paket tak punya varian (stoknya turunan dari isinya). Produk yang dipakai sebagai isi
+  // paket TANPA varian juga tak boleh diberi varian: stoknya akan pindah ke baris varian dan isi
+  // paket itu tak bisa lagi dihitung maupun dipotong saat checkout.
+  if ((await readPaketItems([productId])).size > 0) {
+    return NextResponse.json({ error: 'Produk paket tidak bisa punya varian.' }, { status: 422 })
+  }
+  if (await isUsedAsPlainComponent(productId)) {
+    return NextResponse.json(
+      { error: 'Produk ini dipakai sebagai isi paket. Keluarkan dulu dari paket sebelum menambah varian.' },
+      { status: 422 },
+    )
+  }
 
   if (await isVariantSkuTaken(sku)) {
     return NextResponse.json({ error: 'SKU sudah digunakan varian/produk lain.' }, { status: 409 })

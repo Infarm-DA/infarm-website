@@ -86,6 +86,10 @@ export function getCurrentStepIndex(status: OrderFulfillmentStatus | undefined):
 // karena paket SUDAH pernah dikirim. Stepper menunjukkan sejauh mana paket berjalan, bukan apakah
 // akhirnya berhasil — keterangannya ada di daftar peristiwa di bawah stepper.
 export const COURIER_STATUS_MAP: { keywords: string[]; step: number; label: string }[] = [
+  // WAJIB di atas 'delivered': "UNDELIVERED" (status_category webhook & status pesanan Mengantar)
+  // MEMUAT kata "delivered", dan tanpa entri ini paket yang GAGAL diantar dianggap sudah diterima —
+  // hak ulasan terbuka dan stepper menyala "Sampai" untuk paket yang masih di kurir.
+  { keywords: ['undelivered'], step: 2, label: 'Pengantaran gagal' },
   { keywords: ['delivered', 'diterima', 'received by', 'sampai tujuan', 'pod'], step: 3, label: 'Paket diterima' },
   { keywords: ['returned to sender', 'returned'], step: 2, label: 'Paket dikembalikan ke pengirim' },
   { keywords: ['max attempts'], step: 2, label: 'Pengantaran gagal berulang' },
@@ -124,8 +128,40 @@ function cocokKataKunci(text: string, kata: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${kata}([^a-z0-9]|$)`).test(text)
 }
 
+// Scan HUB berbahasa Indonesia yang memakai kata "diterima": J&T menulis kedatangan paket di gudang
+// sortir sebagai "Paket Telah Diterima Oleh DC_SUKOLILO" — kata yang sama dengan bukti terima
+// pembeli ("Paket telah diterima oleh Budi"). Pembedanya nama penerimanya: hub J&T bernama kode
+// berhuruf kapital dengan garis bawah (DC_…, SUB_GATEWAY, TH_…), nama orang tak pernah. Dicek
+// SEBELUM daftar kata kunci, karena 'diterima' di sana langsung bertahap 3 dan membuka hak ulasan
+// (terjadi pada INV-20261201-V8FPYS67: /track menyala "Selesai" saat paket baru tiba di DC asal).
+const SCAN_HUB_DITERIMA = /diterima\s+(oleh|di)\s*:?\s*[a-z0-9]*_[a-z0-9_]*/
+
+// Kabar PENJEMPUTAN GAGAL dari kurir. Teks asli SPX via Mengantar (1 Des 2026 13.03):
+//   "Pesanan gagal di-pick up . Segera jadwalkan ulang pick up pesanan."
+// Dashboard Mengantar menyebutnya "Penundaan Penjemputan"; status_category webhook versi
+// dokumentasinya "PICKUP FAILED". Ditulis sebagai pola, bukan daftar kalimat, karena kalimat J&T
+// untuk kejadian yang sama belum pernah teramati.
+//
+// Tahap 1 (masih di gudang): penjemputan yang gagal berarti paket BELUM pernah diambil kurir.
+// Dicek sebelum daftar kata kunci, karena kalimat ini memuat "pick up" yang mirip kabar dijemput.
+const PENJEMPUTAN_GAGAL =
+  /gagal\s*(di[\s-]*)?(pick[\s-]*up|jemput)|penundaan\s+penjemputan|pick[\s-]*up\s*fail|fail(ed)?\s*(to\s*)?pick[\s-]*up/
+
+// Apakah satu teks kurir menyatakan penjemputan gagal.
+export function isPickupFailedText(raw: string): boolean {
+  return PENJEMPUTAN_GAGAL.test(raw.toLowerCase())
+}
+
+// Apakah daftar kabar kurir memuat penjemputan yang gagal. Dipakai lib/courier-status-sync.ts untuk
+// mengisi orders.pickup_failed_at → notifikasi "Gagal pickup" di OMS.
+export function hasPickupFailure(labels: string[]): boolean {
+  return labels.some(isPickupFailedText)
+}
+
 export function mapCourierEvent(raw: string): { step: number; label: string | null } {
   const text = raw.toLowerCase()
+  if (SCAN_HUB_DITERIMA.test(text)) return { step: 2, label: 'Tiba di hub transit' }
+  if (PENJEMPUTAN_GAGAL.test(text)) return { step: 1, label: 'Penjemputan gagal' }
   const hit = COURIER_STATUS_MAP.find((m) => m.keywords.some((k) => cocokKataKunci(text, k)))
   return hit ? { step: hit.step, label: hit.label } : { step: -1, label: null }
 }

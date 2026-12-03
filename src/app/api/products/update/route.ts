@@ -18,6 +18,13 @@ import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { getProductById, updateProduct } from '@/lib/mock-db/products'
+import {
+  paketItemLabels,
+  parseAndValidatePaket,
+  readComponentInfo,
+  type ComponentInfo,
+} from '@/lib/mock-db/paket'
+import type { PaketItem } from '@/lib/paket'
 import { parseStockPerWarehouse, writeStockPerWarehouse } from '@/lib/warehouse'
 import { readStockRows } from '@/lib/mock-db/warehouses'
 import { recordAdminStockChanges } from '@/lib/stock-audit'
@@ -34,6 +41,8 @@ import {
   MAX_PRODUCT_IMAGES,
 } from '@/lib/product-validation'
 import { validateProductImages } from '@/lib/product-image-validation'
+import { isReorderOnly } from '@/lib/photo-order'
+import { syaratTayangSatuan } from '@/lib/khusus-paket'
 import type { StoredProduct } from '@/types/product'
 import { diffFields, logAdminActivity } from '@/lib/admin-activity'
 
@@ -93,7 +102,17 @@ export async function PATCH(request: Request) {
   // originalPrice sengaja hanya divalidasi bersama price: validateOriginalPrice menuntut keduanya
   // untuk bisa menilai "harga asli harus di atas harga jual", dan modal edit OMS memang selalu
   // mengirim keduanya sekaligus.
-  if (body.price !== undefined) {
+  // Versi sebelum diubah — untuk status khusus isi paket (harga/deskripsi boleh kosong), log
+  // aktivitas (field mana berubah dari apa ke apa), dan untuk tahu apakah produk ini paket.
+  const before = await getProductById(body.id)
+  // Status khusus isi paket SETELAH simpan: nilai kiriman, atau nilai lama bila tak dikirim.
+  const khususSesudah = typeof body.khususPaket === 'boolean' ? body.khususPaket : Boolean(before?.khususPaket)
+
+  if (body.price !== undefined && khususSesudah && (body.price === 0 || body.price === null || body.price === '')) {
+    // Khusus isi paket tak dijual satuan → boleh tanpa harga (0). Diisi nanti saat ditayangkan.
+    patch.promoPrice = 0
+    patch.originalPrice = 0
+  } else if (body.price !== undefined) {
     const price = typeof body.price === 'number' ? body.price : ''
     const priceErr = validatePrice(price)
     if (priceErr) return NextResponse.json({ error: priceErr }, { status: 422 })
@@ -131,12 +150,39 @@ export async function PATCH(request: Request) {
     if (typeof body.description !== 'string') {
       return NextResponse.json({ error: 'Deskripsi tidak valid.' }, { status: 422 })
     }
-    const descErr = validateDescription(body.description)
+    // Khusus isi paket boleh tanpa deskripsi; bila diisi tetap divalidasi.
+    const descErr = khususSesudah && body.description.trim() === '' ? undefined : validateDescription(body.description)
     if (descErr) return NextResponse.json({ error: descErr }, { status: 422 })
     patch.description = body.description
   }
 
   if (typeof body.archived === 'boolean') patch.archived = body.archived
+
+  // Khusus isi paket. Melepas centang = produk TAYANG satuan → syarat tayang produk biasa wajib
+  // lengkap (nilai kiriman di atas, atau nilai lama bila tak dikirim). Tak lengkap → ditolak dengan
+  // daftar yang kurang, bukan tayang setengah jadi.
+  if (typeof body.khususPaket === 'boolean') {
+    if (body.khususPaket && (before?.isPaket || body.paketItems !== undefined)) {
+      return NextResponse.json({ error: 'Produk paket tidak bisa dijadikan khusus isi paket.' }, { status: 422 })
+    }
+    if (!body.khususPaket && before?.khususPaket) {
+      const kurang = syaratTayangSatuan({
+        name: patch.name ?? before.name,
+        promoPrice: patch.promoPrice ?? before.promoPrice,
+        description: patch.description ?? before.description,
+        berat: patch.berat ?? before.berat,
+      })
+      if (kurang.length > 0) {
+        return NextResponse.json(
+          { error: `Belum bisa ditayangkan satuan — lengkapi dulu: ${kurang.join('; ')}.`, code: 'SYARAT_TAYANG' },
+          { status: 422 },
+        )
+      }
+    }
+    patch.khususPaket = body.khususPaket
+  }
+  // Penanda PPN (hanya untuk ekspor FAT; harga tak berubah). Tak dikirim = nilai lama dipertahankan.
+  if (typeof body.kenaPpn === 'boolean') patch.kenaPpn = body.kenaPpn
   if (typeof body.imageUrl === 'string' && body.imageUrl.trim()) patch.imageUrl = body.imageUrl
 
   // Galeri foto (opsional): array string, dibatasi MAX_PRODUCT_IMAGES — batas yang sama dengan
@@ -167,10 +213,28 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: perWarehouse.error }, { status: 422 })
   }
 
-  // Versi sebelum diubah — hanya untuk log aktivitas (field mana berubah dari apa ke apa).
-  const before = await getProductById(body.id)
+  // Isi paket (produk paket saja). Dikirim → divalidasi penuh; produk biasa yang dikirimi isi paket
+  // berubah menjadi paket (asal tak bervarian & tak sedang menjadi isi paket lain).
+  let paket: { items: PaketItem[]; info: Map<string, ComponentInfo> } | undefined
+  if (body.paketItems !== undefined) {
+    const checked = await parseAndValidatePaket(body.paketItems, body.id)
+    if ('error' in checked) return NextResponse.json({ error: checked.error }, { status: 422 })
+    paket = checked
+    patch.paketItems = checked.items
+  }
+  const isPaket = Boolean(paket || before?.isPaket)
 
-  const updated = await updateProduct(body.id, patch)
+  let updated: StoredProduct | null
+  try {
+    updated = await updateProduct(body.id, patch)
+  } catch (e) {
+    // Hanya replacePaketItems yang melempar (penolakan database atas isi paket).
+    console.error('Gagal menyimpan isi paket:', e)
+    return NextResponse.json(
+      { error: 'Gagal menyimpan isi paket. Periksa isinya lalu coba lagi.' },
+      { status: 500 },
+    )
+  }
   if (!updated) {
     return NextResponse.json({ error: 'Produk tidak ditemukan.' }, { status: 404 })
   }
@@ -181,7 +245,8 @@ export async function PATCH(request: Request) {
   // Catatan: modal edit produk SUDAH TIDAK mengirim stockPerWarehouse (stok hanya bisa diubah di
   // Gudang → Kelola Stok). Cabang ini dipertahankan untuk pemanggil lain / skrip, dan karena itu
   // ikut dicatat ke riwayat dengan alasan 'product_form'.
-  if (perWarehouse.entries && perWarehouse.entries.length > 0) {
+  // Produk paket tak punya stok sendiri → rincian per gudang diabaikan.
+  if (!isPaket && perWarehouse.entries && perWarehouse.entries.length > 0) {
     // Nilai lama dibaca SEBELUM ditimpa, untuk stok_before di riwayat.
     const previous = await readStockRows({ productIds: [body.id] })
     await writeStockPerWarehouse(body.id, perWarehouse.entries)
@@ -204,14 +269,32 @@ export async function PATCH(request: Request) {
   const ringkas: Record<string, unknown> = { ...patch }
   delete ringkas.description
   delete ringkas.images
+  delete ringkas.paketItems
+  // Paket: stok kiriman diabaikan (turunan dari isinya). Beratnya diisi admin, jadi tercatat biasa.
+  if (isPaket) delete ringkas.stock
   const changes: Record<string, unknown> = diffFields((before ?? {}) as Record<string, unknown>, ringkas)
   if (patch.description !== undefined && patch.description !== before?.description) {
     changes.description = 'diubah'
   }
   if (patch.images !== undefined && JSON.stringify(patch.images) !== JSON.stringify(before?.images)) {
-    changes.images = { before: before?.images?.length ?? 0, after: patch.images.length }
+    changes.images = {
+      before: before?.images?.length ?? 0,
+      after: patch.images.length,
+      // Foto sama, hanya digeser di OMS — tanpa penanda ini log hanya berbunyi "5 → 5".
+      ...(isReorderOnly(before?.images ?? [], patch.images) ? { urutanDiubah: true } : {}),
+    }
   }
-  if (perWarehouse.entries?.length) changes.stokPerGudang = perWarehouse.entries
+  if (!isPaket && perWarehouse.entries?.length) changes.stokPerGudang = perWarehouse.entries
+  if (paket) {
+    // Selisih isi paket dalam label SKU (mis. "INF-BN-050 ×2") — tanpa ini log hanya berisi uuid.
+    const sebelumnya = before?.paketItems ?? []
+    const info = await readComponentInfo([...sebelumnya, ...paket.items].map((i) => i.productId))
+    const isiSebelum = paketItemLabels(sebelumnya, info)
+    const isiSesudah = paketItemLabels(paket.items, info)
+    if (JSON.stringify(isiSebelum) !== JSON.stringify(isiSesudah)) {
+      changes.isiPaket = { before: isiSebelum, after: isiSesudah }
+    }
+  }
 
   if (Object.keys(changes).length > 0) {
     await logAdminActivity({
@@ -226,6 +309,11 @@ export async function PATCH(request: Request) {
   revalidatePath('/')
   revalidatePath('/products')
   revalidatePath(`/produk/${body.id}`)
+  // Status khusus isi paket berubah → halaman paket yang memuatnya (tautan isi) & sitemap ikut berubah.
+  if (patch.khususPaket !== undefined && patch.khususPaket !== Boolean(before?.khususPaket)) {
+    revalidatePath('/produk/[id]', 'page')
+    revalidatePath('/sitemap.xml')
+  }
   // Invalidasi cache baca storefront (cached-reads) agar perubahan harga/stok/arsip langsung tampil
   revalidateTag('products', 'max')
 

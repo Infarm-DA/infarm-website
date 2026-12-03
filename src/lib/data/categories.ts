@@ -11,12 +11,14 @@ export type CategoryOption = {
 
 // Urutan kategori sesuai tampilan di beranda & kapsul filter
 export const PRODUCT_CATEGORIES: CategoryOption[] = [
-  { slug: 'benih-premium', label: 'Benih Premium' },
-  { slug: 'pupuk-nutrisi', label: 'Pupuk Nutrisi' },
-  { slug: 'peralatan-berkebun', label: 'Peralatan Berkebun' },
-  { slug: 'pot-polybag', label: 'Pot Polybag' },
+  { slug: 'paket', label: 'Paket' },
   { slug: 'media-tanam', label: 'Media Tanam' },
-  { slug: 'paket-berkebun', label: 'Paket Berkebun' },
+  { slug: 'fertilizer', label: 'Fertilizer' },
+  { slug: 'garden-tools', label: 'Garden Tools' },
+  { slug: 'hidroponik', label: 'Hidroponik' },
+  { slug: 'bag', label: 'Bag' },
+  { slug: 'benih-bca', label: 'Benih BCA' },
+  { slug: 'pot', label: 'Pot' },
 ]
 
 // Mencari label tampilan dari slug kategori (atau undefined bila slug tak dikenal)

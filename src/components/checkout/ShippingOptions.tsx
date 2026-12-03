@@ -124,7 +124,7 @@ export default function ShippingOptions({
 
     // === Batas waktu sisi KLIEN ===
     //
-    // Server sudah membatasi panggilannya sendiri ke Mengantar (ESTIMATE_TIMEOUT_MS 8 dtk × 2
+    // Server sudah membatasi panggilannya sendiri ke Mengantar (ESTIMATE_TIMEOUT_MS 25 dtk × 2
     // percobaan per origin di warehouse-shipping.ts), tapi TARIKAN INI — browser ke proxy kita — tak punya batas
     // apa pun. Akibatnya, apa pun yang membuat proxy menggantung (instance serverless tersendat,
     // jaringan pembeli mati separuh, Mengantar hidup-tapi-diam) meninggalkan pembeli menatap
@@ -135,7 +135,9 @@ export default function ShippingOptions({
     // ditambah beberapa query Supabase). Dulu 10 detik, dipasang saat server masih 4,5 detik tanpa
     // coba ulang — setelah batas server dinaikkan, browser menyerah LEBIH DULU dan membuang jawaban
     // yang sebenarnya sedang dalam perjalanan.
-    const BATAS_KLIEN_MS = 20_000
+    // 1 Des 2026: server kini 2 × 25 dtk (Mengantar menjawab ±20 dtk) dengan maxDuration 60 → batas
+    // klien 65 dtk, tetap di atas kasus terburuk server agar jawaban yang sedang jalan tak dibuang.
+    const BATAS_KLIEN_MS = 65_000
     let kehabisanWaktu = false
     const timer = setTimeout(() => {
       kehabisanWaktu = true

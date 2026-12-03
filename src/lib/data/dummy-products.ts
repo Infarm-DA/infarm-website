@@ -16,7 +16,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 100000,
     promoPrice: 75000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pupuk-nutrisi',
+    category: 'fertilizer',
     badge: 'Baru',
   },
   {
@@ -33,7 +33,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 100000,
     promoPrice: 75000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pupuk-nutrisi',
+    category: 'fertilizer',
   },
   {
     id: 'prod-004',
@@ -41,7 +41,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 100000,
     promoPrice: 75000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pupuk-nutrisi',
+    category: 'fertilizer',
     badge: 'Baru',
   },
   {
@@ -50,7 +50,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 120000,
     promoPrice: 89000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'paket-berkebun',
+    category: 'paket',
   },
   {
     id: 'prod-006',
@@ -58,7 +58,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 100000,
     promoPrice: 75000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pupuk-nutrisi',
+    category: 'fertilizer',
   },
   {
     id: 'prod-007',
@@ -66,7 +66,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 100000,
     promoPrice: 75000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pupuk-nutrisi',
+    category: 'fertilizer',
     badge: 'Baru',
   },
   {
@@ -75,7 +75,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 90000,
     promoPrice: 69000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pupuk-nutrisi',
+    category: 'fertilizer',
   },
   {
     id: 'prod-009',
@@ -83,7 +83,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 35000,
     promoPrice: 25000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'benih-premium',
+    category: 'benih-bca',
   },
   {
     id: 'prod-010',
@@ -91,7 +91,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 250000,
     promoPrice: 199000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'paket-berkebun',
+    category: 'paket',
     badge: 'Baru',
   },
 
@@ -102,7 +102,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 40000,
     promoPrice: 30000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'benih-premium',
+    category: 'benih-bca',
   },
   {
     id: 'prod-012',
@@ -110,7 +110,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 30000,
     promoPrice: 22000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'benih-premium',
+    category: 'benih-bca',
     badge: 'Baru',
   },
   {
@@ -119,7 +119,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 95000,
     promoPrice: 65000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'peralatan-berkebun',
+    category: 'garden-tools',
   },
   {
     id: 'prod-014',
@@ -127,7 +127,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 85000,
     promoPrice: 59000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'peralatan-berkebun',
+    category: 'garden-tools',
     badge: 'Baru',
   },
   {
@@ -136,7 +136,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 60000,
     promoPrice: 45000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pot-polybag',
+    category: 'pot',
   },
   {
     id: 'prod-016',
@@ -144,7 +144,7 @@ export const dummyProducts: Product[] = [
     originalPrice: 50000,
     promoPrice: 35000,
     imageUrl: PLACEHOLDER_IMAGE,
-    category: 'pot-polybag',
+    category: 'pot',
     badge: 'Baru',
   },
   {

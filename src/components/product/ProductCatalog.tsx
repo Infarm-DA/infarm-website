@@ -6,13 +6,16 @@
 //   - Mobile: baris kontrol (Filter, Urutkan, chip kategori aktif) → bottom-sheet untuk filter & sort.
 //   - Sort (Terbaru / harga terendah / tertinggi) berlaku instan; filter kategori & harga staged
 //     (baru berlaku saat "Terapkan"). Chip kategori aktif bisa dihapus (langsung berlaku).
-// Data HANYA produk asli OMS (Supabase, /api/products/list) — tanpa dummy. Palet mengikuti brand.
+// Data HANYA produk asli OMS (Supabase) — tanpa dummy. Palet mengikuti brand.
+// Daftar produk dikirim server bersama halaman (initialProducts, src/lib/catalog-items.ts), jadi
+// kartu langsung tampil tanpa menunggu fetch /api/products/list di browser.
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/react'
 import { Filter, ArrowUpDown, X, ChevronDown, Check } from 'lucide-react'
-import type { Product, StoredProduct } from '@/types/product'
+import type { Product } from '@/types/product'
+import { CATALOG_PRIORITY_COUNT, type CatalogItem } from '@/lib/catalog-items'
 import { PRODUCT_CATEGORIES, getCategoryLabel } from '@/lib/data/categories'
 import ProductCard from '@/components/product/ProductCard'
 import BottomSheet from '@/components/checkout/BottomSheet'
@@ -36,33 +39,15 @@ function parseCategoryParam(param: string): string[] {
   return param.split(',').filter(Boolean)
 }
 
-export default function ProductCatalog() {
+export default function ProductCatalog({ initialProducts }: { initialProducts: CatalogItem[] }) {
   const searchParams = useSearchParams()
 
   // Nilai ?category= menurut Next. Berubah saat NAVIGASI (deep-link beranda, tautan kategori di
-  // MenuDrawer), TIDAK berubah saat kita memanggil replaceState sendiri di bawah.
+  // MenuDrawer) maupun saat syncUrl di bawah mengganti URL (Next 14.1+ menyelaraskan replaceState).
   const urlCategoryParam = searchParams.get('category') ?? ''
 
   // === Data produk OMS ===
-  const [products, setProducts] = useState<StoredProduct[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let active = true
-    fetch('/api/products/list')
-      .then((res) => res.json())
-      .then((data: { products?: StoredProduct[] }) => {
-        if (!active) return
-        setProducts((data.products ?? []).filter((p) => !p.archived))
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoading(false)
-      })
-    return () => {
-      active = false
-    }
-  }, [])
+  const products = initialProducts
 
   // === Filter TERPAKAI (dasar penyaringan) ===
   const [categories, setCategories] = useState<string[]>(() => parseCategoryParam(urlCategoryParam))
@@ -91,17 +76,20 @@ export default function ProductCatalog() {
     setDraftCategories(parseCategoryParam(urlCategoryParam))
   }
 
-  // Sinkron URL tanpa memicu navigasi Next (hindari Suspense fallback / re-render yang
-  // mengganggu animasi tutup bottom-sheet). URL tetap shareable/deep-link.
-  // Tracker di atas ikut diperbarui supaya klik kategori yang sama dari MenuDrawer setelah
-  // filter diubah manual tetap terdeteksi sebagai perubahan.
+  // Sinkron URL tanpa memicu navigasi Next (tanpa fetch/Suspense yang mengganggu animasi tutup
+  // bottom-sheet). URL tetap shareable/deep-link.
+  //
+  // `null` SENGAJA (pola resmi Next 14.1+): replaceState yang di-patch Next menyalin sendiri state
+  // internal router-nya, lalu ikut memperbarui useSearchParams ke URL baru. Dulu yang diteruskan
+  // window.history.state — isinya membawa penanda `__NA`, dan Next menganggap panggilan itu
+  // miliknya sendiri sehingga useSearchParams TIDAK diperbarui. Ditambah tracker yang diubah di
+  // sini, render berikutnya melihat URL lama ≠ tracker → filter di-reset ke kategori lama:
+  // pilih 2 kategori + Terapkan → hanya kategori sebelumnya yang tersisa (bug 27 Okt 2026).
+  // Tracker kini hanya diperbarui oleh blok di atas saat Next melaporkan URL baru; nilainya sama
+  // dengan filter yang baru diterapkan, jadi penyesuaian itu tak mengubah apa pun.
   function syncUrl(cats: string[]) {
     const href = cats.length ? `/products?category=${cats.join(',')}` : '/products'
-    // WAJIB meneruskan history.state yang ada, JANGAN null: Next menyimpan state router-nya di
-    // situ. Menimpanya dengan null merusak navigasi soft berikutnya (mis. klik kategori di
-    // MenuDrawer tak lagi memperbarui useSearchParams).
-    window.history.replaceState(window.history.state, '', href)
-    setSyncedCategoryParam(cats.join(','))
+    window.history.replaceState(null, '', href)
   }
 
   // === State sheet mobile ===
@@ -232,13 +220,11 @@ export default function ProductCatalog() {
           <div>
             <h1 className="text-2xl font-bold text-brand-primary sm:text-3xl">{heading}</h1>
             <p className="mt-1 text-sm text-zinc-500">
-              {loading
-                ? 'Memuat produk…'
-                : // "{n} produk" + " · {Kategori}" bila TEPAT satu kategori aktif (label rapi, bukan slug).
-                  // Multi-kategori/filter lain cukup terlihat dari state UI filter → tak ditambah ke label.
-                  `${visible.length} produk${
-                    categories.length === 1 ? ` · ${getCategoryLabel(categories[0]) ?? ''}` : ''
-                  }`}
+              {/* "{n} produk" + " · {Kategori}" bila TEPAT satu kategori aktif (label rapi, bukan slug).
+                  Multi-kategori/filter lain cukup terlihat dari state UI filter → tak ditambah ke label. */}
+              {`${visible.length} produk${
+                categories.length === 1 ? ` · ${getCategoryLabel(categories[0]) ?? ''}` : ''
+              }`}
             </p>
           </div>
           {/* Sort dropdown — hanya desktop (mobile pakai tombol Urutkan). Custom Listbox (Headless UI)
@@ -288,9 +274,9 @@ export default function ProductCatalog() {
         {visible.length > 0 ? (
           <>
             <ul className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
-              {rendered.map((product) => (
+              {rendered.map((product, i) => (
                 <li key={product.id}>
-                  <ProductCard product={product} />
+                  <ProductCard product={product} priority={i < CATALOG_PRIORITY_COUNT} />
                 </li>
               ))}
             </ul>
@@ -312,11 +298,9 @@ export default function ProductCatalog() {
             )}
           </>
         ) : (
-          !loading && (
-            <p className="py-16 text-center text-sm text-zinc-400">
-              Tidak ada produk yang cocok dengan filter.
-            </p>
-          )
+          <p className="py-16 text-center text-sm text-zinc-400">
+            Tidak ada produk yang cocok dengan filter.
+          </p>
         )}
       </section>
 

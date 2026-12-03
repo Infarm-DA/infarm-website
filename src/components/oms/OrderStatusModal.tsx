@@ -8,10 +8,12 @@
 import { useState } from 'react'
 import { X, Loader2, Package, AlertTriangle, Truck, Tag } from 'lucide-react'
 import { formatRupiah } from '@/lib/format'
+import { barisKemasPaket } from '@/lib/paket'
 import { nextStatuses, isFinalStatus } from '@/lib/order-status-machine'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
 import { PROMOTION_TYPE_LABELS, type PromotionType } from '@/types/promotion'
+import DeliveryProofSection from '@/components/oms/DeliveryProofSection'
 
 type OrderStatusModalProps = {
   order: Order
@@ -33,6 +35,10 @@ type ThirdPartyReport = {
   // Hanya diisi laporan penghapusan penjemputan (MGT-66); laporan Xendit tak punya keduanya.
   httpStatus?: number
   attempts?: number
+  // Hanya laporan penutupan tagihan: gateway yang menerbitkannya (pesanan lama bisa masih Xendit).
+  provider?: 'midtrans' | 'xendit'
+  // Tagihan DANA yang tak bisa ditutup lewat API tapi mati sendiri — catatan, bukan pekerjaan manual.
+  selfExpiring?: boolean
 }
 
 // Modal update status untuk satu pesanan.
@@ -58,6 +64,8 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
   const [issues, setIssues] = useState<PostCancelIssue[]>([])
   // Pesanan yang sudah tersimpan, ditahan sampai admin menutup peringatan di atas.
   const [savedOrder, setSavedOrder] = useState<Order | null>(null)
+  // Catatan setelah pembatalan yang TIDAK menuntut tindakan (mis. tagihan DANA yang mati sendiri).
+  const [notes, setNotes] = useState<string[]>([])
 
   const requiresShipping = status === 'Dikirim'
   const changed = status !== current
@@ -152,18 +160,26 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
       }
 
       const tagihan = data.invoiceExpiry
-      if (tagihan?.attempted && tagihan.ok === false) {
+      const catatan: string[] = []
+      if (tagihan?.attempted && tagihan.ok === false && tagihan.selfExpiring) {
+        catatan.push(
+          'Tagihan DANA tidak bisa ditutup lewat API Midtrans, tapi akan kedaluwarsa sendiri dalam 15 menit sejak dibuat. Tidak perlu tindakan. Bila pembeli sempat membayar, pesanan otomatis masuk daftar Pengembalian Dana.',
+        )
+      } else if (tagihan?.attempted && tagihan.ok === false) {
+        const midtrans = tagihan.provider === 'midtrans'
         gagal.push({
-          judul: 'Tagihan Xendit MASIH BISA DIBAYAR',
-          penjelasan:
-            'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
+          judul: `Tagihan ${midtrans ? 'Midtrans' : 'Xendit'} MASIH BISA DIBAYAR`,
+          penjelasan: midtrans
+            ? 'Matikan tagihannya manual di dashboard Midtrans: Transactions → cari No. Pesanan / Order ID (untuk DANA cari Transaction ID) → Expire. Kalau pembeli terlanjur membayarnya lewat Virtual Account, uangnya TIDAK BISA dikembalikan lewat Midtrans — harus ditransfer manual ke rekening pembeli.'
+            : 'Matikan tagihannya manual di dashboard Xendit. Kalau pembeli terlanjur membayarnya lewat transfer bank, uangnya TIDAK BISA dikembalikan lewat Xendit — harus ditransfer manual ke rekening pembeli.',
           detail: `${tagihan.reason ?? 'unknown'}${tagihan.detail ? `: ${tagihan.detail}` : ''}`,
         })
       }
 
-      if (gagal.length > 0) {
+      if (gagal.length > 0 || catatan.length > 0) {
         setSavedOrder(data.order)
         setIssues(gagal)
+        setNotes(catatan)
         return
       }
 
@@ -193,8 +209,16 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
         <div className="flex-1 overflow-y-auto px-5 py-4">
           {/* === Ringkasan order === */}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-            <dt className="text-gray-500">No. Invoice</dt>
+            {/* Penamaan sama dengan ekspor CSV (29 Nov 2026): No. Pesanan = nomor pembeli (INV-…, acak),
+                No. Invoice = nomor pembukuan tim FAT (SI.WEB.…, berurutan) yang baru ada setelah Lunas. */}
+            <dt className="text-gray-500">No. Pesanan</dt>
             <dd className="text-right font-semibold text-emerald-700">{invoice}</dd>
+            {order.nomorInvoiceFat && (
+              <>
+                <dt className="text-gray-500">No. Invoice</dt>
+                <dd className="text-right font-medium text-gray-900">{order.nomorInvoiceFat}</dd>
+              </>
+            )}
             <dt className="text-gray-500">Customer</dt>
             <dd className="text-right font-medium text-gray-900">{order.customerName}</dd>
             <dt className="text-gray-500">Total</dt>
@@ -264,23 +288,50 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
                 <li className="px-3 py-3 text-sm text-gray-400">Tidak ada item.</li>
               ) : (
                 order.items.map((item, i) => (
-                  <li key={`${item.productId}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Package className="h-4 w-4 shrink-0 text-gray-300" />
-                      <span className="truncate text-gray-700">{item.name}</span>
-                      <span className="shrink-0 text-gray-400">×{item.quantity}</span>
-                      {item.isPromoItem && (
-                        <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
-                          Hadiah
-                        </span>
-                      )}
-                    </span>
-                    <span className="shrink-0 font-medium text-gray-900">{formatRupiah(item.price * item.quantity)}</span>
+                  <li key={`${item.productId}-${i}`} className="px-3 py-2.5 text-sm">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="flex min-w-0 items-center gap-2">
+                        <Package className="h-4 w-4 shrink-0 text-gray-300" />
+                        <span className="truncate text-gray-700">{item.name}</span>
+                        <span className="shrink-0 text-gray-400">×{item.quantity}</span>
+                        {item.isPromoItem && (
+                          <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+                            Hadiah
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 font-medium text-gray-900">{formatRupiah(item.price * item.quantity)}</span>
+                    </div>
+                    {/* Produk paket: isi yang harus dikemas gudang, dari potret saat checkout
+                        (jumlah per paket × jumlah baris ini) — bukan isi paket saat ini. */}
+                    {item.komponenPaket && item.komponenPaket.length > 0 && (
+                      <div className="mt-1.5 ml-6 rounded-md bg-gray-50 px-2.5 py-1.5">
+                        <p className="text-xs font-medium text-gray-500">Isi paket:</p>
+                        <ul className="mt-0.5 space-y-0.5">
+                          {barisKemasPaket(item.komponenPaket, item.quantity, item.komponenLabels).map((k) => (
+                            <li key={k.key} className="flex gap-1.5 text-xs text-gray-600">
+                              <span className="shrink-0 font-semibold text-gray-800">{k.quantity}×</span>
+                              <span className="min-w-0">
+                                {k.name}
+                                {k.variantName ? ` — ${k.variantName}` : ''}
+                                {k.sku && <span className="text-gray-400"> ({k.sku})</span>}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
                   </li>
                 ))
               )}
             </ul>
           </div>
+
+          {/* === Bukti pengiriman (foto/video kurir, khusus admin) === */}
+          <DeliveryProofSection
+            invoice={order.orderId.replace(/^#/, '')}
+            delivered={Boolean(order.deliveredAt) || order.status === 'Selesai'}
+          />
 
           {/* === Status pesanan === */}
           <div className="mt-5">
@@ -357,7 +408,7 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
           )}
 
           {/* === Apa yang akan terjadi pada penjemputannya (sebelum menyimpan) === */}
-          {willCancelPickup && issues.length === 0 && (
+          {willCancelPickup && issues.length === 0 && notes.length === 0 && (
             <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3.5">
               <p className="flex items-start gap-2 text-sm font-semibold text-sky-900">
                 <Truck className="mt-0.5 h-4 w-4 flex-none" />
@@ -383,7 +434,7 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
               Muncul saat membatalkan pesanan yang SUDAH LUNAS. Membatalkan tidak mengembalikan
               uang apa pun — dan untuk transfer bank, Xendit bahkan tak bisa melakukannya.
               Peringatan ini ada supaya admin tak menutup modal dengan anggapan urusannya selesai. */}
-          {willNeedRefund && issues.length === 0 && (
+          {willNeedRefund && issues.length === 0 && notes.length === 0 && (
             <div className="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-3.5">
               <p className="flex items-start gap-2 text-sm font-semibold text-amber-900">
                 <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" />
@@ -426,6 +477,18 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
             </div>
           )}
 
+          {/* === Catatan setelah pembatalan — informasi, bukan pekerjaan manual === */}
+          {notes.length > 0 && (
+            <div className="mt-4 rounded-lg border border-sky-200 bg-sky-50 p-3.5">
+              <p className="text-sm font-semibold text-sky-900">Pesanan sudah dibatalkan.</p>
+              {notes.map((note) => (
+                <p key={note} className="mt-1.5 text-xs leading-relaxed text-sky-800">
+                  {note}
+                </p>
+              ))}
+            </div>
+          )}
+
           {/* Pesan error */}
           {error && (
             <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
@@ -446,6 +509,14 @@ export default function OrderStatusModal({ order, onClose, onUpdated }: OrderSta
               className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-amber-700"
             >
               Mengerti, saya tangani manual
+            </button>
+          ) : notes.length > 0 ? (
+            <button
+              type="button"
+              onClick={acknowledgeFailure}
+              className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-700"
+            >
+              Tutup
             </button>
           ) : (
             <>

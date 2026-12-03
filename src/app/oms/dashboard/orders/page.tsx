@@ -6,26 +6,37 @@
 // Filter tersimpan di URL query params untuk persistence saat reload/share link.
 
 import { Suspense, useEffect, useState } from 'react'
+import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { Download, ChevronLeft, ChevronRight, Inbox, Eye, AlertTriangle, CalendarClock } from 'lucide-react'
+import { Download, ChevronLeft, ChevronRight, Inbox, Eye, AlertTriangle, CalendarClock, XCircle } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import BulkCancelModal from '@/components/oms/BulkCancelModal'
 import OrderStatusModal from '@/components/oms/OrderStatusModal'
 import PickupScheduleCard from '@/components/oms/PickupScheduleCard'
 import WarehouseMultiFilter from '@/components/oms/WarehouseMultiFilter'
 import DateRangePicker from '@/components/oms/DateRangePicker'
 import { paymentMethodLabel } from '@/lib/payment-method'
-import { orderExportFileName } from '@/lib/order-export'
+import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
+import { canRebook, canRecordManualShipment, type ManualShipmentInput } from '@/lib/shipment-actions'
+import ManualShipmentModal from '@/components/oms/ManualShipmentModal'
 import type {
   Order,
   OrderFulfillmentStatus,
   OrderPaymentStatus,
+  RefundStatus,
 } from '@/types/order'
+import { formatDateTime, formatRupiah } from '@/lib/format'
+import {
+  applyStatusSnapshots,
+  shouldRefreshOnFocus,
+  type StatusSnapshot,
+} from '@/lib/order-status-refresh'
 
-// Jeda polling sinkronisasi status kurir selama tab OMS dibuka.
-// 90 detik: cukup rapat untuk terasa hidup bagi admin yang sedang memantau, cukup longgar untuk
-// tidak menghujani API kurir. Scan kurir sendiri tertunda menit-an, jadi memperkecil angka ini
-// tak membuat datanya lebih segar — hanya menambah panggilan.
+// Jeda penyegaran status (baca DB, /api/oms/orders/statuses) selama tab OMS dibuka.
+// 90 detik: cukup rapat untuk terasa hidup bagi admin yang sedang memantau. Sejak 30 Nov 2026 yang
+// dipanggil tiap putaran hanya query DB kecil, bukan lagi API kurir — perubahan dari webhook
+// Mengantar muncul paling lambat satu putaran, atau seketika saat admin kembali ke tab.
 const SYNC_INTERVAL_MS = 90_000
 
 // === Konfigurasi Tab & Pagination ===
@@ -65,16 +76,23 @@ function OrdersContent() {
 
   // === State ===
   const [orders, setOrders] = useState<Order[]>([])
-  // true = akun 'staff': data pembeli tersensor dari server & ekspor CSV tanpa kolom pembeli.
-  // Awalnya true (tertutup) sampai server menjawab.
-  const [buyerPiiMasked, setBuyerPiiMasked] = useState(true)
   const [couriers, setCouriers] = useState<string[]>([])
   // Gudang aktif untuk dropdown filter (dari endpoint list, bukan /api/warehouses/list — supaya
   // halaman ini tetap satu request).
   const [warehouses, setWarehouses] = useState<{ id: string; nama: string }[]>([])
+  // Kolom Gudang hanya berguna bila ada lebih dari satu gudang aktif. Dengan satu gudang isinya
+  // selalu sama dan hanya mendorong kolom Aksi keluar layar (keputusan pemilik 10 Nov 2026). Muncul
+  // lagi otomatis begitu gudang kedua diaktifkan — jangan diganti penghapusan permanen.
+  const showWarehouseColumn = warehouses.length > 1
+  // +1 untuk kolom kotak centang di paling kiri.
+  const columnCount = showWarehouseColumn ? 11 : 10
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null)
+  // Pesanan yang dicentang untuk aksi massal (nomor invoice). Bertahan saat pindah halaman tabel,
+  // dikosongkan saat filter berubah — pilihan yang tak lagi terlihat di daftar tak boleh ikut diproses.
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  const [bulkCancelOpen, setBulkCancelOpen] = useState(false)
   const [toast, setToast] = useState('')
   // Waktu sinkronisasi terakhir dengan kurir. null = belum pernah (atau gagal terus).
   const [syncedAt, setSyncedAt] = useState<Date | null>(null)
@@ -161,6 +179,57 @@ function OrdersContent() {
   // jawabannya tak membuktikan apa pun. Tanpa tombol ini, penghapusan manual — jalan terakhir yang
   // disarankan sistem sendiri — tak punya cara membersihkan tandanya, dan baris yang sudah beres
   // terus menampilkan alarm. Alarm palsu yang dibiarkan membuat alarm berikutnya ikut diabaikan.
+  // Invoice yang stok tertundanya sedang dicoba kembalikan (tombol di kolom Status).
+  const [mengulangStok, setMengulangStok] = useState('')
+
+  // Mencoba lagi mengembalikan stok pesanan batal yang sebagian stoknya gagal kembali (audit U4).
+  // Cron pagi juga mencobanya; tombol ini untuk admin yang tak mau menunggu sampai besok.
+  async function cobaKembalikanStok(target: Order) {
+    if (mengulangStok) return
+    setMengulangStok(target.orderId)
+    try {
+      const res = await fetch('/api/oms/stock-restore/retry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        outcome?: 'NONE' | 'IN_PROGRESS' | 'RESTORED' | 'STILL_FAILING'
+        remainingUnits?: number
+      }
+      if (!res.ok) {
+        setToast(data.error ?? 'Gagal mencoba mengembalikan stok.')
+        return
+      }
+      if (data.outcome === 'RESTORED' || data.outcome === 'NONE') {
+        setOrders((prev) =>
+          prev.map((o) => (o.orderId === target.orderId ? { ...o, stockRestorePendingUnits: undefined } : o)),
+        )
+        setToast(
+          data.outcome === 'RESTORED'
+            ? `Stok ${target.orderId} berhasil dikembalikan ke gudang.`
+            : `Stok ${target.orderId} sudah tidak tertunda.`,
+        )
+        return
+      }
+      if (data.outcome === 'IN_PROGRESS') {
+        setToast('Stok pesanan ini sedang dicoba dikembalikan oleh proses lain. Muat ulang sebentar lagi.')
+        return
+      }
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.orderId === target.orderId ? { ...o, stockRestorePendingUnits: data.remainingUnits } : o,
+        ),
+      )
+      setToast(`Masih gagal: ${data.remainingUnits ?? '?'} unit belum kembali. Cek Kelola Stok sebelum menambah manual.`)
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMengulangStok('')
+    }
+  }
+
   async function tandaiSudahDihapus(target: Order) {
     if (mengulangHapus) return
     const yakin = window.confirm(
@@ -197,6 +266,106 @@ function OrdersContent() {
     }
   }
 
+  // Invoice yang sedang dibooking ulang (tombol di kolom No. Resi).
+  const [membookingUlang, setMembookingUlang] = useState('')
+
+  // Membooking ulang kurir untuk pesanan Lunas yang booking-nya gagal atau tak pernah berjalan.
+  //
+  // Sampai 10 Nov 2026 notifikasi "Booking kurir gagal" menyuruh admin booking ulang tanpa ada
+  // tombolnya. Konfirmasi wajib: booking yang berhasil memotong saldo Mengantar.
+  async function bookingUlang(target: Order) {
+    if (membookingUlang) return
+    const yakin = window.confirm(
+      `Booking ulang kurir untuk ${target.orderId}?\n\n` +
+        'Bila berhasil, saldo Mengantar terpotong dan resi terbit. ' +
+        'Kalau kurir sebelumnya menolak rute, booking ulang akan gagal lagi — booking kurir lain di dashboard Mengantar.',
+    )
+    if (!yakin) return
+
+    setMembookingUlang(target.orderId)
+    try {
+      const res = await fetch('/api/oms/shipments/rebook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        outcome?:
+          | { status: 'BOOKED'; trackingNumber: string; service: string }
+          | { status: 'DEFERRED'; pickupDate: string }
+          | { status: 'FAILED'; reason: string; detail: string }
+          | { status: 'ALREADY_BOOKED' | 'IN_PROGRESS' | 'BOOKED_BUT_NOT_SAVED'; trackingNumber?: string }
+      }
+
+      if (!res.ok || !data.outcome) {
+        setToast(data.error ?? 'Booking ulang gagal diproses.')
+        return
+      }
+
+      const o = data.outcome
+      if (o.status === 'BOOKED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId
+              ? { ...x, trackingNumber: o.trackingNumber, shipmentStatus: 'BOOKED', shipmentError: undefined }
+              : x,
+          ),
+        )
+        setToast(`Resi ${o.trackingNumber} terbit untuk ${target.orderId}.`)
+      } else if (o.status === 'DEFERRED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId ? { ...x, shipmentStatus: 'DEFERRED', pickupDate: o.pickupDate } : x,
+          ),
+        )
+        setToast(`Jemput ${formatPickupDay(o.pickupDate)} di luar jendela Mengantar — dibooking otomatis nanti.`)
+      } else if (o.status === 'FAILED') {
+        setOrders((prev) =>
+          prev.map((x) =>
+            x.orderId === target.orderId
+              ? { ...x, shipmentStatus: 'FAILED', shipmentError: `${o.reason}: ${o.detail}` }
+              : x,
+          ),
+        )
+        setToast(`Booking ${target.orderId} masih gagal (${o.reason}). Booking di dashboard Mengantar, lalu catat resinya manual.`)
+      } else if (o.status === 'BOOKED_BUT_NOT_SAVED') {
+        setToast(`Resi ${o.trackingNumber} terbit tapi GAGAL disimpan. Catat resinya manual.`)
+      } else {
+        setToast(`${target.orderId} sedang/sudah dibooking. Muat ulang halaman.`)
+      }
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMembookingUlang('')
+    }
+  }
+
+  // Pesanan yang sedang dibuka di form "Catat resi manual".
+  const [manualOrder, setManualOrder] = useState<Order | null>(null)
+
+  // Resi manual tersimpan → perbarui baris di tempat (status tetap Diproses), tutup form + toast.
+  function handleManualSaved(input: ManualShipmentInput) {
+    const target = manualOrder
+    if (!target) return
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.orderId === target.orderId
+          ? {
+              ...o,
+              trackingNumber: input.trackingNumber,
+              shipmentStatus: 'BOOKED',
+              shipmentError: undefined,
+              pickupDate: input.pickupDate,
+              logistics: { courier: input.courier, service: input.service },
+            }
+          : o,
+      ),
+    )
+    setManualOrder(null)
+    setToast(`Resi ${input.trackingNumber} dicatat untuk ${target.orderId}.`)
+  }
+
   // Ganti data order di tabel (in-place) setelah update sukses, lalu tutup modal + toast
   function handleUpdated(updated: Order) {
     setOrders((prev) => prev.map((o) => (o.orderId === updated.orderId ? updated : o)))
@@ -227,10 +396,10 @@ function OrdersContent() {
 
     fetch(url)
       .then((res) => res.json())
-      .then((data: { orders?: Order[]; buyerPiiMasked?: boolean; couriers?: string[]; warehouses?: { id: string; nama: string }[] }) => {
+      .then((data: { orders?: Order[]; couriers?: string[]; warehouses?: { id: string; nama: string }[] }) => {
         if (active) {
           setOrders(data.orders ?? [])
-          setBuyerPiiMasked(data.buyerPiiMasked === true)
+          setChecked(new Set())
           if (data.couriers) setCouriers(data.couriers)
           if (data.warehouses) setWarehouses(data.warehouses)
         }
@@ -269,7 +438,11 @@ function OrdersContent() {
   useEffect(() => {
     if (!pageInvoices) return
     let active = true
+    let lastRefreshMs: number | null = null
 
+    // Bertanya ke API KURIR (lambat, sampai 4 dtk per resi) lalu menaikkan status yang tertinggal.
+    // Sejak webhook Mengantar mendorong status langsung ke DB, ini hanya CADANGAN untuk webhook
+    // yang hilang — cukup sekali saat baris yang tampil berubah, tidak lagi tiap 90 detik.
     async function sync() {
       try {
         const res = await fetch('/api/orders/sync-tracking', {
@@ -304,17 +477,48 @@ function OrdersContent() {
       }
     }
 
+    // Membaca status/pembayaran/resi TERKINI dari DB kita (satu query kecil, tanpa panggilan kurir).
+    // Inilah yang membuat perubahan dari webhook Mengantar, webhook pembayaran, atau admin lain
+    // muncul tanpa admin me-refresh halaman.
+    async function refreshStatuses() {
+      lastRefreshMs = Date.now()
+      try {
+        const res = await fetch('/api/oms/orders/statuses', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ invoices: pageInvoices.split(',') }),
+        })
+        if (!res.ok || !active) return
+        const data: { orders?: StatusSnapshot[] } = await res.json()
+        if (!active) return
+        setSyncedAt(new Date())
+        // Sama seperti sync(): baris di-patch di tempat, tidak dimuat ulang (lihat komentar di
+        // atas) — baris yang kini tak cocok dengan tab filter tetap tampil sampai muat ulang.
+        setOrders((prev) => applyStatusSnapshots(prev, data.orders ?? []))
+      } catch {
+        // Gangguan jaringan: tabel dibiarkan apa adanya, dicoba lagi di putaran berikutnya.
+      }
+    }
+
     sync()
 
-    // Polling ringan selama tab dibuka, supaya admin yang sedang memantau tak perlu me-refresh.
-    // Dilewati saat tab tersembunyi: tak ada yang melihat = tak perlu memanggil kurir.
+    // Penyegaran berkala selama tab terlihat. Dilewati saat tab tersembunyi: tak ada yang melihat.
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') sync()
+      if (document.visibilityState === 'visible') refreshStatuses()
     }, SYNC_INTERVAL_MS)
+
+    // Kembali ke tab OMS → segarkan saat itu juga, tak perlu menunggu putaran berikutnya.
+    function onVisibilityChange() {
+      if (document.visibilityState === 'visible' && shouldRefreshOnFocus(lastRefreshMs, Date.now())) {
+        refreshStatuses()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
 
     return () => {
       active = false
       clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
     }
   }, [pageInvoices])
 
@@ -368,59 +572,70 @@ function OrdersContent() {
     updateFilters({ status: tab === 'Semua' ? null : tab })
   }
 
-  // === Helper: Ekspor pesanan ter-filter ke CSV ===
-  // Mengekspor `orders` (sudah difilter server-side sesuai filter aktif) sebagai file CSV.
-  function exportCsv() {
-    if (orders.length === 0) return
+  // === Helper: Pilih banyak pesanan ===
+  const checkedOrders = orders.filter((o) => checked.has(o.orderId))
+  const pageAllChecked = pageOrders.length > 0 && pageOrders.every((o) => checked.has(o.orderId))
+  const pageSomeChecked = pageOrders.some((o) => checked.has(o.orderId))
 
-    // Bungkus nilai dengan tanda kutip + escape kutip ganda (aman untuk koma/newline)
-    const esc = (val: string | number | undefined | null): string => {
-      const s = String(val ?? '')
-      return `"${s.replace(/"/g, '""')}"`
+  function toggleChecked(invoice: string) {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(invoice)) next.delete(invoice)
+      else next.add(invoice)
+      return next
+    })
+  }
+
+  // Centang/lepas semua baris di HALAMAN tabel yang sedang tampil saja — bukan seluruh hasil filter,
+  // supaya admin hanya memproses baris yang benar-benar ia lihat.
+  function togglePageChecked() {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const o of pageOrders) {
+        if (pageAllChecked) next.delete(o.orderId)
+        else next.add(o.orderId)
+      }
+      return next
+    })
+  }
+
+  // Pesanan yang berhasil dibatalkan massal: ganti barisnya di tabel & lepaskan centangnya.
+  function handleBulkCancelled(updated: Order[]) {
+    if (updated.length === 0) return
+    const byId = new Map(updated.map((o) => [o.orderId, o]))
+    setOrders((prev) => prev.map((o) => byId.get(o.orderId) ?? o))
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const id of byId.keys()) next.delete(id)
+      return next
+    })
+  }
+
+  // === Helper: Ekspor pesanan ter-filter ke CSV ===
+  // Mengekspor `orders` (sudah difilter server-side sesuai filter aktif) sebagai file CSV, SATU
+  // BARIS PER PRODUK — kolom & aturannya di lib/order-export.ts (pesanan Dibatalkan tidak ikut,
+  // data pembeli tidak ikut untuk peran apa pun).
+  // `list` = pesanan yang diekspor; bawaan seluruh hasil filter, atau hanya yang dicentang.
+  function exportCsv(list: Order[] = orders) {
+    const rows = orderItemExportRows(list, (iso) => formatDateTime(iso, iso), warehouseLabel)
+    if (rows.length === 0) {
+      // Pesanan Dibatalkan tak ikut laporan, jadi tab "Dibatalkan" atau filter yang hanya berisi
+      // pesanan batal menghasilkan 0 baris. Dulu tombol utama berhenti diam-diam di sini dan admin
+      // mengira tombolnya rusak — kini selalu diberi tahu.
+      setToast(
+        list !== orders
+          ? 'Pesanan terpilih semuanya Dibatalkan — tidak ada yang diekspor.'
+          : 'Tidak ada pesanan yang bisa diekspor. Pesanan Dibatalkan tidak ikut laporan.',
+      )
+      return
     }
 
-    // Peran 'staff' (buyerPiiMasked) mengekspor TANPA kolom Customer & Telepon — keputusan pemilik
-    // 2026-10-13: file ekspor mudah berpindah tangan, jadi tak memuat data pembeli sama sekali,
-    // bahkan dalam bentuk tersensor. Datanya sendiri sudah tersensor dari server (lib/oms-pii.ts).
-    const buyerColumns = buyerPiiMasked ? [] : ['Customer', 'Telepon']
-    const headers = [
-      'No. Invoice',
-      ...buyerColumns,
-      'Total',
-      'Kurir',
-      'Layanan',
-      'No. Resi',
-      'Status Booking Kurir',
-      'Pembayaran',
-      // Dipakai saat merekap pesanan yang perlu pengembalian dana: jalur transfer bank dan
-      // e-wallet ditangani sangat berbeda, dan tanpa kolom ini rekapnya harus dicocokkan manual.
-      'Metode Bayar',
-      'Status',
-      'Gudang',
-      'Tanggal',
-    ]
-
-    const rows = orders.map((o) =>
-      [
-        formatInvoice(o.orderId),
-        ...(buyerPiiMasked ? [] : [o.customerName, o.customerPhone ?? '']),
-        o.totalAmount,
-        o.logistics?.courier ?? '',
-        o.logistics?.service ?? '',
-        o.trackingNumber ?? '',
-        o.shipmentStatus === 'FAILED' ? `GAGAL: ${o.shipmentError ?? ''}` : (o.shipmentStatus ?? ''),
-        o.paymentStatus,
-        paymentMethodLabel(o.paymentMethod) ?? '',
-        o.status ?? '',
-        warehouseLabel(o),
-        formatDate(o.date),
-      ]
-        .map(esc)
-        .join(','),
-    )
+    // Bungkus nilai dengan tanda kutip + escape kutip ganda (aman untuk koma/newline)
+    const esc = (val: string | number): string => `"${String(val).replace(/"/g, '""')}"`
+    const lines = [ORDER_ITEM_EXPORT_HEADERS, ...rows].map((r) => r.map(esc).join(','))
 
     // BOM (﻿) agar Excel membaca UTF-8 dengan benar (karakter Indonesia)
-    const csv = '﻿' + [headers.map(esc).join(','), ...rows].join('\r\n')
+    const csv = '﻿' + lines.join('\r\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
 
@@ -448,13 +663,13 @@ function OrdersContent() {
                 sesegar apa, tak perlu disuruh mengkliknya. */}
             {syncedAt && (
               <p className="mt-1 text-xs text-gray-400">
-                Status kurir disinkronkan {formatClock(syncedAt)}
+                Status diperbarui {formatClock(syncedAt)}
               </p>
             )}
           </div>
           <button
             type="button"
-            onClick={exportCsv}
+            onClick={() => exportCsv()}
             disabled={loading || orders.length === 0}
             className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -632,34 +847,76 @@ function OrdersContent() {
 
         {/* === Tabel Pesanan === */}
         <div className="mt-6 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          {/* Bilah aksi massal — muncul hanya saat ada pesanan yang dicentang */}
+          {checked.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 border-b border-emerald-100 bg-emerald-50 px-5 py-3 text-sm">
+              <span className="font-semibold text-emerald-800">{checkedOrders.length} pesanan dipilih</span>
+              <button
+                type="button"
+                onClick={() => exportCsv(checkedOrders)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Ekspor terpilih
+              </button>
+              <button
+                type="button"
+                onClick={() => setBulkCancelOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-600 hover:bg-red-50"
+              >
+                <XCircle className="h-3.5 w-3.5" />
+                Batalkan yang belum dibayar
+              </button>
+              <button
+                type="button"
+                onClick={() => setChecked(new Set())}
+                className="ml-auto text-xs font-semibold text-gray-500 hover:text-gray-800"
+              >
+                Hapus pilihan
+              </button>
+            </div>
+          )}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-emerald-50/60 text-xs font-semibold uppercase tracking-wide text-gray-500">
                 <tr>
-                  <th className="px-5 py-3.5">No. Invoice</th>
-                  <th className="px-5 py-3.5">Customer</th>
-                  <th className="px-5 py-3.5">Total</th>
-                  <th className="px-5 py-3.5">Logistik</th>
-                  <th className="px-5 py-3.5">No. Resi</th>
-                  <th className="px-5 py-3.5">Pembayaran</th>
-                  <th className="px-5 py-3.5">Status</th>
+                  <th className="w-8 py-3 pl-4 pr-0">
+                    <input
+                      type="checkbox"
+                      aria-label="Pilih semua pesanan di halaman ini"
+                      checked={pageAllChecked}
+                      ref={(el) => {
+                        if (el) el.indeterminate = pageSomeChecked && !pageAllChecked
+                      }}
+                      onChange={togglePageChecked}
+                      disabled={loading || pageOrders.length === 0}
+                      className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
+                    />
+                  </th>
+                  <th className="px-3 py-3">No. Pesanan</th>
+                  <th className="px-3 py-3">Customer</th>
+                  <th className="px-3 py-3">Total</th>
+                  <th className="px-3 py-3">Logistik</th>
+                  <th className="px-3 py-3">No. Resi</th>
+                  <th className="px-3 py-3">Pembayaran</th>
+                  <th className="px-3 py-3">Status</th>
                   {/* Ditaruh setelah Status agar status pesanan & gudang pemenuhnya terbaca sekali scan */}
-                  <th className="px-5 py-3.5">Gudang</th>
-                  <th className="px-5 py-3.5">Tanggal</th>
-                  <th className="px-5 py-3.5 text-right">Aksi</th>
+                  {showWarehouseColumn && <th className="px-3 py-3">Gudang</th>}
+                  <th className="px-3 py-3">Tanggal</th>
+                  <th className="px-3 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {/* Loading / kosong */}
                 {loading ? (
                   <tr>
-                    <td colSpan={10} className="px-5 py-12 text-center text-sm text-gray-400">
+                    <td colSpan={columnCount} className="px-3 py-12 text-center text-sm text-gray-400">
                       Memuat pesanan…
                     </td>
                   </tr>
                 ) : pageOrders.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="px-5 py-16 text-center">
+                    <td colSpan={columnCount} className="px-3 py-16 text-center">
                       <Inbox className="mx-auto h-8 w-8 text-gray-300" />
                       <p className="mt-2 text-sm font-medium text-gray-500">
                         Belum ada pesanan
@@ -671,24 +928,37 @@ function OrdersContent() {
                   </tr>
                 ) : (
                   pageOrders.map((order) => (
-                    <tr key={order.orderId} className="hover:bg-gray-50/70">
-                      {/* No. Invoice */}
-                      <td className="px-5 py-4 font-semibold text-emerald-700">
+                    <tr
+                      key={order.orderId}
+                      className={checked.has(order.orderId) ? 'bg-emerald-50/50' : 'hover:bg-gray-50/70'}
+                    >
+                      {/* Kotak centang aksi massal */}
+                      <td className="w-8 py-3 pl-4 pr-0">
+                        <input
+                          type="checkbox"
+                          aria-label={`Pilih pesanan ${order.orderId}`}
+                          checked={checked.has(order.orderId)}
+                          onChange={() => toggleChecked(order.orderId)}
+                          className="h-4 w-4 cursor-pointer rounded border-gray-300 accent-emerald-700"
+                        />
+                      </td>
+                      {/* No. Pesanan */}
+                      <td className="px-3 py-3 font-semibold text-emerald-700">
                         {formatInvoice(order.orderId)}
                       </td>
                       {/* Customer + telepon */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         <p className="font-semibold text-gray-900">{order.customerName}</p>
                         {order.customerPhone && (
                           <p className="text-xs text-gray-400">{order.customerPhone}</p>
                         )}
                       </td>
                       {/* Total */}
-                      <td className="px-5 py-4 font-semibold text-gray-900">
+                      <td className="px-3 py-3 font-semibold text-gray-900">
                         {formatRupiah(order.totalAmount)}
                       </td>
                       {/* Logistik */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         {order.logistics ? (
                           <>
                             <p className="font-medium text-gray-700">
@@ -706,7 +976,7 @@ function OrdersContent() {
                           Pembayaran sudah masuk pada titik itu, jadi baris seperti ini WAJIB
                           terlihat: tanpa penanda, resi kosong tak bisa dibedakan dari pesanan
                           yang memang belum waktunya dibooking. */}
-                      <td className="px-5 py-4 font-mono text-xs text-gray-500">
+                      <td className="px-3 py-3 font-mono text-xs text-gray-500">
                         {order.trackingNumber ? (
                           // Tautan ke halaman lacak INTERNAL, bukan ke situs J&T (menutup API-MGT-034).
                           //
@@ -738,8 +1008,50 @@ function OrdersContent() {
                             <AlertTriangle className="h-3 w-3" />
                             Booking gagal
                           </span>
+                        ) : order.shipmentStatus === 'DEFERRED' ? (
+                          // Ditunda karena tanggal jemputnya di luar jendela H+2 Mengantar (libur
+                          // panjang). Bukan masalah: cron mengantar-pickup membookingnya sendiri.
+                          <span
+                            title="Mengantar hanya menerima penjemputan sampai lusa. Resi terbit otomatis saat tanggalnya masuk jendela (cron 06.00 WIB)."
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-sky-50 px-2 py-1 font-sans text-[11px] font-semibold text-sky-800"
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            Dibooking otomatis{order.pickupDate ? ` · jemput ${formatPickupDay(order.pickupDate)}` : ''}
+                          </span>
                         ) : (
                           '—'
+                        )}
+
+                        {/* Booking ulang: pesanan Lunas yang booking-nya gagal (FAILED) atau tak
+                            pernah berjalan. Aturannya sama dengan server (lib/shipment-actions.ts). */}
+                        {(canRebook(order) || (order.shipmentStatus && canRecordManualShipment(order))) && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {canRebook(order) && (
+                              <button
+                                type="button"
+                                onClick={() => bookingUlang(order)}
+                                disabled={Boolean(membookingUlang)}
+                                className="whitespace-nowrap rounded-full border border-red-300 px-2 py-1 font-sans text-[11px] font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {membookingUlang === order.orderId ? 'Membooking…' : 'Booking ulang'}
+                              </button>
+                            )}
+                            {/* Jalan keluar bila sistem tak bisa membooking (kurir menolak rute,
+                                saldo kurang, Mengantar bermasalah). Lebih pucat: booking lewat
+                                sistem selalu dicoba lebih dulu. Untuk pesanan yang belum pernah
+                                dibooking sama sekali (shipmentStatus kosong) sengaja tak
+                                ditampilkan — pada detik-detik pertama setelah bayar, webhook
+                                mungkin sedang membookingnya. */}
+                            {order.shipmentStatus && canRecordManualShipment(order) && (
+                              <button
+                                type="button"
+                                onClick={() => setManualOrder(order)}
+                                className="whitespace-nowrap rounded-full px-2 py-1 font-sans text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition hover:text-gray-700"
+                              >
+                                Catat resi manual
+                              </button>
+                            )}
+                          </div>
                         )}
 
                         {/* Penjemputan yang GAGAL DIHAPUS saat pesanan dibatalkan (MGT-66).
@@ -789,8 +1101,9 @@ function OrdersContent() {
                           nilainya tersimpan tapi tak pernah terlihat di OMS mana pun.
                           Hanya ditampilkan bila ADA — 'belum tercatat' pada pesanan yang belum
                           dibayar cuma mengulang apa yang sudah dikatakan badge di atasnya. */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         <PaymentBadge status={order.paymentStatus} />
+                        {order.refundStatus && <RefundTag status={order.refundStatus} />}
                         {paymentMethodLabel(order.paymentMethod) && (
                           <p className="mt-1 text-xs text-gray-500">
                             {paymentMethodLabel(order.paymentMethod)}
@@ -798,34 +1111,56 @@ function OrdersContent() {
                         )}
                       </td>
                       {/* Status alur */}
-                      <td className="px-5 py-4">
+                      <td className="px-3 py-3">
                         {order.status ? (
                           <StatusBadge status={order.status} />
                         ) : (
                           <span className="text-gray-300">—</span>
                         )}
+                        {/* Stok pesanan batal yang gagal kembali ke gudang (audit U4). Tanpa tanda
+                            ini stoknya hilang diam-diam: tak terjual dan tak tersedia di toko. */}
+                        {order.stockRestorePendingUnits ? (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800">
+                              <AlertTriangle className="h-3 w-3" />
+                              {order.stockRestorePendingUnits} unit stok belum kembali
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => cobaKembalikanStok(order)}
+                              disabled={Boolean(mengulangStok)}
+                              className="whitespace-nowrap rounded-full border border-amber-300 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-50"
+                            >
+                              {mengulangStok === order.orderId ? 'Mengembalikan…' : 'Coba kembalikan stok'}
+                            </button>
+                          </div>
+                        ) : null}
                       </td>
                       {/* Gudang pemenuh — pesanan lama (warehouse_id NULL) tampil netral, tak kosong */}
-                      <td className="px-5 py-4">
-                        {order.warehouseName ? (
-                          <span className="text-gray-700">{order.warehouseName}</span>
-                        ) : (
-                          <span className="text-xs italic text-gray-400">{WAREHOUSE_UNSET_LABEL}</span>
-                        )}
-                      </td>
+                      {showWarehouseColumn && (
+                        <td className="px-3 py-3">
+                          {order.warehouseName ? (
+                            <span className="text-gray-700">{order.warehouseName}</span>
+                          ) : (
+                            <span className="text-xs italic text-gray-400">{WAREHOUSE_UNSET_LABEL}</span>
+                          )}
+                        </td>
+                      )}
                       {/* Tanggal */}
-                      <td className="px-5 py-4 whitespace-nowrap text-gray-500">
-                        {formatDate(order.date)}
+                      {/* Boleh turun baris (tanggal / jam) — satu baris panjang ini yang paling
+                          banyak memaksa tabel digulir ke samping. */}
+                      <td className="min-w-[6.5rem] px-3 py-3 text-xs text-gray-500">
+                        {formatDateTime(order.date, order.date)}
                       </td>
                       {/* Aksi: buka modal update status */}
-                      <td className="px-5 py-4 text-right">
+                      <td className="px-3 py-3 text-right">
                         <button
                           type="button"
                           onClick={() => setSelectedOrder(order)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg border border-gray-200 px-2.5 py-1.5 text-xs font-semibold text-gray-600 transition hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"
                         >
                           <Eye className="h-3.5 w-3.5" />
-                          Lihat Detail
+                          Detail
                         </button>
                       </td>
                     </tr>
@@ -883,6 +1218,24 @@ function OrdersContent() {
         />
       )}
 
+      {/* === Modal batalkan pesanan terpilih === */}
+      {bulkCancelOpen && (
+        <BulkCancelModal
+          orders={checkedOrders}
+          onClose={() => setBulkCancelOpen(false)}
+          onCancelled={handleBulkCancelled}
+        />
+      )}
+
+      {/* === Modal catat resi manual === */}
+      {manualOrder && (
+        <ManualShipmentModal
+          order={manualOrder}
+          onClose={() => setManualOrder(null)}
+          onSaved={handleManualSaved}
+        />
+      )}
+
       {/* === Toast sukses === */}
       {toast && (
         <div className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2" role="status">
@@ -933,6 +1286,33 @@ function PaymentBadge({ status }: { status: OrderPaymentStatus }) {
   )
 }
 
+// Keadaan pengembalian dana di bawah badge pembayaran. Tanpa ini pesanan Dibatalkan yang uangnya
+// masih harus dikembalikan dan yang sudah dikembalikan sama-sama hanya berbunyi "Lunas" — badge
+// itu menjawab "pernah dibayar?", bukan "uangnya masih di kita?". refundStatus hanya terisi pada
+// pesanan lunas yang dibatalkan, jadi pesanan normal tak mendapat label apa pun.
+// Yang masih menuntut tindakan ditautkan ke halaman Pengembalian Dana.
+const REFUND_TAG: Record<RefundStatus, { label: string; className: string; actionable: boolean }> = {
+  PERLU_REFUND: { label: 'Perlu refund', className: 'text-amber-700', actionable: true },
+  SEDANG_DIPROSES: { label: 'Refund diproses', className: 'text-amber-700', actionable: true },
+  SUDAH_REFUND: { label: 'Sudah refund', className: 'text-gray-600', actionable: false },
+  TIDAK_PERLU: { label: 'Tanpa refund', className: 'text-gray-600', actionable: false },
+}
+
+function RefundTag({ status }: { status: RefundStatus }) {
+  const { label, className, actionable } = REFUND_TAG[status]
+  // Teks polos tanpa latar: bentuk oval milik badge status utama, label ini hanya keterangannya.
+  // whitespace-nowrap: kolom Pembayaran sempit, tanpa ini penanda tautan turun sendirian ke baris kedua.
+  const cls = `mt-1.5 flex w-fit items-center gap-0.5 whitespace-nowrap text-xs font-semibold ${className}`
+  return actionable ? (
+    <Link href="/oms/dashboard/refund" className={`${cls} hover:underline`}>
+      {label}
+      <ChevronRight className="h-3 w-3 shrink-0" aria-hidden />
+    </Link>
+  ) : (
+    <span className={cls}>{label}</span>
+  )
+}
+
 // Badge status alur pesanan dengan warna per tahap
 function StatusBadge({ status }: { status: OrderFulfillmentStatus }) {
   const styles: Record<OrderFulfillmentStatus, string> = {
@@ -957,33 +1337,17 @@ function formatClock(d: Date): string {
   }).format(d)
 }
 
-// Format angka ke Rupiah
-function formatRupiah(value: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0,
-  }).format(value)
-}
 
 // Pastikan invoice diawali '#'
 function formatInvoice(id: string): string {
   return id.startsWith('#') ? id : `#${id}`
 }
 
-// Format ISO date → "24 Mei 2024, 14:20"
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
-  const tanggal = new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  }).format(d)
-  const jam = new Intl.DateTimeFormat('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(d)
-  return `${tanggal}, ${jam}`
+// Tanggal jemput "YYYY-MM-DD" (WIB) → "Sen, 9 Nov". Dibaca sebagai tanggal UTC supaya zona waktu
+// peramban tak menggesernya sehari.
+function formatPickupDay(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return date
+  return new Intl.DateTimeFormat('id-ID', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).format(d)
 }
+

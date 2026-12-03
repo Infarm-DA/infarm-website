@@ -15,13 +15,20 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   expectedSignature,
+  midtransTimeToIso,
   parseTransaction,
   paymentMethodOf,
   resolveMidtransOutcome,
   verifySignature,
   type MidtransTransaction,
 } from '@/lib/midtrans/notification'
-import { buildItemDetails, buildSnapPayload, enabledPaymentsFromEnv, formatMidtransTime } from '@/lib/midtrans/snap'
+import {
+  buildItemDetails,
+  buildSnapPayload,
+  enabledPaymentsFromEnv,
+  formatMidtransTime,
+  previewNotificationUrl,
+} from '@/lib/midtrans/snap'
 import { midtransCredentials, parseIsProduction } from '@/lib/midtrans/config'
 import { parsePaymentProvider, providerOfOrder } from '@/lib/payment-provider'
 import { paymentMethodInfo } from '@/lib/payment-method'
@@ -143,6 +150,25 @@ describe('parseTransaction', () => {
   it('gross_amount tak terbaca → 0 (tertangkap sebagai kurang bayar)', () => {
     expect(parseTransaction({ order_id: 'X', transaction_status: 'settlement', gross_amount: 'abc' })!.grossAmount).toBe(0)
   })
+
+  it('settlement_time dibaca sebagai WIB (+07:00), bukan UTC → orders.paid_at', () => {
+    const t = parseTransaction({
+      order_id: 'INV-1',
+      transaction_status: 'settlement',
+      gross_amount: '1000.00',
+      settlement_time: '2026-11-01 00:10:00',
+    })!
+    expect(t.settlementTime).toBe('2026-11-01T00:10:00+07:00')
+    // Dibayar 00.10 WIB 1 Nov = 17.10 UTC 31 Okt. Tanpa +07:00 pembayaran ini pindah bulan.
+    expect(new Date(t.settlementTime!).toISOString()).toBe('2026-10-31T17:10:00.000Z')
+  })
+
+  it('tanpa settlement_time (mis. pending) atau bentuk asing → tak ada settlementTime', () => {
+    expect(parseTransaction({ order_id: 'X', transaction_status: 'pending' })!.settlementTime).toBeUndefined()
+    expect(midtransTimeToIso('2026-11-01T00:10:00Z')).toBeUndefined()
+    expect(midtransTimeToIso('2026-13-45 99:99:99')).toBeUndefined()
+    expect(midtransTimeToIso(12345)).toBeUndefined()
+  })
 })
 
 describe('metode bayar → label OMS', () => {
@@ -211,6 +237,17 @@ describe('buildItemDetails', () => {
     expect(lines.reduce((a, l) => a + l.price * l.quantity, 0)).toBe(90000)
   })
 
+  it('id item = SKU bila ada (SKU varian/produk), selain itu id produk', () => {
+    const o = mk({
+      totalAmount: 30000,
+      items: [
+        { productId: 'p1', sku: 'INF-NUT-ABMIX', name: 'Nutrisi', quantity: 1, price: 10000 },
+        { productId: 'p2', name: 'Tanpa SKU', quantity: 1, price: 20000 },
+      ] as Order['items'],
+    })
+    expect(buildItemDetails(o)!.map((l) => l.id)).toEqual(['INF-NUT-ABMIX', 'p2'])
+  })
+
   it('jumlah selisih Rp1 dari total → undefined (tidak dikirim sama sekali)', () => {
     const o = mk({ totalAmount: 50001, shippingCost: 0, items: [{ productId: 'p1', name: 'X', quantity: 1, price: 50000 }] as Order['items'] })
     expect(buildItemDetails(o)).toBeUndefined()
@@ -247,6 +284,27 @@ describe('buildSnapPayload', () => {
     expect(p.page_expiry).toEqual({ duration: 1440, unit: 'minutes' })
   })
 
+  it('pembeli GoPay/ShopeePay dari HP dipulangkan aplikasi dompet ke halaman sukses yang sama', () => {
+    const p = buildSnapPayload(order, 'https://shop.infarm.co.id', { now })
+    const sukses = 'https://shop.infarm.co.id/checkout/success?invoice=INV-20261021-ABCD1234'
+    expect(p.gopay).toEqual({ enable_callback: true, callback_url: sukses })
+    expect(p.shopeepay).toEqual({ callback_url: sukses })
+  })
+
+  // Regresi uji beli asli production 1 Des 2026: Midtrans menolak seluruh tagihan bila callback
+  // ShopeePay dikirim sementara shopeepay tak ada di enabled_payments.
+  it('callback dompet hanya dikirim untuk metode yang ada di enabled_payments', () => {
+    const p = buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['other_qris', 'gopay', 'bni_va'] })
+    expect(p).toHaveProperty('gopay')
+    expect(p).not.toHaveProperty('shopeepay')
+    const q = buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['other_qris', 'bca_va'] })
+    expect(q).not.toHaveProperty('gopay')
+    expect(q).not.toHaveProperty('shopeepay')
+    const r = buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['shopeepay', 'gopay'] })
+    expect(r).toHaveProperty('gopay')
+    expect(r).toHaveProperty('shopeepay')
+  })
+
   it('enabled_payments hanya dikirim bila env terisi', () => {
     expect(buildSnapPayload(order, 'https://x.id', { now })).not.toHaveProperty('enabled_payments')
     expect(buildSnapPayload(order, 'https://x.id', { now, enabledPayments: ['gopay', 'other_qris'] }).enabled_payments).toEqual([
@@ -263,6 +321,36 @@ describe('buildSnapPayload', () => {
     })
     const tanpa = { ...order, customerEmail: undefined, customerPhone: undefined } as unknown as Order
     expect(buildSnapPayload(tanpa, 'https://x.id', { now }).customer_details).toEqual({ first_name: 'Pembeli Uji' })
+  })
+})
+
+describe('notifikasi per transaksi untuk preview (X-Override-Notification)', () => {
+  const PREVIEW = 'https://infarm-web-git-fitur-x-infarm.vercel.app'
+
+  it('preview + kunci sandbox → webhook preview itu sendiri, membawa bypass proteksi', () => {
+    const url = previewNotificationUrl(PREVIEW, { VERCEL_ENV: 'preview', VERCEL_AUTOMATION_BYPASS_SECRET: 'rahasia123' })
+    expect(url).toBe(`${PREVIEW}/api/webhooks/midtrans?x-vercel-protection-bypass=rahasia123`)
+  })
+
+  it('preview tanpa secret bypass → URL tanpa parameter', () => {
+    expect(previewNotificationUrl(`${PREVIEW}/`, { VERCEL_ENV: 'preview' })).toBe(`${PREVIEW}/api/webhooks/midtrans`)
+  })
+
+  it('production & lokal TIDAK pernah memakai override (tetap URL dashboard Midtrans)', () => {
+    expect(previewNotificationUrl('https://shop.infarm.co.id', { VERCEL_ENV: 'production' })).toBeUndefined()
+    expect(previewNotificationUrl('http://localhost:3000', {})).toBeUndefined()
+    expect(previewNotificationUrl(PREVIEW, { VERCEL_ENV: 'development' })).toBeUndefined()
+  })
+
+  it('kunci production di preview → tidak di-override', () => {
+    expect(previewNotificationUrl(PREVIEW, { VERCEL_ENV: 'preview' }, true)).toBeUndefined()
+  })
+
+  it('host selain *.vercel.app atau bukan https → ditolak (notifikasi tak bisa dibelokkan)', () => {
+    expect(previewNotificationUrl('https://penipu.example.com', { VERCEL_ENV: 'preview' })).toBeUndefined()
+    expect(previewNotificationUrl('https://vercel.app.penipu.com', { VERCEL_ENV: 'preview' })).toBeUndefined()
+    expect(previewNotificationUrl('http://infarm-web.vercel.app', { VERCEL_ENV: 'preview' })).toBeUndefined()
+    expect(previewNotificationUrl('bukan url', { VERCEL_ENV: 'preview' })).toBeUndefined()
   })
 })
 

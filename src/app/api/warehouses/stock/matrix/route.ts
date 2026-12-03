@@ -86,7 +86,8 @@ export async function GET() {
   const sumCells = (cells: Record<string, number>): number =>
     Object.entries(cells).reduce((total, [id, stok]) => (activeIds.has(id) ? total + stok : total), 0)
 
-  const payload: ProductRowPayload[] = products.map((product) => {
+  // Produk paket TIDAK ditampilkan: stoknya turunan dari isinya, tak ada sel yang bisa diedit.
+  const payload: ProductRowPayload[] = products.filter((p) => !p.isPaket).map((product) => {
     const ownCells = productCells.get(product.id) ?? {}
     const productVariants = variantsByProduct.get(product.id) ?? []
 

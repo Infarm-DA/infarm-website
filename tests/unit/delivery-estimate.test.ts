@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  estimateArrivalForOrder,
   FALLBACK_ESTIMATE_DAYS,
   formatArrivalRange,
   parseEstimateDays,
@@ -46,5 +47,32 @@ describe('formatArrivalRange', () => {
 
   it('tetap menampilkan sesuatu yang jujur bila tanggal mulainya rusak', () => {
     expect(formatArrivalRange('bukan-tanggal', { min: 2, max: 4 })).toBe('2–4 hari')
+  })
+})
+
+// Dipakai halaman sukses DAN halaman lacak — keduanya harus menjanjikan tanggal yang sama.
+describe('estimateArrivalForOrder', () => {
+  // Pesanan Sabtu 7 Nov 2026 sore, resi terbit saat itu juga, kurir dijadwalkan Senin 9 Nov.
+  const SABTU_SORE = '2026-11-07T09:00:00.000Z'
+
+  it('dihitung dari tanggal jemput, bukan dari waktu pesan/resi', () => {
+    expect(
+      estimateArrivalForOrder({
+        date: SABTU_SORE,
+        shipmentBookedAt: SABTU_SORE,
+        pickupDate: '2026-11-09',
+        deliveryEstimate: '2-3 hari',
+      }),
+    ).toBe('11 Nov – 12 Nov')
+  })
+
+  it('tanpa tanggal jemput → dari waktu resi terbit', () => {
+    expect(
+      estimateArrivalForOrder({ date: '2026-11-01T03:00:00.000Z', shipmentBookedAt: SABTU_SORE, deliveryEstimate: '1 hari' }),
+    ).toBe('8 Nov')
+  })
+
+  it('pesanan lama tanpa resi & estimasi → tanggal pesanan + 2–4 hari', () => {
+    expect(estimateArrivalForOrder({ date: SABTU_SORE })).toBe('9 Nov – 11 Nov')
   })
 })

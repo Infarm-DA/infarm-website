@@ -8,7 +8,7 @@
 // terlihat di UI.
 //
 // ── Kota asal ──
-// `MENGANTAR_PICKUP_ORIGIN_ID` di .env.local = 5fc62f5ff8f44b34aa4c0dbc =
+// `MENGANTAR_PICKUP_ORIGIN_ID` di .env.development.local = 5fc62f5ff8f44b34aa4c0dbc =
 // CENGKARENG BARAT, Cengkareng, JAKARTA BARAT (diverifikasi lewat address/search).
 //
 // PENTING: itu BUKAN `NEXT_PUBLIC_MENGANTAR_ORIGIN_ID`. Selama env pickup terisi,
@@ -20,17 +20,17 @@
 // Berhenti sebelum pembayaran. Cek ongkir adalah panggilan BACA (gratis, tak memotong saldo);
 // tak ada pesanan dibuat, tak ada booking kurir.
 
-import { readFileSync } from 'node:fs'
 import { test, expect, type Page } from '@playwright/test'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // Host Mengantar yang sedang dipakai server.
 //
-// Dibaca langsung dari .env.local karena proses Playwright TIDAK mewarisi env dev server
+// Dibaca langsung dari .env.development.local karena proses Playwright TIDAK mewarisi env dev server
 // (`next dev` yang memuatnya, bukan runner uji). Tak ketemu → dianggap produksi, sisi aman:
 // perbandingan tarif tetap ditegakkan.
 function mengantarHost(): string {
   try {
-    const env = readFileSync('.env.local', 'utf-8')
+    const env = bacaBerkasEnvUji()
     const line = env.split('\n').find((l) => l.startsWith('MENGANTAR_BASE_URL='))
     return line ? line.slice('MENGANTAR_BASE_URL='.length).trim() : ''
   } catch {

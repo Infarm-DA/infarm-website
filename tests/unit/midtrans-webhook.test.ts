@@ -25,8 +25,10 @@ vi.mock('@/lib/midtrans/transaction', () => ({
   getTransactionStatusByAny: (ids: Array<string | undefined>) => getTransactionStatus(ids.find(Boolean)),
 }))
 vi.mock('@/lib/ga-refund', () => ({ reportRefundToGa: vi.fn() }))
+const setOrderTransactionId = vi.fn(async () => true)
 vi.mock('@/lib/mock-db/orders', () => ({
   getOrderByOrderId: async (id: string) => (id === INVOICE ? order : null),
+  setOrderTransactionId,
   settleRefundByReference: vi.fn(async () => null),
 }))
 
@@ -68,11 +70,18 @@ describe('POST /api/webhooks/midtrans', () => {
     expect((await POST(notifikasi(settlement))).status).toBe(500)
   })
 
-  it('settlement terverifikasi → handlePaid dengan metode bayar & id transaksi Midtrans', async () => {
-    apiSays('settlement')
+  it('settlement terverifikasi → handlePaid dengan metode bayar, id transaksi & waktu settlement Midtrans', async () => {
+    apiSays('settlement', { settlementTime: '2026-11-01T00:10:00+07:00' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi(settlement))
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'GOPAY')
+    expect(handlePaid).toHaveBeenCalledWith(
+      order,
+      INVOICE,
+      '[midtrans-webhook]',
+      'tx-1',
+      'GOPAY',
+      '2026-11-01T00:10:00+07:00',
+    )
   })
 
   it('payload bilang settlement tapi Get Status bilang expire → pesanan ditutup, BUKAN Lunas', async () => {
@@ -108,11 +117,29 @@ describe('POST /api/webhooks/midtrans', () => {
     expect((await res.json()).reason).toBe('STILL_PENDING')
   })
 
+  it('notifikasi pending menyimpan transaction_id → cron bisa membaca status DANA lewat id ini', async () => {
+    apiSays('pending', { transactionId: 'dana-tx-9', paymentType: 'dana' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    await POST(notifikasi({ ...settlement, status_code: '201', transaction_status: 'pending' }))
+    expect(setOrderTransactionId).toHaveBeenCalledWith(INVOICE, 'dana-tx-9')
+    expect(handlePaid).not.toHaveBeenCalled()
+  })
+
+  it('transaction_id yang sama tidak ditulis ulang', async () => {
+    apiSays('pending', { transactionId: 'dana-tx-9' })
+    const { POST } = await import('@/app/api/webhooks/midtrans/route')
+    const sebelumnya = { ...order }
+    Object.assign(order, { transactionId: 'dana-tx-9' })
+    await POST(notifikasi({ ...settlement, status_code: '201', transaction_status: 'pending' }))
+    Object.assign(order, sebelumnya, { transactionId: undefined })
+    expect(setOrderTransactionId).not.toHaveBeenCalled()
+  })
+
   it('pengulangan berikutnya saat Get Status sudah settlement → Lunas dengan metode DANA', async () => {
     apiSays('settlement', { paymentType: 'dana' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi(settlement))
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'DANA')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'tx-1', 'DANA', undefined)
   })
 
   // INV-20261021-YCZAJXW3 (DANA): Get Status lewat order_id → 404, padahal Settlement. DANA hanya
@@ -122,7 +149,7 @@ describe('POST /api/webhooks/midtrans', () => {
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-9' }))
     expect(getTransactionStatus).toHaveBeenCalledWith('dana-tx-9')
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-9', 'DANA')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-9', 'DANA', undefined)
   })
 
   // INV-20261022-QN6H3A2P (DANA): Get Status lewat transaction_id mengembalikan order_id internal DANA.
@@ -130,7 +157,7 @@ describe('POST /api/webhooks/midtrans', () => {
     apiSays('settlement', { orderId: 'A1202610220237543eCI0ou25vID', transactionId: 'dana-tx-1', paymentType: 'dana' })
     const { POST } = await import('@/app/api/webhooks/midtrans/route')
     await POST(notifikasi({ ...settlement, transaction_id: 'dana-tx-1' }))
-    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-1', 'DANA')
+    expect(handlePaid).toHaveBeenCalledWith(order, INVOICE, '[midtrans-webhook]', 'dana-tx-1', 'DANA', undefined)
   })
 
   it('order lain DAN transaction_id berbeda → dilewati, tidak Lunas', async () => {

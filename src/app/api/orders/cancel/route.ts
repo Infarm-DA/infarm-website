@@ -5,20 +5,11 @@
 // Keamanan: setiap akses WAJIB membawa token yang cocok dengan orderId (lihat lib/order-token.ts).
 
 import { NextResponse } from 'next/server'
-import { revalidatePath, revalidateTag } from 'next/cache'
-import {
-  getOrderByOrderId,
-  getOrderUuidByInvoice,
-  markRefundNeeded,
-  updateOrderStatus,
-} from '@/lib/mock-db/orders'
-import { restoreStock } from '@/lib/mock-db/products'
-import { recordOrderStockChanges } from '@/lib/stock-audit'
+import { getOrderByOrderId, updateOrderStatus } from '@/lib/mock-db/orders'
 import { verifyCancelToken } from '@/lib/order-token'
 import { evaluateBuyerCancel } from '@/lib/order-cancellation'
-import { expireInvoiceForCancelledOrder } from '@/lib/order-invoice-expiry'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
-import { releasePromoQuota } from '@/lib/mock-db/promotions'
+import { applyCancellationEffects, revalidateAfterCancellation } from '@/lib/order-cancel-effects'
 
 // createAdminClient (Supabase) butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -117,37 +108,10 @@ export async function PATCH(request: Request) {
     )
   }
 
-  // Lepaskan kembali stok yang dialokasikan untuk pesanan ini (produk OMS).
-  // Stok dikembalikan ke GUDANG pemenuh pesanan (order.warehouseId); kosong → gudang default.
-  await restoreStock(
-    order.items.map((i) => ({
-      productId: i.productId,
-      quantity: i.quantity,
-      variantId: i.variantId ?? undefined,
-    })),
-    order.warehouseId,
-  )
-  // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
-  await releasePromoQuota(order.orderId)
-
-  // Riwayat mutasi: stok kembali karena pembatalan. Pelakunya PEMBELI (bukan admin), jadi kolom
-  // "diubah oleh" di riwayat dibiarkan kosong dan ditampilkan sebagai "Sistem (pembeli)".
-  const orderUuid = await getOrderUuidByInvoice(order.orderId)
-  await recordOrderStockChanges({
-    items: order.items.map((i) => ({
-      productId: i.productId,
-      ...(i.variantId ? { variantId: i.variantId } : {}),
-      quantity: i.quantity,
-    })),
-    ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
-    orderInvoice: order.orderId,
-    ...(orderUuid ? { orderId: orderUuid } : {}),
-    direction: 'in',
-  })
-
-  // Matikan tagihan Xendit yang mungkin masih hidup.
+  // Efek pembatalan lewat satu pintu (lib/order-cancel-effects.ts): stok ke gudang pemenuh beserta
+  // riwayatnya (pelakunya PEMBELI → "Sistem (pembeli)"), kuota promo, tutup tagihan, tandai refund.
   //
-  // Jalur INI yang paling sering menemuinya: pembeli membatalkan sendiri hampir selalu terjadi
+  // Menutup tagihan paling penting di jalur INI: pembeli membatalkan sendiri hampir selalu terjadi
   // pada pesanan yang BELUM dibayar — persis keadaan yang tagihannya masih bisa dibayar. Tanpa ini,
   // pembeli yang berubah pikiran lalu membuka email tagihan lamanya tetap bisa membayar pesanan
   // yang sudah batal, dan uang lewat VA tak bisa dikembalikan Xendit.
@@ -155,20 +119,13 @@ export async function PATCH(request: Request) {
   // Kegagalannya TIDAK dilaporkan ke pembeli: pembatalannya sudah berhasil dan tak ada yang bisa
   // pembeli lakukan soal ini. Yang perlu tahu adalah admin — dan itu tercatat di kolom
   // invoice_expire_error.
-  await expireInvoiceForCancelledOrder(order)
-
-  // Pesanan LUNAS yang dibatalkan = uang pembeli masih di kita, dan harus dikembalikan manual.
-  // Jalur pembeli hampir selalu menyentuh pesanan yang belum dibayar — tapi 'Diproses tanpa resi'
-  // juga boleh dibatalkan sendiri, dan itu SUDAH lunas. Jadi penandaannya tetap perlu di sini.
-  if (order.paymentStatus === 'Lunas') await markRefundNeeded(order.orderId)
+  //
+  // Refund: jalur pembeli hampir selalu menyentuh pesanan yang belum dibayar — tapi 'Diproses tanpa
+  // resi' juga boleh dibatalkan sendiri, dan itu SUDAH lunas, jadi penandaannya tetap perlu.
+  await applyCancellationEffects(order)
 
   // Stok kembali → segarkan cache storefront agar stok tampil akurat.
-  revalidatePath('/')
-  revalidatePath('/products')
-  for (const i of order.items) revalidatePath(`/produk/${i.productId}`)
-  // Invalidasi cache baca storefront: stok (products) & jumlah terjual (sales) berubah
-  revalidateTag('products', 'max')
-  revalidateTag('sales', 'max')
+  revalidateAfterCancellation(order.items.map((i) => i.productId))
 
   return NextResponse.json({ success: true, order: toPublicOrder(updated) })
 }

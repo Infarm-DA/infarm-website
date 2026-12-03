@@ -17,7 +17,7 @@ import { dropUnshippableGifts, resolveShippingOptions, type GiftAwareRequirement
 export const runtime = 'nodejs'
 // Cek ongkir ke Mengantar bisa makan 2 × 8 detik (timeout + satu coba ulang, lib/warehouse-shipping).
 // Tanpa ini fungsi Vercel dimatikan di batas bawaan 10 detik sebelum sempat menjawab.
-export const maxDuration = 30
+export const maxDuration = 60
 
 // Batas jumlah item yang diterima — jaring pengaman payload sampah.
 const MAX_ITEMS = 100

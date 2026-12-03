@@ -19,8 +19,8 @@
 
 import { test, expect, request as playwrightRequest, type APIRequestContext, type Page } from '@playwright/test'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
-import { readFileSync } from 'node:fs'
 import { randomBytes, scryptSync } from 'node:crypto'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000'
 
@@ -28,7 +28,7 @@ const BASE_URL = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:3000'
 
 function dariEnvLocal(kunci: string): string {
   try {
-    const isi = readFileSync('.env.local', 'utf-8')
+    const isi = bacaBerkasEnvUji()
     const baris = isi.split('\n').find((l) => l.startsWith(`${kunci}=`))
     return baris ? baris.slice(kunci.length + 1).trim() : ''
   } catch {
@@ -182,7 +182,7 @@ async function ketikDanCari(page: Page, teks: string): Promise<void> {
 test.describe.serial('Pencarian cepat header OMS', () => {
   test.beforeAll(async () => {
     const { url, key } = kredensialSupabase()
-    if (!url || !key) throw new Error('Kredensial Supabase tak ditemukan (.env.local / E2E_SUPABASE_*).')
+    if (!url || !key) throw new Error('Kredensial Supabase tak ditemukan (.env.development.local / E2E_SUPABASE_*).')
     db = createClient(url, key, { auth: { persistSession: false } })
 
     adminApi = await buatAkun('admin', 'admin-api')
@@ -360,7 +360,7 @@ test.describe.serial('Pencarian cepat header OMS', () => {
     await expect(p.getByText('Diproses', { exact: true })).toBeVisible()
     await expect(p.getByText('Bayar: Lunas')).toBeVisible()
     await expect(p.getByText(pesananA.resi!)).toBeVisible()
-    await expect(p.getByText('cocok: invoice')).toBeVisible()
+    await expect(p.getByText('cocok: no. pesanan')).toBeVisible()
 
     await p.getByRole('button', { name: 'Detail & ubah status' }).click()
     const modal = page.getByRole('button', { name: 'Tutup', exact: true })

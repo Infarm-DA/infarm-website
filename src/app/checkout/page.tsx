@@ -40,8 +40,16 @@ import {
   subscribeCheckout,
   getCheckoutSnapshot,
   getServerCheckoutSnapshot,
+  getCheckoutItems,
+  setCheckoutItems,
   clearCart,
 } from '@/lib/cart-client'
+import {
+  priceLineKey,
+  repriceLinesFromFreshProducts,
+  PRICE_CHANGED_SINCE_CART_MESSAGE,
+  type PriceChangedItem,
+} from '@/lib/price-change'
 import {
   trackBeginCheckout,
   trackAddShippingInfo,
@@ -52,7 +60,18 @@ import { readMetaFbc, readMetaFbp } from '@/lib/meta-cookies'
 import { setGuestPhone, incrementActiveOrderCount } from '@/lib/guest-phone'
 import { setGuestEmail } from '@/lib/guest-email'
 import { freshUrl } from '@/lib/cdn-cache'
-import type { CheckoutItem } from '@/lib/data/dummy-checkout'
+import {
+  checkoutAttemptKeyFor,
+  clearCheckoutAttemptKey,
+  isDefinitiveOrderResponse,
+} from '@/lib/checkout-attempt'
+import type { CheckoutItem } from '@/types/checkout'
+import {
+  applyChangedPrices,
+  buildOrderPayload,
+  interpretOrderCreateResponse,
+  type OrderCreateResponse,
+} from '@/lib/checkout-submit'
 
 // Produk untuk kebutuhan halaman ini: Product + berat (gram) dari OMS. Produk dummy tak punya
 // berat → undefined, dan lib/shipping-weight memakai berat cadangan untuk item seperti itu.
@@ -216,6 +235,27 @@ export default function CheckoutPage() {
   // Pesan menetap di atas ringkasan: total berubah karena kuota promo habis. Dibersihkan saat
   // pembeli menekan bayar lagi (ia sudah melihat total barunya).
   const [promoNotice, setPromoNotice] = useState<string | null>(null)
+
+  // === Harga berubah sejak halaman dibuka (409 PRICE_CHANGED) ===
+  //
+  // Admin bisa mengubah harga selagi halaman produk/checkout pembeli terbuka. Server menagih harga
+  // otoritatif, tapi menolak dulu bila angkanya berbeda dari yang dikirim halaman ini — supaya
+  // pembeli tak ditagih (lebih mahal) tanpa melihatnya. Di sini harga baris diperbarui di cookie
+  // checkout, produk & promo dimuat ulang SEGAR, dan pesan "lama → baru" + total baru MENETAP
+  // sampai pembeli menekan bayar lagi (percobaan kedua membawa harga baru, jadi cocok).
+  const [priceNotice, setPriceNotice] = useState<{
+    message: string
+    items: PriceChangedItem[]
+    newTotal: number | null
+  } | null>(null)
+  const priceNoticeRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!priceNotice) return
+    priceNoticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [priceNotice])
+  // Dinaikkan setelah PRICE_CHANGED → detail produk ditarik ulang (lihat efek by-ids di bawah).
+  const [productsReloadKey, setProductsReloadKey] = useState(0)
+
   useEffect(() => {
     let active = true
     // Muatan pertama boleh dari cache CDN (60 dtk). Muat ULANG setelah server menolak karena kuota
@@ -269,11 +309,33 @@ export default function CheckoutPage() {
     let active = true
     const ctrl = new AbortController()
 
-    fetch(`/api/products/by-ids?ids=${encodeURIComponent(productIdsKey)}`, { signal: ctrl.signal })
+    // SELALU segar (lolos cache CDN, lib/cdn-cache.ts): checkout adalah titik bayar, jadi data
+    // produk di sini tak boleh tertinggal semenit di belakang perubahan admin. Biayanya kecil —
+    // hanya id di keranjang, sekali per buka halaman (dan sekali lagi setelah PRICE_CHANGED).
+    fetch(freshUrl(`/api/products/by-ids?ids=${encodeURIComponent(productIdsKey)}`), {
+      signal: ctrl.signal,
+    })
       .then((res) => res.json())
       .then((data) => {
         if (!active) return
-        if (Array.isArray(data.products)) setOmsProducts(data.products as CheckoutProduct[])
+        if (Array.isArray(data.products)) {
+          const fresh = data.products as CheckoutProduct[]
+          setOmsProducts(fresh)
+          // Harga baris di cookie = harga saat masuk keranjang. Samakan SEKARANG dengan harga segar
+          // (hanya baris satuan; varian & paket tetap dijaga 409 — lib/price-change.ts), supaya
+          // pembeli melihat harga terbaru sejak halaman dibuka, bukan baru setelah menekan bayar.
+          // Idempoten: bila harga sudah cocok, cookie & pesan tak disentuh (tak ada putaran).
+          const { items: berubah, lines } = repriceLinesFromFreshProducts(
+            getCheckoutItems(),
+            new Map(fresh.map((p) => [p.id, { name: p.name, promoPrice: p.promoPrice }])),
+          )
+          if (berubah.length > 0) {
+            setCheckoutItems(lines)
+            // newTotal SENGAJA null: `acceptedTotal` hanya boleh berasal dari total resmi server
+            // (409 PRICE_CHANGED). Total di layar dihitung ulang dari harga baris yang baru.
+            setPriceNotice({ message: PRICE_CHANGED_SINCE_CART_MESSAGE, items: berubah, newTotal: null })
+          }
+        }
         setResolvedFor(productIdsKey)
       })
       .catch(() => {
@@ -287,7 +349,7 @@ export default function CheckoutPage() {
       active = false
       ctrl.abort()
     }
-  }, [productIdsKey])
+  }, [productIdsKey, productsReloadKey])
 
   // Lookup produk gabungan (OMS + dummy). Produk OMS menimpa dummy bila id sama.
   const productById = useMemo(() => {
@@ -676,93 +738,73 @@ export default function CheckoutPage() {
     // Pembeli sudah melihat ongkir baru dan memutuskan bayar → pesannya selesai tugas.
     setShippingNotice(null)
     setPromoNotice(null)
+    // Total baru yang SUDAH dilihat pembeli di pesan PRICE_CHANGED (lihat buildOrderPayload).
+    const acceptedTotal = priceNotice?.newTotal ?? null
+    setPriceNotice(null)
 
     try {
+      // Isi permintaan TANPA kunci idempotensi — kuncinya diturunkan dari isi ini (audit U3).
+      // Penanda analitik dibaca SEKARANG, bukan saat halaman dibuka (lihat CheckoutAnalyticsIds).
+      const payload = buildOrderPayload({
+        address,
+        orderItems,
+        expectedPromoIds: promos.filter((p) => isPromoEligible(p, subtotal, promoNowMs)).map((p) => p.id),
+        total,
+        acceptedTotal,
+        courier: selectedCourier,
+        shippingWeight,
+        analytics: {
+          gaClientId: readGaClientId(),
+          gaSessionId: readGaSessionId(),
+          metaFbp: readMetaFbp(),
+          metaFbc: readMetaFbc(),
+        },
+      })
+      const payloadJson = JSON.stringify(payload)
+      // Kunci yang sama dipakai lagi hanya bila isinya sama DAN percobaan sebelumnya tak mendapat
+      // jawaban pasti (koneksi putus / 5xx): server lalu menjawab invoice yang sama alih-alih
+      // membuat pesanan kedua. Lihat src/lib/checkout-attempt.ts.
+      const idempotencyKey = checkoutAttemptKeyFor(payloadJson)
       const res = await fetch('/api/orders/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          // Nilai sudah divalidasi (telepon = angka bersih 08xx, email sudah huruf kecil)
-          customerName: address.recipientName.trim(),
-          customerPhone: address.phone,
-          // Disimpan ke orders.email. Inilah kunci yang dipakai pembeli untuk melacak pesanannya
-          // di /track-order, jadi ia harus tersimpan persis seperti yang divalidasi di form —
-          // jangan diubah bentuknya lagi di sini.
-          customerEmail: address.email,
-          items: orderItems.map((item) => ({
-            productId: item.id,
-            name: item.name,
-            quantity: item.quantity,
-            price: item.price, // diabaikan server — harga otoritatif diambil dari DB/varian (K-3)
-            variantId: item.variantId, // server pakai untuk harga & stok varian (Tahap 4)
-            // Penanda paket. Server memakainya untuk MENCARI harga combo di DB lalu mengalokasikan
-            // ulang sendiri — bukan untuk mempercayai harga di `price` (SEC-033).
-            comboId: item.comboId,
-          })),
-          // Promo yang DITAMPILKAN ke pembeli. Bila salah satunya kuotanya habis, server menolak
-          // (409 PROMO_QUOTA_EXHAUSTED) alih-alih menagih lebih mahal diam-diam — lib/promo-quota.ts
-          expectedPromoIds: promos.filter((p) => isPromoEligible(p, subtotal, promoNowMs)).map((p) => p.id),
-          // Server menghitung ulang total dari harga DB + ongkir + diskon (totalAmount client diabaikan)
-          totalAmount: total, // dikirim untuk kompatibilitas; server tetap hitung ulang
-          shippingCost: selectedCourier.price,
-          // service = JENIS LAYANAN, bukan estimasi tiba. Dulu diisi estimatedDate sehingga
-          // kolom jenis_layanan di OMS berisi "2-4 hari" — menyesatkan. Nilai final ditulis ulang
-          // oleh booking kurir dengan SERVICE_CODE dari Mengantar (mis. 'REG'); ini hanya nilai
-          // awal sebelum pembayaran sukses.
-          logistics: { courier: selectedCourier.name, service: 'Reguler' },
-          // Gudang asal tarif yang dipilih buyer + berat yang dipakai saat cek ongkir.
-          // Server memverifikasi ulang gudang ini (aktif & stok cukup) dan, bila gagal, jatuh ke
-          // opsi termurah berikutnya dari perbandingan ongkir yang masih tersimpan di server.
-          warehouseId: selectedCourier.warehouseId,
-          // Kode kurir ('JT', 'spx'): server mencocokkannya dengan tarif sah, lalu dipakai saat booking.
-          courierId: selectedCourier.id,
-          weight: shippingWeight,
-          // client_id GA4 dari cookie `_ga`. Dititipkan ke pesanan supaya webhook Xendit bisa
-          // mengirim event `purchase` atas nama pembeli ini — event itu TAK BISA dikirim dari
-          // browser, karena pembayaran VA/QRIS sering lunas berjam-jam kemudian tanpa pembeli
-          // pernah kembali ke halaman sukses.
-          //
-          // Dibaca DI SINI, bukan saat halaman mount: cookie `_ga` baru ditulis setelah skrip GA4
-          // selesai dimuat, dan pembeli yang langsung mendarat di checkout bisa saja menekan bayar
-          // sebelum itu. `undefined` (GA diblokir / mode privat) otomatis hilang dari JSON.
-          gaClientId: readGaClientId(),
-          // session_id GA4 dari cookie `_ga_<measurement-id>`. Tanpa ini, `purchase` yang dikirim
-          // webhook tak punya sesi untuk ditempeli, dan SELURUH pendapatan mendarat di baris
-          // "Unassigned" laporan Akuisisi traffic — kanal asal pembeli jadi tak bisa diketahui.
-          // Terukur di produksi 24 Sep 2026 sebelum perbaikan ini.
-          //
-          // Dibaca di titik yang sama dengan client_id, dan dengan alasan yang sama: cookie GA4
-          // baru ada setelah skripnya selesai dimuat.
-          gaSessionId: readGaSessionId(),
-          // Penanda Meta Pixel dari cookie `_fbp` (browser) & `_fbc` (klik iklan), alasan dan
-          // waktu pembacaan sama dengan GA4: webhook mengirim `Purchase` ke Meta atas nama
-          // browser ini lewat Conversions API. `undefined` otomatis hilang dari JSON.
-          metaFbp: readMetaFbp(),
-          metaFbc: readMetaFbc(),
-          // Alamat terstruktur dari form + hasil search Mengantar
-          address: {
-            shippingAddress: address.street,
-            provinsi: address.provinceName,
-            kota: address.cityName,
-            kecamatan: address.districtName,
-            kelurahan: address.subdistrictName,
-            kodepos: address.postalCode,
-            destinationId: address.destination_id,
-          },
-        }),
+        body: JSON.stringify({ ...payload, idempotencyKey }),
       })
 
-      const data = (await res.json().catch(() => ({}))) as {
-        invoice?: string
-        error?: string
-        code?: string
+      const data = (await res.json().catch(() => ({}))) as OrderCreateResponse
+
+      // Jawaban PASTI (berhasil, atau ditolak 4xx) → kunci dibuang. Tak pasti (5xx, sedang diproses)
+      // → kunci disimpan, supaya tekanan berikutnya mendapat pesanan yang sama, bukan pesanan kedua.
+      if (isDefinitiveOrderResponse(res.status, data.code)) clearCheckoutAttemptKey()
+      // Arti jawaban server ditetapkan lib/checkout-submit.ts; di sini hanya efeknya.
+      const hasil = interpretOrderCreateResponse(res.status, res.ok, data)
+
+      // Percobaan sebelumnya (atau klik kembar) masih diproses server. Tombol bayar diaktifkan lagi:
+      // menekannya lagi aman — kuncinya sama, jadi server menjawab invoice yang sama.
+      if (hasil.kind === 'in-progress') {
+        setToast(hasil.message)
+        setIsPaying(false)
+        return
+      }
+
+      // Harga produk (atau total) berubah sejak halaman dibuka → perbarui harga baris di cookie
+      // checkout supaya ringkasan & total di layar memakai harga baru, muat ulang produk & promo
+      // SEGAR, lalu tampilkan pesan menetap. TIDAK diarahkan ke pembayaran: pembeli menekan bayar
+      // lagi setelah melihat angka barunya.
+      if (hasil.kind === 'price-changed') {
+        if (hasil.items.length > 0) setCheckoutItems(applyChangedPrices(getCheckoutItems(), hasil.items))
+        setPriceNotice({ message: hasil.message, items: hasil.items, newTotal: hasil.newTotal })
+        setProductsReloadKey((n) => n + 1)
+        setPromoReloadKey((n) => n + 1)
+        setIsPaying(false)
+        return
       }
 
       // Ongkir yang dikirim tak lagi berlaku untuk gudang yang sanggup memenuhi pesanan → muat
       // ulang tarif dan tampilkan pesan menetap di kartu pengiriman (bukan toast). Pilihan kurir
       // dikosongkan supaya tombol bayar terkunci sampai tarif baru tiba dan terpilih otomatis.
-      if (res.status === 409 && (data.code === 'SHIPPING_CHANGED' || data.code === 'SHIPPING_MISMATCH')) {
-        setShippingNotice({ reason: data.code, previousPrice: selectedCourier.price })
+      if (hasil.kind === 'shipping-changed') {
+        setShippingNotice({ reason: hasil.reason, previousPrice: selectedCourier.price })
         setSelectedCourier(null)
         setShippingRefreshKey((n) => n + 1)
         setIsPaying(false)
@@ -771,8 +813,8 @@ export default function CheckoutPage() {
 
       // Kuota promo yang ditampilkan ke pembeli sudah habis → muat ulang promo (total berubah) dan
       // tampilkan pesan menetap. Pembeli menekan bayar lagi bila setuju dengan total barunya.
-      if (res.status === 409 && data.code === 'PROMO_QUOTA_EXHAUSTED') {
-        setPromoNotice(data.error ?? 'Kuota promo sudah habis, total pembayaranmu berubah.')
+      if (hasil.kind === 'promo-quota') {
+        setPromoNotice(hasil.message)
         setPromoReloadKey((n) => n + 1)
         setIsPaying(false)
         return
@@ -780,19 +822,20 @@ export default function CheckoutPage() {
 
       // Domain email terbukti tak bisa menerima surat (lib/email-domain.ts) → arahkan pembeli
       // langsung ke field email, bukan sekadar toast yang mudah terlewat.
-      if (res.status === 422 && data.code === 'EMAIL_DOMAIN_NOT_FOUND') {
-        setToast(data.error ?? 'Domain email tidak ditemukan. Periksa kembali penulisan email Anda.')
+      if (hasil.kind === 'email-domain') {
+        setToast(hasil.message)
         addressFormRef.current?.focusEmail()
         setIsPaying(false)
         return
       }
 
-      if (!res.ok || !data.invoice) {
+      if (hasil.kind === 'failed') {
         // Mis. stok tidak cukup (409) → tampilkan pesan dari server
-        setToast(data.error ?? 'Gagal memproses pesanan. Silakan coba lagi.')
+        setToast(hasil.message)
         setIsPaying(false)
         return
       }
+      const invoice = hasil.invoice
 
       // Pesanan SUDAH tersimpan → draf isian tak lagi punya alasan untuk ada.
       //
@@ -813,7 +856,8 @@ export default function CheckoutPage() {
       // pun, tetap ditulis agar identitasnya tersedia bila jalur itu dipakai lagi.
       setGuestPhone(address.phone)
       setGuestEmail(address.email)
-      incrementActiveOrderCount()
+      // Pesanan yang dijawab ulang (replayed) sudah dihitung saat dibuat — jangan dihitung dua kali.
+      if (!hasil.replayed) incrementActiveOrderCount()
 
       // Terbitkan tagihan Xendit lalu bawa pembeli ke halaman pembayarannya.
       //
@@ -821,14 +865,21 @@ export default function CheckoutPage() {
       // `nomor_invoice` yang baru dibuat server. Urutan ini juga berarti pesanannya TIDAK HILANG
       // bila penerbitan tagihan gagal: ia tetap ada berstatus Menunggu Pembayaran, dan pembeli
       // diarahkan ke halaman sukses yang menyediakan tombol bayar ulang.
-      const payRes = await fetch('/api/payments/invoice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ invoice: data.invoice }),
-      })
-      const payData = (await payRes.json().catch(() => ({}))) as {
-        invoiceUrl?: string
-        error?: string
+      //
+      // try/catch sendiri, terpisah dari catch di bagian bawah fungsi. Koneksi yang putus di titik ini
+      // dulu jatuh ke catch itu: pesan "coba lagi" tampil dan tombol bayar aktif lagi padahal pesanan
+      // sudah tersimpan, sehingga pembeli membuat pesanan kedua dan stoknya tertahan dua kali.
+      let payRes: Response | null = null
+      let payData: { invoiceUrl?: string; error?: string } = {}
+      try {
+        payRes = await fetch('/api/payments/invoice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ invoice }),
+        })
+        payData = (await payRes.json().catch(() => ({}))) as typeof payData
+      } catch (e) {
+        console.error('[checkout] koneksi putus saat menerbitkan tagihan:', e)
       }
 
       // Keranjang dikosongkan SETELAH penerbitan tagihan selesai, bukan sebelumnya.
@@ -839,7 +890,7 @@ export default function CheckoutPage() {
       // hasilnya.
       clearCart()
 
-      if (payRes.ok && payData.invoiceUrl) {
+      if (payRes?.ok && payData.invoiceUrl) {
         // ── Tombol "kembali" browser harus mendarat di HALAMAN STATUS PESANAN ──
         //
         // Sebelumnya di sini dipakai `location.replace`, yang menukar entri checkout dengan halaman
@@ -852,7 +903,7 @@ export default function CheckoutPage() {
         // "kembali" mendarat di halaman lacak: status pesanannya terbaca di sana, lengkap dengan
         // tombol "Bayar Sekarang" untuk membuka lagi halaman pembayaran.
         // Checkout sendiri tetap tak bisa dikunjungi lagi — keranjangnya memang sudah dikosongkan.
-        const statusUrl = `/track?order=${encodeURIComponent(data.invoice)}`
+        const statusUrl = `/track?order=${encodeURIComponent(invoice)}`
         try {
           window.history.replaceState(null, '', statusUrl)
         } catch {
@@ -872,9 +923,9 @@ export default function CheckoutPage() {
       // tepat di atas: keranjang sudah dikosongkan, jadi /checkout tak boleh tertinggal di riwayat
       // browser. Dengan `push`, satu kali tombol Back memulangkan pembeli ke halaman checkout tanpa
       // isi dan ia melihat keadaan kosong yang membingungkan padahal pesanannya sudah tersimpan.
-      console.error('[checkout] gagal menerbitkan tagihan:', payData.error ?? payRes.status)
+      console.error('[checkout] gagal menerbitkan tagihan:', payData.error ?? payRes?.status ?? 'jaringan')
       router.replace(
-        `/checkout/success?invoice=${encodeURIComponent(data.invoice)}&pay_error=1`,
+        `/checkout/success?invoice=${encodeURIComponent(invoice)}&pay_error=1`,
       )
     } catch {
       setToast('Gagal memproses pesanan. Periksa koneksi lalu coba lagi.')
@@ -1060,7 +1111,7 @@ export default function CheckoutPage() {
             <div className="min-w-0">
               <p className="text-sm font-semibold text-zinc-800">Metode Pembayaran</p>
               <p className="text-xs leading-relaxed text-zinc-500">
-                QRIS, e-wallet, kartu kredit, atau Virtual Account — dipilih di halaman pembayaran
+                QRIS, e-wallet, atau Virtual Account — dipilih di halaman pembayaran
                 setelah ini.
               </p>
             </div>
@@ -1069,6 +1120,32 @@ export default function CheckoutPage() {
 
         {/* 5 — Ringkasan pesanan (rincian harga) */}
         <CheckoutCard className="lg:col-start-2">
+          {priceNotice && (
+            <div className="bg-white px-4 pt-4 lg:rounded-t-2xl">
+              <div
+                ref={priceNoticeRef}
+                role="alert"
+                className="flex gap-2.5 rounded-xl border border-orange-200 bg-orange-50 p-3 text-sm text-orange-800"
+              >
+                <AlertTriangle className="mt-0.5 h-4 w-4 flex-none" aria-hidden />
+                <div className="min-w-0 space-y-1 leading-relaxed">
+                  <p>{priceNotice.message}</p>
+                  {priceNotice.items.length > 0 && (
+                    <ul className="list-disc pl-4">
+                      {priceNotice.items.map((it) => (
+                        <li key={`${priceLineKey(it)}|${it.oldPrice}`}>
+                          {it.name}: {formatRupiah(it.oldPrice)} → {formatRupiah(it.newPrice)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {priceNotice.newTotal !== null && (
+                    <p className="font-semibold">Total baru {formatRupiah(priceNotice.newTotal)}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
           {promoNotice && (
             <div className="bg-white px-4 pt-4 lg:rounded-t-2xl">
               <div

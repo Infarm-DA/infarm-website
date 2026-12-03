@@ -60,15 +60,17 @@ function crossSiteDenied(): NextResponse {
   )
 }
 
-// Mengembalikan adminId dari cookie sesi bila valid, atau null bila tidak terautentikasi.
+// Mengembalikan adminId dari cookie sesi bila TANDA TANGANNYA valid, atau null bila tidak.
+// ⚠️ Ini BUKAN bukti akunnya masih aktif — untuk keputusan boleh/tidak, pakai getAdminIdentity()
+// atau requireAdmin(), yang membaca status akun dari DB (SEC-064).
 export async function getAdminId(): Promise<string | null> {
   const store = await cookies()
   const token = store.get(OMS_SESSION_COOKIE)?.value
   return verifySessionToken(token)
 }
 
-// Identitas lengkap admin yang sedang login (id, nama, peran). null bila tak terautentikasi
-// atau akunnya sudah tidak ada. Cookie sesi hanya menyimpan id — peran SELALU dibaca ulang dari
+// Identitas lengkap admin yang sedang login (id, nama, peran). null bila tak terautentikasi,
+// akunnya sudah tidak ada, atau akunnya NONAKTIF (SEC-064). Cookie sesi hanya menyimpan id — peran SELALU dibaca ulang dari
 // DB, supaya menurunkan peran seseorang langsung berlaku tanpa menunggu sesinya kedaluwarsa.
 export async function getAdminIdentity(): Promise<AdminIdentity | null> {
   const adminId = await getAdminId()
@@ -86,8 +88,11 @@ export async function requireAdmin(): Promise<NextResponse | null> {
   // cookie maupun database sama sekali.
   if (!(await isSameOriginRequest())) return crossSiteDenied()
 
-  const adminId = await getAdminId()
-  if (adminId) return null
+  // Identitas dibaca dari DB, bukan cukup tanda tangan cookie (SEC-064): akun yang dinonaktifkan
+  // atau dihapus harus berhenti bekerja seketika, tanpa menunggu cookie-nya kedaluwarsa.
+  // getAdminById sudah menolak akun nonaktif.
+  const identity = await getAdminIdentity()
+  if (identity) return null
   return NextResponse.json(
     { error: 'Tidak terautentikasi. Silakan login sebagai admin OMS.' },
     { status: 401 },
@@ -116,6 +121,29 @@ export async function requireAdminRole(forbiddenMessage: string): Promise<NextRe
   }
   if (identity.role !== 'admin') {
     return NextResponse.json({ error: forbiddenMessage, code: 'FORBIDDEN_ROLE' }, { status: 403 })
+  }
+  return null
+}
+
+// Guard untuk PENGEMBALIAN DANA (refund otomatis lewat gateway DAN "Catat pengembalian").
+// Dikunci pada izin akun `boleh_refund`, bukan pada peran: keputusan pemilik 26 Nov 2026 — hanya
+// akun tim FAT, walau admin lain berperan 'admin'. Kolom belum di-migrate → semua ditolak
+// (gagal-tertutup), dan itu disengaja: ini satu-satunya aksi OMS yang mengirim uang keluar.
+export async function requireRefunder(): Promise<NextResponse | null> {
+  if (!(await isSameOriginRequest())) return crossSiteDenied()
+
+  const identity = await getAdminIdentity()
+  if (!identity) {
+    return NextResponse.json(
+      { error: 'Tidak terautentikasi. Silakan login sebagai admin OMS.' },
+      { status: 401 },
+    )
+  }
+  if (!identity.canRefund) {
+    return NextResponse.json(
+      { error: 'Pengembalian dana khusus akun tim FAT.', code: 'FORBIDDEN_REFUND' },
+      { status: 403 },
+    )
   }
   return null
 }

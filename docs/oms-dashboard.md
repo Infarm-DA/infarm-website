@@ -15,6 +15,23 @@ diambil dari `GET /api/oms/me`**. Teks hardcode "Admin Utama / Manager Operasion
 dua jabatan itu tak pernah ada di sistem peran (`admin_users.role` hanya `admin` | `staff`).
 Prop `notificationCount={3}` yang di-hardcode di 10 halaman juga dihapus (lencana palsu).
 
+### Label lingkungan & tab Koneksi (2026-11-20)
+
+Nama env sandbox dan production SAMA (`MIDTRANS_SERVER_KEY`, `MENGANTAR_API_KEY`), kunci sandbox Midtrans akun baru
+berbentuk persis seperti production (`Mid-server-…`), dan env Sensitive Vercel tak bisa dilihat ulang. Supaya pemilik
+tak perlu menebak, OMS menampilkan lingkungan deployment yang sedang berjalan:
+
+- **`EnvironmentBadge`** di header (kiri ikon gear): pita kuning `PREVIEW · Midtrans SANDBOX · Mengantar SANDBOX`.
+  Tampil selama ADA yang belum production sungguhan — termasuk deployment production yang masih berkunci sandbox —
+  dan hilang sendiri setelah ketiganya production. Klik → `/oms/dashboard/pengaturan?tab=koneksi`.
+- **Pengaturan → Koneksi** (`KoneksiSection`, baca saja): deployment, gateway + status, daftar metode bayar yang
+  dikirim ke gateway (metode di luar kesepakatan 2026-11-20 bertanda merah, mis. kartu kredit), host Mengantar,
+  dan peringatan bila kunci kosong / DIBLOKIR.
+- Sumber: `GET /api/oms/environment` (`requireAdmin`, `no-store`) → `describeServiceEnvironment()` di
+  `src/lib/service-environment.ts`, yang memakai penentu SAMA dengan kode bayar/kurir (`deploymentEnv`,
+  `parseIsProduction`, `isLiveKey`, pola host Mengantar). **Isi kunci tak pernah dikembalikan** (dijaga unit test).
+  Klien memuatnya sekali per muatan halaman (`lib/service-environment-client.ts`). SRS OPS-13.
+
 ### Pencarian cepat di header (2026-09-17)
 
 Search bar `OmsHeader` kini berfungsi (dulu hanya kolom tanpa handler). Hasil tampil di
@@ -169,8 +186,10 @@ tidak terduplikasi: `src/lib/dashboard-period.ts` (periode/granularity) dan
 
 ### Kenapa pendapatan WAJIB dipecah per status pembayaran
 
-Selama Xendit belum terpasang, checkout menyimpan pesanan sebagai `PENDING` dan **langsung**
-memotong stok. Satu angka "Total Pendapatan" gabungan karena itu menyesatkan — admin bisa
+Checkout menyimpan pesanan sebagai `PENDING` dan **langsung** memotong stok; status baru Lunas
+saat webhook payment gateway masuk, dan yang tak dibayar sampai tenggat dibatalkan cron
+`expire-orders`. (Data 2026-08-12 di bawah berasal dari masa sebelum gateway terpasang, saat
+pelunasan masih ditandai manual.) Satu angka "Total Pendapatan" gabungan karena itu menyesatkan — admin bisa
 menganggap uangnya sudah masuk. Kondisi data per 2026-08-12: **`Lunas` Rp0, `Pending`
 Rp5.376.699 (37 pesanan), `Dibatalkan` Rp634.300 (8 pesanan)**. **Jangan gabungkan kembali.**
 
@@ -189,9 +208,8 @@ Rp5.376.699 (37 pesanan), `Dibatalkan` Rp634.300 (8 pesanan)**. **Jangan gabungk
   akan terlipat/terpotong. Jumlah kartu genap sehingga tahap 2 kolom pun tetap rapi (2×2), tak
   pernah ada kartu menggantung sendirian di baris terakhir. Lebar kartu terukur: 388px @1920 ·
   268px @1440 · 228px @1280 (masih muat, tanpa teks meluber).
-- ⚠️ **Lunas & Pending TIDAK lagi punya kartu sendiri.** Konsekuensinya harus disadari: selama
-  Xendit belum terpasang, kartu "Total Pendapatan" menampilkan uang yang sebagian besar **belum
-  diterima** (per 2026-08-13: Lunas Rp0, Pending Rp1.413.755) — persis salah-baca yang dulu
+- ⚠️ **Lunas & Pending TIDAK lagi punya kartu sendiri.** Konsekuensinya harus disadari: kartu
+  "Total Pendapatan" ikut memuat uang Pending yang **belum tentu diterima** (per 2026-08-13: Lunas Rp0, Pending Rp1.413.755) — persis salah-baca yang dulu
   dicegah oleh breakdown. Peredamnya: pemecahan Lunas vs Pending **masih hidup di chart Tren
   Pendapatan + tampilan Tabel-nya**, dan `TOTAL_REVENUE_TOOLTIP` menunjuk ke sana.
   **Jangan hapus chart atau tampilan Tabel-nya** — sejak perubahan ini keduanya satu-satunya
@@ -313,7 +331,7 @@ berlaku untuk tempat lain**. `REVENUE_COLORS`: `#35577E` (lunas) · `#8FB4DE` (p
 - **Stok Rendah** — produk aktif ber-stok efektif di bawah **ambang setelan admin**, terkecil dulu,
   maks 5. Bar diukur relatif terhadap ambang itu, bukan kapasitas maksimum (produk tak punya kolom
   kapasitas; mengarang pembagi membuat bar berbohong). Tautan → Kelola Stok Gudang.
-- **Ambang stok menipis diambil `await getLowStockThreshold()`** (ikut `Promise.all` di halaman),
+- **Ambang stok menipis diambil `await getLowStockPercent()`** (persen, sejak PR #83; ikut `Promise.all` di halaman),
   bukan konstanta kode. Diatur di `/oms/dashboard/pengaturan` → tab Threshold Stok; angka yang sama
   dipakai halaman Produk & notifikasi stok supaya jumlah peringatannya selalu cocok.
 - **Kartu "Produk Aktif" & "Rata-rata Rating" SUDAH DIHAPUS** (2026-08-13). Keduanya tak
@@ -401,7 +419,16 @@ deskripsi 20–2000, harga 100–99.999.999, stok 0–999.999, `MAX_PRODUCT_IMAG
 
 - **SKU**: format wajib huruf besar/angka/strip + **cek duplikat** server (`/api/products/check-sku`,
   dukung `excludeId` saat edit).
-- Foto: min 1, maks 9, tiap file ≤ 2MB & tipe diterima (`validateImageFile`).
+- Foto: min 1, maks 12, tipe diterima (`validateImageFile`, berkas mentah ≤ 20MB). Setiap foto
+  **dikecilkan di browser** lebih dulu (`prepareProductImage` di `src/lib/compress-image.ts`: sisi
+  terpanjang ≤ 1600 px, WebP kualitas 0,85; berkas asli dipakai bila sudah lebih kecil), lalu hasilnya
+  wajib ≤ 2MB — angka yang sama ditegakkan server (SEC-019).
+  ⚠️ **Batas yang sebenarnya menahan admin adalah body request Vercel ±4,5 MB, bukan 2MB per foto.**
+  Semua foto BARU ikut terkirim dalam satu permintaan Simpan sebagai base64 (+33%); 8 foto KV PNG
+  (6,3 MB) dulu ditolak Vercel dengan 413 dan OMS hanya menulis "Gagal menyimpan perubahan"
+  (25 Nov 2026). Batas Vercel tak bisa dinaikkan, jadi form kini mengecilkan foto, menolak lebih dulu
+  bila foto baru > 4 MB (`validateImagesPayload`), dan menerjemahkan 413 ke `PAYLOAD_TOO_LARGE_MESSAGE`.
+  Foto yang sudah tersimpan berupa URL dan tak ikut dihitung.
 - **Berat (gram)** — `validateBerat`, **wajib**, bilangan bulat 1…1.000.000 (cermin CHECK
   `products_berat_check`). Field ada di form upload **dan** modal edit; input hanya menerima digit.
   Ini **dasar perhitungan ongkir**, bukan info katalog — lihat
@@ -436,10 +463,12 @@ Migration `20260819120000_add_products_berat.sql`. **NULL-able tanpa DEFAULT —
 
 ---
 
-## Foto Produk Multi (Galeri, maks 9)
+## Foto Produk Multi (Galeri, maks 12)
 
 - **Kolom** `products.images` (`jsonb`, default `[]`) — migration `20260701120000_add_products_images.sql`.
-  `image_url` tetap = foto utama (`images[0]`). Batas maks 9 selaras slider + validasi app.
+  `image_url` tetap = foto utama (`images[0]`) — sejak migration `20261116140000` DIPAKSA trigger
+  database `products_foto_utama_dari_galeri`, jadi menulis `image_url` berbeda dari `images[0]` akan
+  ditimpa; produk tanpa galeri (`images` kosong) tak tersentuh. Batas maks 12 (`MAX_PRODUCT_IMAGES`, sejak 23 Okt 2026; sebelumnya 9) selaras slider + validasi app.
 - App: `StoredProduct.images: string[]`; `mock-db/products.ts` punya `sanitizeGallery` + **fallback aman**
   bila kolom `images` belum di-migrate (kode error `PGRST204`/`42703`).
 - OMS upload + **modal edit** bisa tambah/ganti/hapus foto (bukan hanya ganti 1).

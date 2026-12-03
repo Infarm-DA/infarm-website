@@ -11,12 +11,14 @@
 // yang tak berhubungan. Jangan kembalikan opacity/shade khusus per blok di sini.
 
 import Link from 'next/link'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { X, Leaf, Clock, MapPin, Star, Ban, ShoppingBag } from 'lucide-react'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
-import { generateCancelToken } from '@/lib/order-token'
+import { cookies } from 'next/headers'
+import { ownerCancelToken } from '@/lib/order-token'
+import { ORDER_OWNER_COOKIE } from '@/lib/order-owner-cookie'
 import { formatRupiah } from '@/lib/format'
-import { formatArrivalRange, parseEstimateDays } from '@/lib/delivery-estimate'
+import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import type { Order } from '@/types/order'
 import PayNowButton from '@/components/payment/PayNowButton'
 import PaymentStatusWatcher from '@/components/payment/PaymentStatusWatcher'
@@ -46,26 +48,6 @@ function formatShortDate(iso: string): string {
   }).format(d)
 }
 
-// Rentang estimasi tiba, mis. "26 Sep – 28 Sep".
-//
-// Sampai 24 Sep 2026 ini dikarang: tanggal pesanan +2 s/d +4 hari untuk SEMUA tujuan. Sekarang
-// lamanya diambil dari estimasi Mengantar yang tersimpan di pesanan (orders.estimasi_kirim) —
-// janji yang sama dengan yang pembeli lihat di baris kurir saat checkout.
-//
-// Dihitung sejak kurir DIJADWALKAN mengambil paket (orders.pickup_date, pukul 17.00 WIB — jam slot
-// penjemputan), bukan sejak resi terbit: pesanan Sabtu sore, Minggu, atau saat libur Lebaran
-// baru bergerak pada hari kerja berikutnya, dan menghitung dari waktu booking menjanjikan tanggal
-// tiba yang mustahil. Pesanan tanpa jadwal tercatat (dibooking sebelum kolomnya ada) jatuh ke
-// waktu resi terbit, lalu ke tanggal pesanan. Pesanan lama tanpa estimasi → perkiraan 2–4 hari.
-function estimasiTiba(
-  order: Pick<Order, 'date' | 'shipmentBookedAt' | 'deliveryEstimate' | 'pickupDate'>,
-): string {
-  // 17.00 WIB = 10.00 UTC pada tanggal yang sama.
-  const start = order.pickupDate
-    ? `${order.pickupDate}T10:00:00.000Z`
-    : (order.shipmentBookedAt ?? order.date)
-  return formatArrivalRange(start, parseEstimateDays(order.deliveryEstimate))
-}
 
 export default async function CheckoutSuccessPage({
   searchParams,
@@ -139,8 +121,13 @@ export default async function CheckoutSuccessPage({
         ? 'Terima kasih! Pembayaranmu sedang kami terima.'
         : 'Pesananmu sudah tersimpan. Selesaikan pembayaran agar segera kami proses.'
   const invoiceLabel = data.orderId.startsWith('#') ? data.orderId : `#${data.orderId}`
-  // Token keamanan untuk tautan pembatalan (guest tidak login → tautan dilindungi token)
-  const cancelToken = generateCancelToken(data.orderId)
+  // Token pembatalan HANYA untuk browser pembuat pesanan (tiket cookie dari POST /api/orders/create).
+  // Dulu token diterbitkan untuk siapa pun yang membuka alamat ini — cukup tahu nomor invoice, orang
+  // lain bisa membatalkan pesanan tanpa mengisi apa pun (SEC-063). Tanpa tiket → arahkan ke /track,
+  // yang meminta email + nomor telepon pesanan.
+  const cancelToken = order
+    ? ownerCancelToken((await cookies()).get(ORDER_OWNER_COOKIE)?.value, order.orderId)
+    : null
 
   return (
     <div className="min-h-screen bg-brand-surface">
@@ -208,7 +195,7 @@ export default async function CheckoutSuccessPage({
               <div className="mt-6 rounded-2xl bg-brand-primary p-5 text-white">
                 <div className="flex items-center gap-2">
                   <Clock className="h-4 w-4" />
-                  <p className="text-sm font-semibold">Estimasi Tiba: {estimasiTiba(data)}</p>
+                  <p className="text-sm font-semibold">Estimasi Tiba: {estimateArrivalForOrder(data)}</p>
                 </div>
                 <p className="mt-1 text-sm text-white/80">
                   Pesananmu akan segera dikirimkan oleh kurir kami.
@@ -285,7 +272,7 @@ export default async function CheckoutSuccessPage({
                         item.isPromoItem ? 'border-brand-light' : 'border-zinc-100'
                       }`}
                     >
-                      <Image
+                      <ThumbImage
                         src={item.imageUrl || '/images/product-placeholder.png'}
                         alt={item.name}
                         fill
@@ -389,14 +376,31 @@ export default async function CheckoutSuccessPage({
               Kembali Belanja
             </Link>
 
-            {/* Pembatalan pesanan (Guest) — tautan dibawa dengan token keamanan */}
-            <Link
-              href={`/order-cancellation?id=${encodeURIComponent(data.orderId)}&token=${cancelToken}`}
-              className="flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-rose-600 transition hover:text-rose-700 hover:underline"
-            >
-              <Ban className="h-3.5 w-3.5" />
-              Batalkan Pesanan
-            </Link>
+            {/* Pembatalan pesanan (Guest) — tautan dibawa dengan token keamanan. Disembunyikan bila
+                pesanan sudah dibatalkan: tak ada lagi yang bisa dibatalkan. */}
+            {!isCancelled && order && cancelToken && (
+              <Link
+                href={`/order-cancellation?id=${encodeURIComponent(data.orderId)}&token=${cancelToken}`}
+                className="flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-rose-600 transition hover:text-rose-700 hover:underline"
+              >
+                <Ban className="h-3.5 w-3.5" />
+                Batalkan Pesanan
+              </Link>
+            )}
+            {/* Bukan browser pembuat pesanan (perangkat lain, browser dalam aplikasi, cookie terhapus)
+                → pembatalan tetap bisa, lewat halaman lacak yang memverifikasi email + telepon. */}
+            {!isCancelled && order && !cancelToken && (
+              <Link
+                href={`/track?order=${encodeURIComponent(data.orderId)}`}
+                className="flex flex-col items-center justify-center gap-0.5 py-2 text-center text-xs text-zinc-500 transition hover:text-rose-700"
+              >
+                <span className="flex items-center gap-1.5 font-medium text-rose-600 hover:underline">
+                  <Ban className="h-3.5 w-3.5" />
+                  Batalkan lewat Lacak Pesanan
+                </span>
+                <span>Siapkan email &amp; nomor HP yang dipakai saat memesan.</span>
+              </Link>
+            )}
           </div>
         </div>
       </main>

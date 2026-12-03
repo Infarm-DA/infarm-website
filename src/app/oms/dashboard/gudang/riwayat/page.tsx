@@ -17,6 +17,7 @@ import { AlertCircle, ArrowRight, History, Loader2 } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
 import GudangTabs from '@/components/oms/GudangTabs'
 import { STOCK_MUTATION_REASON_LABELS, type StockMutation } from '@/types/stock-mutation'
+import { formatDateTime } from '@/lib/format'
 
 export default function RiwayatMutasiPage() {
   return (
@@ -220,15 +221,3 @@ function RiwayatContent() {
   )
 }
 
-// Waktu lokal Indonesia, ringkas: "12 Agu 2026, 14:03"
-function formatDateTime(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return '-'
-  return date.toLocaleString('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}

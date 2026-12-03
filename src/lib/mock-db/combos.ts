@@ -14,8 +14,9 @@
 //     orders/create butuh baca otoritatif yang tak bergantung pada policy.
 // Jangan diimpor dari komponen 'use client'.
 
+import 'server-only'
 import { createAdminClient, createPublicClient } from '@/lib/supabase/server'
-import type { ProductCombo, ComboItem, ComboInput } from '@/types/combo'
+import { isComboLive, type ProductCombo, type ComboItem, type ComboInput } from '@/types/combo'
 import {
   aggregateComboPerformance,
   type ComboDefinition,
@@ -31,6 +32,10 @@ type ComboRow = {
   combo_price: number
   is_active: boolean
   created_at: string
+  // Opsional: kolom periode (migration 20261123120000). Absen = migration belum dijalankan →
+  // paket diperlakukan tanpa periode (perilaku lama), bukan error.
+  start_at?: string | null
+  end_at?: string | null
   // Item ter-embed lewat relasi FK combo_id (PostgREST nested select)
   product_combo_items?: ComboItemRow[]
 }
@@ -69,7 +74,62 @@ function rowToCombo(row: ComboRow): ProductCombo {
     isActive: row.is_active,
     items: (row.product_combo_items ?? []).map(rowToItem),
     createdAt: row.created_at,
+    startAt: row.start_at ?? null,
+    endAt: row.end_at ?? null,
   }
+}
+
+// === Kolom periode (start_at / end_at) ===
+//
+// Baris induk paket yang ditulis create/update. Kolom periode hanya ikut bila migration
+// 20261123120000 sudah dijalankan; lihat writeComboRow.
+function comboRow(input: ComboInput) {
+  return {
+    name: input.name,
+    combo_price: input.comboPrice,
+    is_active: input.isActive,
+    start_at: input.startAt,
+    end_at: input.endAt,
+  }
+}
+
+// Pesan untuk admin bila ia mengisi periode di lingkungan yang belum punya kolomnya.
+export const COMBO_PERIOD_MIGRATION_MESSAGE =
+  'Periode paket belum bisa disimpan: migration 20261123120000_product_combos_periode belum dijalankan di database ini.'
+
+// 42703 = undefined_column, khusus kolom periode.
+function isPeriodColumnMissing(error: { code?: string; message: string } | null): boolean {
+  return error?.code === '42703' && /start_at|end_at/.test(error.message)
+}
+
+// Menulis baris induk paket (insert bila id kosong, update bila ada).
+//
+// Jaring pengaman yang sama dengan insertComboItems: di lingkungan yang belum menjalankan migration
+// periode, paket TANPA periode tetap bisa disimpan (diulang tanpa kedua kolom itu). Paket YANG
+// diberi periode justru ditolak dengan pesan jelas — menyimpannya diam-diam tanpa periode berarti
+// paket yang semestinya berakhir tetap dijual selamanya.
+async function writeComboRow(
+  supabase: ReturnType<typeof createAdminClient>,
+  input: ComboInput,
+  id?: string,
+): Promise<{ data: { id: string } | null; error: { code?: string; message: string } | null }> {
+  const row = comboRow(input)
+  const run = (values: Record<string, unknown>) =>
+    id
+      ? supabase.from('product_combos').update(values).eq('id', id).select('id').maybeSingle()
+      : supabase.from('product_combos').insert(values).select('id').single()
+
+  const first = await run(row)
+  if (!isPeriodColumnMissing(first.error)) return first
+
+  if (input.startAt || input.endAt) {
+    return { data: null, error: { code: 'PERIOD_MIGRATION', message: COMBO_PERIOD_MIGRATION_MESSAGE } }
+  }
+  console.warn('Kolom periode product_combos belum ada — jalankan migration 20261123120000. Paket disimpan tanpa periode.')
+  const { start_at: _s, end_at: _e, ...tanpaPeriode } = row
+  void _s
+  void _e
+  return run(tanpaPeriode)
 }
 
 // Petakan item input → baris yang disisipkan ke product_combo_items untuk sebuah combo.
@@ -146,6 +206,7 @@ export async function readCombos(): Promise<ProductCombo[]> {
 }
 
 // Membaca combo AKTIF beserta itemnya untuk STOREFRONT, lewat anon key (tunduk RLS, SEC-031).
+// Hanya paket yang periodenya sedang berjalan (isComboLive) — paket terjadwal & berakhir tak tayang.
 //
 // Dua lapis yang sengaja bertumpuk: policy database hanya meloloskan is_active = true (isi paket
 // mengikuti induknya lewat EXISTS), dan query ini tetap memfilter is_active sendiri. Kalau salah
@@ -166,7 +227,12 @@ export async function readActiveCombosPublic(): Promise<ProductCombo[]> {
     return []
   }
 
-  return (data as ComboRow[]).map(rowToCombo)
+  // Periode disaring di kode, bukan di query: kolomnya mungkin belum ada di sebuah lingkungan, dan
+  // filter PostgREST pada kolom yang tak ada menggagalkan seluruh daftar. Hasil fungsi ini di-cache
+  // (getCachedCombos 30 dtk, CDN combos/active 60 dtk), jadi paket bisa terlambat muncul/hilang
+  // ±1–2 menit dari jam batasnya; checkout tetap tepat waktu karena memeriksa ulang (orders/create).
+  const now = Date.now()
+  return (data as ComboRow[]).map(rowToCombo).filter((combo) => isComboLive(combo, now))
 }
 
 // === Performa penjualan paket ===
@@ -311,16 +377,9 @@ export async function getComboById(id: string): Promise<ProductCombo | null> {
 export async function createCombo(input: ComboInput): Promise<ProductCombo> {
   const supabase = createAdminClient()
 
-  const { data: combo, error: comboError } = await supabase
-    .from('product_combos')
-    .insert({
-      name: input.name,
-      combo_price: input.comboPrice,
-      is_active: input.isActive,
-    })
-    .select('id')
-    .single()
+  const { data: combo, error: comboError } = await writeComboRow(supabase, input)
 
+  if (comboError?.code === 'PERIOD_MIGRATION') throw new Error(comboError.message)
   if (comboError || !combo) {
     throw new Error(`Gagal menyimpan combo: ${comboError?.message ?? 'tidak diketahui'}`)
   }
@@ -343,17 +402,9 @@ export async function createCombo(input: ComboInput): Promise<ProductCombo> {
 export async function updateCombo(id: string, input: ComboInput): Promise<ProductCombo | null> {
   const supabase = createAdminClient()
 
-  const { data: updated, error: updateError } = await supabase
-    .from('product_combos')
-    .update({
-      name: input.name,
-      combo_price: input.comboPrice,
-      is_active: input.isActive,
-    })
-    .eq('id', id)
-    .select('id')
-    .maybeSingle()
+  const { data: updated, error: updateError } = await writeComboRow(supabase, input, id)
 
+  if (updateError?.code === 'PERIOD_MIGRATION') throw new Error(updateError.message)
   if (updateError) {
     console.error('Gagal memperbarui combo di Supabase:', updateError.message)
     return null
@@ -404,7 +455,15 @@ export async function setComboActive(id: string, isActive: boolean): Promise<Pro
 
 // Menghapus combo berdasarkan id. Item ikut terhapus otomatis (ON DELETE CASCADE).
 // true bila terhapus, false bila tidak ditemukan.
-export async function deleteCombo(id: string): Promise<boolean> {
+export type DeleteComboResult = 'deleted' | 'not-found' | 'in-use' | 'error'
+
+// Pesan untuk admin saat paket ditolak dihapus karena sudah pernah terjual.
+export const COMBO_IN_USE_MESSAGE =
+  'Paket ini sudah pernah terjual, jadi tidak bisa dihapus. Nonaktifkan saja — paket hilang dari toko, riwayat penjualannya tetap utuh.'
+
+// Menghapus combo. Paket yang pernah terjual DITOLAK database (FK order_items.combo_id ON DELETE
+// RESTRICT, migration 20261116140000) — dulu penghapusannya memutus hitungan "paket terjual".
+export async function deleteCombo(id: string): Promise<DeleteComboResult> {
   const supabase = createAdminClient()
   const { data, error } = await supabase
     .from('product_combos')
@@ -412,10 +471,12 @@ export async function deleteCombo(id: string): Promise<boolean> {
     .eq('id', id)
     .select('id')
 
+  // 23503 = foreign_key_violation: masih dirujuk baris pesanan.
+  if (error?.code === '23503') return 'in-use'
   if (error) {
     console.error('Gagal menghapus combo di Supabase:', error.message)
-    return false
+    return 'error'
   }
 
-  return (data?.length ?? 0) > 0
+  return (data?.length ?? 0) > 0 ? 'deleted' : 'not-found'
 }

@@ -63,6 +63,10 @@ const CHANNEL_FAMILY: Record<string, PaymentFamily> = {
   BJB: 'transfer-bank',
   BSI: 'transfer-bank',
   CIMB: 'transfer-bank',
+  // VA SeaBank lewat Midtrans (23 Nov 2026). Kodenya diturunkan dari va_numbers[0].bank —
+  // diasumsikan 'seabank' (UNVERIFIED sampai ada pembayaran SeaBank pertama). Wajib dikenali sebagai
+  // transfer bank: VA tak bisa direfund lewat API, dan keluarga 'lain' tak memblokir tombol refund.
+  SEABANK: 'transfer-bank',
   BNC: 'transfer-bank',
   BTN: 'transfer-bank',
   DANAMON: 'transfer-bank',
@@ -143,6 +147,7 @@ const CHANNEL_LABEL: Record<string, string> = {
   BNC: 'Neo Commerce',
   HANA: 'Hana Bank',
   MUAMALAT: 'Muamalat',
+  SEABANK: 'SeaBank',
   DD_BRI: 'BRI',
   DD_MANDIRI: 'Mandiri',
   DD_BCA: 'BCA',

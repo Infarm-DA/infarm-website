@@ -30,8 +30,17 @@
 // format lama sengaja ditolak. Pembeli yang menyimpan tautan sangat lama tetap punya jalan lain:
 // membatalkan lewat /cancel-order memakai nomor teleponnya.
 
+import 'server-only'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import type { NextResponse } from 'next/server'
 import { requireServerSecret } from '@/lib/server-secret'
+import {
+  ORDER_OWNER_COOKIE,
+  ORDER_OWNER_MAX_AGE_SEC,
+  addOrderOwnerEntry,
+  parseOrderOwnerCookie,
+  readOrderOwnerCookieHeader,
+} from '@/lib/order-owner-cookie'
 
 const SECRET_ENV = 'ORDER_CANCEL_SECRET'
 
@@ -96,4 +105,31 @@ export function verifyCancelToken(orderId: string, token: string): boolean {
   } catch {
     return false
   }
+}
+
+// === Tiket pemilik pesanan (SEC-063) ===
+
+// Menitipkan token pembatalan pesanan ini ke browser pembuatnya (cookie httpOnly). Dipanggil
+// POST /api/orders/create saat pesanan berhasil dibuat — juga saat permintaan ulang dijawab invoice
+// yang sama, karena keduanya datang dari browser yang sama.
+//
+// SameSite=Lax, BUKAN Strict: pembeli kembali ke /checkout/success dari halaman Midtrans (situs lain,
+// navigasi tingkat atas). Dengan Strict cookie tak ikut terkirim di navigasi itu, dan SEMUA pembeli
+// kehilangan tombol batalnya.
+export function attachOrderOwnerCookie(res: NextResponse, request: Request, orderId: string): void {
+  const lama = readOrderOwnerCookieHeader(request.headers.get('cookie'))
+  res.cookies.set(ORDER_OWNER_COOKIE, addOrderOwnerEntry(lama, orderId, generateCancelToken(orderId)), {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: ORDER_OWNER_MAX_AGE_SEC,
+  })
+}
+
+// Token pembatalan untuk `orderId` bila browser ini pembuat pesanannya (tiket ada & masih sah), atau
+// null bila bukan — pemanggil lalu mengarahkan ke /track (email + nomor telepon).
+export function ownerCancelToken(cookieValue: string | undefined, orderId: string): string | null {
+  const token = parseOrderOwnerCookie(cookieValue).get(orderId)
+  return token && verifyCancelToken(orderId, token) ? token : null
 }

@@ -15,7 +15,7 @@ import Link from 'next/link'
 import { Check, ChevronDown, ChevronUp, Copy, GripHorizontal, Loader2, X } from 'lucide-react'
 import OrderStatusModal from '@/components/oms/OrderStatusModal'
 import { useQuickSearch } from '@/components/oms/QuickSearchContext'
-import { formatRupiah } from '@/lib/format'
+import { formatDateTime, formatRupiah } from '@/lib/format'
 import type { OmsSearchResult } from '@/types/oms-search'
 import type { Order, OrderFulfillmentStatus, OrderPaymentStatus, RefundStatus } from '@/types/order'
 
@@ -43,26 +43,12 @@ const REFUND_LABEL: Record<RefundStatus, string> = {
 }
 
 const MATCH_LABEL: Record<OmsSearchResult['matchedBy'], string> = {
-  invoice: 'cocok: invoice',
+  invoice: 'cocok: no. pesanan',
   resi: 'cocok: resi',
   phone: 'cocok: nomor HP',
   name: 'cocok: nama',
 }
 
-// "17 Sep 2026, 10.42"
-function formatDateTime(iso: string): string {
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  return new Intl.DateTimeFormat('id-ID', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-    timeZone: 'Asia/Jakarta',
-  }).format(d)
-}
 
 // Jarak minimum panel dari tepi layar saat digeser (px).
 const EDGE_GAP = 8
@@ -297,7 +283,9 @@ export default function QuickSearchPanel() {
 
                 {data.truncated && (
                   <p className="px-1 text-xs text-gray-500">
-                    Hanya 20 pesanan terbaru yang ditampilkan. Perjelas nama atau gunakan nomor pesanan.
+                    {data.mode === 'orders'
+                      ? 'Hanya 20 pesanan terbaru yang ditampilkan. Ketik potongan nomor yang lebih panjang.'
+                      : 'Hanya 20 pesanan terbaru yang ditampilkan. Perjelas nama atau gunakan nomor pesanan.'}
                   </p>
                 )}
 
@@ -392,7 +380,7 @@ function ResultCard({
             <CopyButton value={result.orderId} label="Salin nomor pesanan" />
           </div>
           <p className="truncate text-xs text-gray-500">
-            {result.customerName} · {formatDateTime(result.date)}
+            {result.customerName} · {formatDateTime(result.date, '')}
           </p>
         </div>
         <span className="flex-none rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">

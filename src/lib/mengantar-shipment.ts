@@ -14,7 +14,10 @@
 //   { courier: "JT",
 //     pickup: { type, volume, address_id, time_id },
 //     orders: [ { goodsValue, customerName, customerPhone, customerAddress,
-//                 customerAddressDataId, parcelContent, weight, quantity } ] }
+//                 customerAddressDataId, parcelContent, weight, quantity,
+//                 customProducts?: [ { name, qty, variant?, weight } ] } ] }
+// customProducts = tabel produk di label resi (sejak 29 Nov 2026, lib/mengantar-custom-products.ts);
+// bila dikirim, quantity WAJIB = Σ qty dan weight = Σ qty × weight, atau seluruh booking ditolak 400.
 // Respons: { success, data: [ { _id, cnote_no, ORDER_ID, SERVICE_CODE, batch_id, … } ],
 //            batch, batch_id, courier, errors: [], ordersClosedDestination: [] }
 // Nomor resi = data[0].cnote_no (mis. "JO9253592535").
@@ -48,6 +51,12 @@ import 'server-only'
 
 import { describeCourierRejection } from '@/lib/mengantar-booking-response'
 import { courierIdFromLabel } from '@/lib/mengantar-estimate'
+import { isIdempotencyRejection } from '@/lib/mengantar-idempotency'
+import {
+  buildCustomProducts,
+  buildParcelDescription,
+  type MengantarCustomProduct,
+} from '@/lib/mengantar-custom-products'
 import { mengantarWriteHost } from '@/lib/mengantar-host'
 import { getTodayPickupTimeId } from '@/lib/mengantar-pickup'
 import { readProducts } from '@/lib/mock-db/products'
@@ -66,12 +75,12 @@ const ORDER_REQUEST_TIMEOUT_MS = 12_000
 const PICKUP_TYPE = 'scheduledPickup'
 const PICKUP_VOLUME = 'volumeMotor'
 
-// Satu order kita = satu paket. Mengantar memakai `quantity` sebagai jumlah KOLI, bukan jumlah
-// barang — mengirim total pcs akan membuat kurir menagih beberapa paket untuk satu kiriman.
+// `quantity` CADANGAN, hanya dipakai bila customProducts tak bisa disusun (lihat buildParcel).
+// Dokumentasi Mengantar menyebut `quantity` = jumlah barang, dan saat customProducts dikirim nilainya
+// WAJIB = Σ qty. Komentar lama di sini ("quantity = jumlah KOLI, mengirim total pcs ditagih beberapa
+// paket", 20 Agt 2026) tak pernah punya sumber maupun bukti uji dan bertentangan dengan dokumentasi
+// resmi; apakah ongkir berubah saat quantity > 1 dibuktikan lewat booking sandbox (29 Nov 2026).
 const PARCEL_QUANTITY = 1
-
-// Panjang maksimal deskripsi isi paket yang dikirim ke kurir.
-const PARCEL_CONTENT_MAX = 100
 
 export type ShipmentResult =
   | {
@@ -95,7 +104,9 @@ export type ShipmentFailureReason =
   | 'blocked-environment' // host produksi ditulis dari luar deployment produksi (penjaga saldo)
   | 'no-pickup-time' // time_id tak bisa didapat (cron & fallback gagal)
   | 'incomplete-order' // data pesanan kurang (alamat/telepon/destination_id)
-  | 'http-error' // Mengantar menolak
+  | 'http-error' // Mengantar menolak (4xx / success:false) — PASTI tak ada order terbentuk
+  | 'server-error' // 5xx — order MUNGKIN sudah terbentuk sebagian; Mengantar memutar ulang galatnya
+  | 'idempotency-conflict' // 409/422/503 IDEMPOTENCY_* — order MUNGKIN sudah ada, cek dashboard
   | 'partial-error' // success:true tapi ada entri di `errors`/`ordersClosedDestination`
   | 'courier-rejected' // success:true tapi item berstatus error — kurir menolak rute/kiriman
   | 'no-awb' // respons tanpa cnote_no
@@ -103,13 +114,9 @@ export type ShipmentFailureReason =
 
 // === Penyusunan payload ===
 
-// Deskripsi isi paket dari nama produk. Kurir hanya butuh gambaran umum, bukan rincian lengkap.
+// Deskripsi Paket di label: "JumlahX SKU" per produk (lihat buildParcelDescription).
 function buildParcelContent(order: Order): string {
-  const names = order.items.map((i) => i.name).filter(Boolean)
-  const joined = names.length > 0 ? names.join(', ') : 'Produk pertanian'
-  return joined.length > PARCEL_CONTENT_MAX
-    ? `${joined.slice(0, PARCEL_CONTENT_MAX - 1)}…`
-    : joined
+  return buildParcelDescription(order.items)
 }
 
 // Nilai barang (rupiah, INTEGER) — dasar asuransi kurir.
@@ -120,15 +127,35 @@ function buildGoodsValue(order: Order): number {
   return Math.max(0, Math.round(sum))
 }
 
-// Berat kirim (kg) DIHITUNG ULANG dari berat produk di DB.
+// Berat kirim (kg) + jumlah barang + daftar produk label, DIHITUNG ULANG dari berat produk di DB.
 // Tidak ada nilai berat yang tersimpan di order_items, dan berat dari client tak pernah dipercaya —
 // lihat docs/checkout-flow.md → "Berat Kirim".
-async function buildWeightKg(order: Order): Promise<number> {
+//
+// `customProducts` (tabel produk di label resi) mensyaratkan quantity = Σ qty dan weight =
+// Σ qty × weight, jadi ketiganya disusun bersama di lib/mengantar-custom-products.ts. Bila daftar
+// itu tak bisa disusun dengan aman, booking jatuh ke bentuk lama: tanpa customProducts, quantity 1,
+// berat = berat yang dikutip ke pembeli.
+async function buildParcel(order: Order): Promise<{
+  weight: number
+  quantity: number
+  customProducts?: MengantarCustomProduct[]
+}> {
   const products = await readProducts()
   const beratById = new Map(products.map((p) => [p.id, p.berat]))
-  return shippingWeightKg(
-    order.items.map((i) => ({ quantity: i.quantity, berat: beratById.get(i.productId) })),
-  )
+  const lines = order.items.map((i) => ({
+    name: i.name,
+    sku: i.sku,
+    variantName: i.variantName,
+    quantity: i.quantity,
+    berat: beratById.get(i.productId),
+  }))
+  const quotedWeight = shippingWeightKg(lines)
+  const built = buildCustomProducts(lines, quotedWeight)
+  if (!built) {
+    console.warn(`${LOG} booking ${order.orderId}: customProducts dilewati (berat tak bisa dicocokkan)`)
+    return { weight: quotedWeight, quantity: PARCEL_QUANTITY }
+  }
+  return { weight: built.weight, quantity: built.quantity, customProducts: built.customProducts }
 }
 
 // Membaca nomor resi & kode layanan dari respons. null bila tak ada resi — booking tanpa resi tak
@@ -199,7 +226,13 @@ function collectPartialErrors(body: unknown): string | null {
 // Membuat shipment order J&T untuk sebuah pesanan yang SUDAH dibayar.
 // Tidak menyentuh DB — pemanggil yang menyimpan hasil/kegagalannya, supaya modul ini bisa diuji
 // dan supaya keputusan "apa yang dilakukan saat gagal" ada di satu tempat (route handler).
-export async function createShipmentOrder(order: Order): Promise<ShipmentResult> {
+//
+// `idempotencyKey` (lib/mengantar-idempotency.ts) dikirim sebagai header — permintaan ulang dengan
+// kunci & isi yang sama dalam 24 jam mengembalikan order lama, bukan membuat order kedua.
+export async function createShipmentOrder(
+  order: Order,
+  options: { idempotencyKey?: string } = {},
+): Promise<ShipmentResult> {
   // Host lewat penjaga tulis (lib/mengantar-host.ts): host PRODUKSI hanya boleh dibooking dari
   // deployment produksi. Ini dicek PALING AWAL — sebelum menyentuh DB atau membuat slot pickup —
   // supaya lingkungan yang diblokir tak meninggalkan efek samping apa pun.
@@ -268,7 +301,7 @@ export async function createShipmentOrder(order: Order): Promise<ShipmentResult>
     }
   }
 
-  const weight = await buildWeightKg(order)
+  const { weight, quantity, customProducts } = await buildParcel(order)
   const payload = {
     courier,
     pickup: {
@@ -288,13 +321,14 @@ export async function createShipmentOrder(order: Order): Promise<ShipmentResult>
         customerAddressDataId: address.destinationId,
         parcelContent: buildParcelContent(order),
         weight,
-        quantity: PARCEL_QUANTITY,
+        quantity,
+        ...(customProducts ? { customProducts } : {}),
       },
     ],
   }
 
   console.log(
-    `${LOG} booking ${order.orderId}: kurir=${courier} berat=${weight}kg gudang=${order.warehouseId ?? 'warisan/default'} address_id=${addressId} time_id=${pickup.timeId} (sumber ${pickup.source}, tanggal ${pickup.date})`,
+    `${LOG} booking ${order.orderId}: kurir=${courier} berat=${weight}kg qty=${quantity} baris-produk=${customProducts?.length ?? 0} gudang=${order.warehouseId ?? 'warisan/default'} address_id=${addressId} time_id=${pickup.timeId} (sumber ${pickup.source}, tanggal ${pickup.date})`,
   )
 
   try {
@@ -302,14 +336,31 @@ export async function createShipmentOrder(order: Order): Promise<ShipmentResult>
     const url = `${base.replace(/\/+$/, '')}/api/public/${encodeURIComponent(key)}/order`
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}),
+      },
       body: JSON.stringify(payload),
       signal: AbortSignal.timeout(ORDER_REQUEST_TIMEOUT_MS),
     })
     const text = await res.text()
 
+    // Mengantar mengembalikan order dari permintaan sebelumnya (kunci sama) — bukan order baru.
+    // Isinya diproses persis seperti jawaban biasa; log ini satu-satunya penanda bahwa booking
+    // ulang tadi menyelamatkan resi yang jawabannya dulu tak sampai.
+    if (res.headers.get('idempotent-replayed') === 'true') {
+      console.log(
+        `${LOG} booking ${order.orderId}: jawaban DIPUTAR ULANG Mengantar (kunci ${options.idempotencyKey ?? '-'}) — tak ada order baru`,
+      )
+    }
+
     if (!res.ok) {
-      return { ok: false, reason: 'http-error', detail: `${res.status} ${text.slice(0, 300)}` }
+      const detail = `${res.status} ${text.slice(0, 300)}`
+      // Dibedakan dari 'http-error' karena ketiganya berarti order MUNGKIN sudah ada: kunci
+      // percobaan tak boleh diganti (lihat shouldRotateIdempotencyKey).
+      if (isIdempotencyRejection(res.status, text)) return { ok: false, reason: 'idempotency-conflict', detail }
+      if (res.status >= 500) return { ok: false, reason: 'server-error', detail }
+      return { ok: false, reason: 'http-error', detail }
     }
 
     let parsed: unknown

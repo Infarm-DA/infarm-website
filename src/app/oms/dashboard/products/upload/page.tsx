@@ -11,6 +11,13 @@ import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { ChevronRight, UploadCloud, Check, X } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
+import { PhotoOrderControls, usePhotoDrag } from '@/components/oms/PhotoOrder'
+import { moveItem } from '@/lib/photo-order'
+import PaketComposer, {
+  paketDraftToPayload,
+  type PaketComposerStatus,
+  type PaketDraftItem,
+} from '@/components/oms/PaketComposer'
 import WarehouseStockFields, {
   sumStock,
   type StockByWarehouse,
@@ -19,10 +26,12 @@ import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
 import { formatRupiah } from '@/lib/format'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
 import type { ProductCategory } from '@/types/product'
+import PpnSwitch from '@/components/oms/PpnSwitch'
 import {
   validateProductForm,
-  validateImageFile,
+  validateImagesPayload,
   validateSkuFormat,
+  PAYLOAD_TOO_LARGE_MESSAGE,
   PRODUCT_FIELD_ORDER,
   MAX_PRODUCT_IMAGES,
   ACCEPTED_IMAGE_ACCEPT,
@@ -35,6 +44,7 @@ import {
   type ProductFieldErrors,
   type ProductFieldKey,
 } from '@/lib/product-validation'
+import { prepareProductImage } from '@/lib/compress-image'
 
 // Gambar yang diunggah, disimpan sebagai data URL (base64) untuk preview & dikirim ke DB
 type UploadedImage = {
@@ -61,10 +71,21 @@ export default function UploadProductPage() {
   // menyimpan berat asal yang langsung dipakai menghitung ongkir.
   const [berat, setBerat] = useState<number | ''>('')
   const [description, setDescription] = useState('')
+  // Penanda PPN (masukan tim FAT 26 Nov 2026) — hanya untuk ekspor, harga tak berubah.
+  const [kenaPpn, setKenaPpn] = useState(false)
+
+  // Jenis produk. 'paket' = produk paket (bundle): tanpa stok sendiri — dihitung dari isinya
+  // (lib/paket.ts); berat 1 paket diisi admin. Isi paket disusun lewat PaketComposer.
+  const [jenis, setJenis] = useState<'satuan' | 'paket'>('satuan')
+  const [paketItems, setPaketItems] = useState<PaketDraftItem[]>([])
+  const [paketStatus, setPaketStatus] = useState<PaketComposerStatus>({ error: null, stock: 0 })
+  const isPaket = jenis === 'paket'
 
   // === State gambar produk ===
   const [images, setImages] = useState<UploadedImage[]>([])
   const [uploadNotice, setUploadNotice] = useState<string | null>(null)
+  // Jumlah foto yang masih dikecilkan di browser — Simpan ditahan sampai selesai.
+  const [photosPending, setPhotosPending] = useState(0)
 
   // === State validasi ===
   // touched: field yang sudah disentuh (blur) → error baru ditampilkan setelah disentuh
@@ -84,20 +105,30 @@ export default function UploadProductPage() {
   // === Error live (dihitung ulang tiap render dari nilai form) ===
   const liveErrors: ProductFieldErrors = useMemo(
     () =>
-      validateProductForm({
-        sku,
-        name,
-        category,
-        price,
-        originalPrice,
-        stock: effectiveStock,
-        minOrderQty,
-        berat,
-        description,
-        imageCount: images.length,
-      }),
-    [sku, name, category, price, originalPrice, effectiveStock, minOrderQty, berat, description, images.length],
+      withoutPaketFields(
+        validateProductForm({
+          sku,
+          name,
+          category,
+          price,
+          originalPrice,
+          stock: effectiveStock,
+          minOrderQty,
+          berat,
+          description,
+          imageCount: images.length,
+        }),
+        isPaket,
+      ),
+    [sku, name, category, price, originalPrice, effectiveStock, minOrderQty, berat, description, images.length, isPaket],
   )
+
+  // Paket: isinya wajib lengkap & sah (validatePaketComposition di PaketComposer).
+  const paketError = isPaket
+    ? paketItems.length === 0
+      ? 'Isi paket minimal 1 produk.'
+      : paketStatus.error
+    : null
 
   // Saran minimum pembelian (hanya untuk produk berharga kecil). null → tak ada saran.
   const minQtySuggestion = useMemo(() => suggestMinOrderQty(price), [price])
@@ -107,7 +138,7 @@ export default function UploadProductPage() {
 
   // Form valid bila tak ada error apa pun, tidak duplikat, dan tidak sedang cek SKU
   const isFormValid =
-    Object.keys(liveErrors).length === 0 && !skuDuplicate && !skuChecking
+    Object.keys(liveErrors).length === 0 && !skuDuplicate && !skuChecking && !paketError
 
   function markTouched(field: ProductFieldKey) {
     setTouched((t) => ({ ...t, [field]: true }))
@@ -121,9 +152,10 @@ export default function UploadProductPage() {
 
   // === Handler gambar ===
 
-  // Membaca file gambar terpilih → validasi tipe/ukuran → preview (data URL), maks 9 foto
-  function handleFiles(fileList: FileList | null) {
-    if (!fileList || fileList.length === 0) return
+  // Memproses file terpilih → dikecilkan di browser (prepareProductImage) → preview data-URL,
+  // maks MAX_PRODUCT_IMAGES foto. Urutan pilihan dipertahankan.
+  async function handleFiles(fileList: readonly File[]) {
+    if (fileList.length === 0) return
     markTouched('images')
     setUploadNotice(null)
 
@@ -133,45 +165,42 @@ export default function UploadProductPage() {
     }
 
     const available = MAX_PRODUCT_IMAGES - images.length
-    let added = 0
-    let capped = false
-    for (const file of Array.from(fileList)) {
-      // Validasi tipe & ukuran per file
-      const fileError = validateImageFile(file)
-      if (fileError) {
-        setUploadNotice(`"${file.name}": ${fileError}`)
+    const files = fileList.slice(0, available)
+    const capped = fileList.length > available
+    setPhotosPending((n) => n + files.length)
+    const prepared: UploadedImage[] = []
+    let lastError: string | null = null
+    for (const file of files) {
+      const result = await prepareProductImage(file)
+      setPhotosPending((n) => n - 1)
+      if ('error' in result) {
+        lastError = `"${file.name}": ${result.error}`
         continue
       }
-      if (added >= available) {
-        capped = true
-        continue
-      }
-      added += 1
-      const reader = new FileReader()
-      reader.onload = () => {
-        const src = reader.result as string
-        setImages((prev) =>
-          prev.length >= MAX_PRODUCT_IMAGES
-            ? prev
-            : [...prev, { id: `${file.name}-${file.size}-${prev.length}`, src, name: file.name }],
-        )
-      }
-      reader.readAsDataURL(file)
+      prepared.push({ id: `${file.name}-${file.size}-${Date.now()}-${prepared.length}`, src: result.dataUrl, name: file.name })
     }
 
-    if (added > 0) {
-      setUploadNotice(
-        capped
-          ? `${added} foto ditambahkan (batas ${MAX_PRODUCT_IMAGES} foto tercapai).`
-          : `${added} foto berhasil ditambahkan.`,
-      )
+    if (prepared.length > 0) {
+      setImages((prev) => [...prev, ...prepared].slice(0, MAX_PRODUCT_IMAGES))
     }
+    setUploadNotice(
+      lastError ??
+        (capped
+          ? `${prepared.length} foto ditambahkan (batas ${MAX_PRODUCT_IMAGES} foto tercapai).`
+          : `${prepared.length} foto berhasil ditambahkan.`),
+    )
   }
 
   function removeImage(id: string) {
     setImages((prev) => prev.filter((img) => img.id !== id))
     markTouched('images')
   }
+
+  // Memindahkan foto (seret atau ◀ ▶) — urutan = urutan slide di toko, foto pertama = utama
+  function moveImage(from: number, to: number) {
+    setImages((prev) => moveItem(prev, from, to))
+  }
+  const photoDrag = usePhotoDrag(moveImage)
 
   // === Cek duplikat SKU (onBlur, server) ===
   async function checkSkuDuplicate() {
@@ -234,18 +263,21 @@ export default function UploadProductPage() {
     })
 
     // Validasi ulang seluruh field + status duplikat SKU
-    const errors = validateProductForm({
-      sku,
-      name,
-      category,
-      price,
-      originalPrice,
-      stock: effectiveStock,
-      minOrderQty,
-      berat,
-      description,
-      imageCount: images.length,
-    })
+    const errors = withoutPaketFields(
+      validateProductForm({
+        sku,
+        name,
+        category,
+        price,
+        originalPrice,
+        stock: effectiveStock,
+        minOrderQty,
+        berat,
+        description,
+        imageCount: images.length,
+      }),
+      isPaket,
+    )
 
     // Scroll ke field bermasalah pertama (termasuk duplikat SKU)
     const firstBad =
@@ -253,6 +285,20 @@ export default function UploadProductPage() {
     if (firstBad || skuDuplicate) {
       const el = document.getElementById(`pf-${firstBad ?? 'sku'}`)
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    if (paketError) {
+      document.getElementById('pf-paket')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      return
+    }
+    // Foto: tunggu pengecilan selesai, dan pastikan total foto muat dalam satu permintaan.
+    const photoError =
+      photosPending > 0
+        ? 'Foto masih diproses, tunggu sebentar lalu simpan lagi.'
+        : validateImagesPayload(images.map((img) => img.src))
+    if (photoError) {
+      setError(photoError)
+      document.getElementById('pf-images')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       return
     }
 
@@ -267,23 +313,41 @@ export default function UploadProductPage() {
           category,
           price: Number(price) || 0,
           originalPrice: originalPrice === '' ? undefined : Number(originalPrice),
-          stock: Number(effectiveStock) || 0,
-          // Rincian per gudang hanya dikirim di mode multi; server mengabaikannya di mode single
-          stockPerWarehouse:
-            warehouseMode === 'multi'
-              ? Object.entries(stockByWarehouse).map(([warehouseId, stok]) => ({
-                  warehouseId,
-                  stok: stok === '' ? 0 : stok,
-                }))
-              : undefined,
-          minOrderQty: Number(minOrderQty) || 1,
+          // Produk paket: stok TIDAK dikirim (turunan dari isinya); berat 1 paket tetap dikirim.
           berat: Number(berat),
+          ...(isPaket
+            ? { paketItems: paketDraftToPayload(paketItems) }
+            : {
+                stock: Number(effectiveStock) || 0,
+                // Rincian per gudang hanya dikirim di mode multi; server mengabaikannya di mode single
+                stockPerWarehouse:
+                  warehouseMode === 'multi'
+                    ? Object.entries(stockByWarehouse).map(([warehouseId, stok]) => ({
+                        warehouseId,
+                        stok: stok === '' ? 0 : stok,
+                      }))
+                    : undefined,
+              }),
+          minOrderQty: Number(minOrderQty) || 1,
           description: description.trim(),
           imageUrl: images[0]?.src,
           images: images.map((img) => img.src),
+          kenaPpn,
         }),
       })
-      if (!res.ok) throw new Error('save failed')
+      if (!res.ok) {
+        // 413 datang dari Vercel (body > ±4,5 MB) sebelum route berjalan — tak ada JSON error.
+        if (res.status === 413) {
+          setError(PAYLOAD_TOO_LARGE_MESSAGE)
+          setSaving(false)
+          return
+        }
+        // Pesan server (mis. isi paket ditolak) lebih berguna daripada pesan umum.
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        setError(data.error ?? 'Gagal menyimpan produk. Silakan coba lagi.')
+        setSaving(false)
+        return
+      }
       // Sukses → kembali ke daftar produk (tandai sukses untuk toast di halaman daftar)
       try {
         sessionStorage.setItem('oms_product_saved', '1')
@@ -326,6 +390,38 @@ export default function UploadProductPage() {
             {/* --- Seksi 1: Informasi Dasar --- */}
             <section className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
               <h3 className="text-base font-bold text-gray-900">Informasi Dasar</h3>
+
+              {/* Jenis produk: satuan (punya stok sendiri) atau paket (berisi produk lain) */}
+              <div
+                className="mt-4 inline-flex rounded-lg border border-gray-200 bg-gray-50 p-1"
+                role="radiogroup"
+                aria-label="Jenis produk"
+              >
+                {(
+                  [
+                    ['satuan', 'Produk satuan'],
+                    ['paket', 'Produk paket'],
+                  ] as const
+                ).map(([v, label]) => (
+                  <button
+                    key={v}
+                    type="button"
+                    role="radio"
+                    aria-checked={jenis === v}
+                    onClick={() => setJenis(v)}
+                    className={`rounded-md px-3 py-1.5 text-sm font-semibold transition ${
+                      jenis === v ? 'bg-white text-emerald-700 shadow-sm' : 'text-gray-500 hover:text-gray-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {isPaket && (
+                <p className="mt-2 text-xs text-gray-500">
+                  Produk paket berisi produk lain yang sudah ada. Stoknya dihitung otomatis dari isinya; berat 1 paket diisi sendiri.
+                </p>
+              )}
 
               <div className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-2">
                 {/* SKU */}
@@ -456,8 +552,10 @@ export default function UploadProductPage() {
                   <FieldError message={shownError('originalPrice')} />
                 </div>
 
-                {/* Stok — satu input di mode single, per gudang di mode multi */}
-                <div id="pf-stock">
+                {/* Stok — satu input di mode single, per gudang di mode multi. Disembunyikan (bukan
+                    dilepas) untuk produk paket — stoknya turunan dari isi — supaya mode gudang
+                    tetap terbaca bila admin kembali ke produk satuan. */}
+                <div id="pf-stock" className={isPaket ? 'hidden' : undefined}>
                   <Field label="Stok Tersedia">
                     <WarehouseStockFields
                       singleValue={stock}
@@ -498,10 +596,15 @@ export default function UploadProductPage() {
                   <FieldError message={shownError('minOrderQty')} />
                 </div>
 
+                {/* Kena PPN — hanya untuk ekspor tim FAT; harga jual sudah termasuk PPN. */}
+                <div id="pf-kenaPpn">
+                  <PpnSwitch id="upload-kena-ppn" checked={kenaPpn} onChange={setKenaPpn} />
+                </div>
+
                 {/* Berat satuan — DASAR PERHITUNGAN ONGKIR, bukan sekadar info katalog.
                     Disimpan gram, dikonversi ke kilogram saat cek ongkir (lib/shipping-weight.ts). */}
                 <div id="pf-berat">
-                  <Field label="Berat (gram)">
+                  <Field label={isPaket ? 'Berat 1 Paket (gram)' : 'Berat (gram)'}>
                     <input
                       type="text"
                       inputMode="numeric"
@@ -514,11 +617,12 @@ export default function UploadProductPage() {
                     />
                   </Field>
                   <p className="mt-1 text-xs text-gray-400">
-                    {typeof berat === 'number' && berat >= WEIGHT_GRAM_MIN
-                      ? `Dipakai menghitung ongkir: ${formatWeight(berat)} per pcs.`
-                      : 'Berat 1 pcs dalam gram. Dipakai menghitung ongkir — isi seakurat mungkin.'}
-                  </p>
-                  <FieldError message={shownError('berat')} />
+                    {isPaket
+                      ? 'Berat 1 paket utuh dalam gram, termasuk kemasan. Dipakai menghitung ongkir. Pembanding: jumlah berat isi di bagian Isi Paket.'
+                      : typeof berat === 'number' && berat >= WEIGHT_GRAM_MIN
+                        ? `Dipakai menghitung ongkir: ${formatWeight(berat)} per pcs.`
+                        : 'Berat 1 pcs dalam gram. Dipakai menghitung ongkir — isi seakurat mungkin.'}
+                  </p>                  <FieldError message={shownError('berat')} />
                 </div>
               </div>
 
@@ -545,6 +649,19 @@ export default function UploadProductPage() {
               </div>
             </section>
 
+            {/* --- Seksi Isi Paket (produk paket saja) --- */}
+            {isPaket && (
+              <section id="pf-paket" className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
+                <h3 className="text-base font-bold text-gray-900">Isi Paket</h3>
+                <p className="mt-1 text-xs text-gray-500">
+                  Pilih produk (atau variannya) beserta jumlahnya di dalam SATU paket.
+                </p>
+                <div className="mt-4">
+                  <PaketComposer value={paketItems} onChange={setPaketItems} onStatusChange={setPaketStatus} />
+                </div>
+              </section>
+            )}
+
             {/* --- Seksi 2: Media Produk --- */}
             <section id="pf-images" className="rounded-xl border border-gray-200 bg-white p-6 shadow-sm">
               <h3 className="text-base font-bold text-gray-900">Media Produk</h3>
@@ -554,7 +671,7 @@ export default function UploadProductPage() {
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault()
-                  handleFiles(e.dataTransfer.files)
+                  void handleFiles(Array.from(e.dataTransfer.files))
                 }}
                 className="mt-5 flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-6 py-10 text-center transition hover:border-emerald-400 hover:bg-emerald-50/40"
               >
@@ -565,7 +682,7 @@ export default function UploadProductPage() {
                   Tarik dan lepas gambar di sini
                 </span>
                 <span className="mt-1 text-xs text-gray-400">
-                  atau klik untuk memilih file · JPG/PNG/WEBP · Maksimal {MAX_PRODUCT_IMAGES} foto · 2MB per file
+                  atau klik untuk memilih file · JPG/PNG/WEBP · Maksimal {MAX_PRODUCT_IMAGES} foto · dikecilkan otomatis
                 </span>
                 <input
                   type="file"
@@ -573,23 +690,35 @@ export default function UploadProductPage() {
                   multiple
                   className="hidden"
                   onChange={(e) => {
-                    handleFiles(e.target.files)
+                    // Salin dulu: mengosongkan value input ikut mengosongkan FileList, sedangkan
+                    // pengecilan foto berjalan asinkron.
+                    const files = e.target.files ? Array.from(e.target.files) : []
                     e.target.value = ''
+                    void handleFiles(files)
                   }}
                 />
               </label>
 
+              {photosPending > 0 && (
+                <p className="mt-3 text-xs text-gray-500">Mengecilkan {photosPending} foto…</p>
+              )}
               {uploadNotice && (
                 <p className="mt-3 text-xs font-medium text-emerald-700">{uploadNotice}</p>
               )}
 
               {/* Preview gambar */}
+              {images.length > 1 && (
+                <p className="mt-4 text-xs text-gray-400">
+                  Urutan foto = urutan slide di toko. Seret foto, atau pakai ◀ ▶, untuk memindahkannya.
+                </p>
+              )}
               {images.length > 0 ? (
                 <div className="mt-4 grid grid-cols-3 gap-4 sm:grid-cols-4">
                   {images.map((img, index) => (
                     <div
                       key={img.id}
-                      className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-100"
+                      {...photoDrag.tileProps(index)}
+                      className={`group relative aspect-square cursor-grab overflow-hidden rounded-lg border border-gray-200 bg-gray-100 active:cursor-grabbing ${photoDrag.tileState(index)}`}
                     >
                       <Image
                         src={img.src}
@@ -613,6 +742,7 @@ export default function UploadProductPage() {
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
+                      <PhotoOrderControls index={index} count={images.length} label={img.name} onMove={moveImage} />
                     </div>
                   ))}
                 </div>
@@ -661,6 +791,14 @@ export default function UploadProductPage() {
 }
 
 // === Sub-komponen & Helper ===
+
+// Produk paket tak punya stok sendiri — error field itu tak berlaku. Berat tetap wajib (berat 1 paket).
+function withoutPaketFields(errors: ProductFieldErrors, isPaket: boolean): ProductFieldErrors {
+  if (!isPaket) return errors
+  const rest = { ...errors }
+  delete rest.stock
+  return rest
+}
 
 // Kelas input; border merah saat error
 function inputClass(hasError: boolean): string {

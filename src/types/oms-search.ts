@@ -29,6 +29,7 @@ export type OmsSearchResponse = {
   results: OmsSearchResult[]
   // Hanya mode 'orders': nomor yang tidak cocok dengan invoice maupun resi mana pun.
   notFound: string[]
-  // true bila hasil dipotong batas (pencarian nama/HP yang cocok dengan terlalu banyak pesanan).
+  // true bila hasil dipotong batas (nama/HP, atau potongan nomor pesanan, yang cocok dengan terlalu
+  // banyak pesanan).
   truncated: boolean
 }

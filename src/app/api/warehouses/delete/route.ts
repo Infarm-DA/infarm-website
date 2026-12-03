@@ -64,6 +64,8 @@ export async function DELETE(request: Request) {
     })
 
     revalidateTag('products', 'max')
+    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+    revalidateTag('variants', 'max')
     return NextResponse.json({ success: true })
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Gagal menghapus gudang.'

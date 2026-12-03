@@ -54,6 +54,8 @@ export async function PATCH(request: Request) {
       details: { isActive: { before: existing.isActive, after: isActive } },
     })
     revalidateTag('products', 'max')
+    // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
+    revalidateTag('variants', 'max')
     return NextResponse.json({ success: true, warehouse })
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Gagal mengubah status gudang.'

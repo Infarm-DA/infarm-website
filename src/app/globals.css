@@ -46,6 +46,23 @@ body {
   }
 }
 
+/* Kolom isian minimal 16px di layar sentuh kecil (3 Des 2026).
+   Safari iPhone MEMPERBESAR layar setiap kali kolom ber-huruf < 16px disentuh, dan tak
+   memperkecilnya lagi setelah selesai mengetik — pembeli harus zoom-out manual di checkout,
+   pencarian, dst. Hampir semua kolom toko memakai text-sm (14px).
+   SENGAJA di luar @layer: aturan tanpa layer selalu menang atas utilitas Tailwind (yang berada di
+   @layer utilities), jadi satu aturan ini menutup semua kolom tanpa mengubah tiap komponen —
+   termasuk form baru kelak. Desktop (pointer halus / layar lebar) tak berubah.
+   Alternatif `maximum-scale=1` di viewport DITOLAK: di Android itu mematikan zoom cubit sama
+   sekali (masalah aksesibilitas). */
+@media (pointer: coarse) and (max-width: 1023px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='hidden']),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
 /* Utility untuk menyembunyikan scrollbar pada horizontal carousel (Tailwind v4 tidak menyediakannya bawaan) */
 @layer utilities {
   .scrollbar-hide {

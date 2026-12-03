@@ -242,14 +242,31 @@ handler internal** — search karena CORS, ongkir agar bisa di-rate-limit.
   Host alamat (wilayah) **tidak mengirim header CORS** → request diproksi lewat route handler internal
   `src/app/api/mengantar/address/search/route.ts` (BUKAN server action). `_id` kelurahan terpilih
   disimpan sebagai **`destination_id`** di state form alamat (dipakai cek ongkir).
-- **Cek ongkir** (`fetchShippingEstimate`): endpoint estimasi Mengantar mengizinkan CORS (`*`), tapi
+- **Cek ongkir** (`fetchShippingOptions` → `POST /api/mengantar/shipping/options`; fungsi klien satu-gudang
+  `fetchShippingEstimate` DIHAPUS 16 Nov 2026 karena tak punya pemanggil): endpoint estimasi Mengantar mengizinkan CORS (`*`), tapi
   fetch langsung browser→Mengantar **tidak bisa di-rate-limit** → sejak sekarang diproksi lewat
   `src/app/api/mengantar/shipping/estimate/route.ts` (rate limit `MENGANTAR_IP` + `origin_id` diisi
   di server). Client hanya kirim `destination_id` & `weight` (kg); pemetaan/pengurutan kurir tetap di
   `src/lib/mengantar.ts`. Origin toko dari env `MENGANTAR_ORIGIN_ID` (fallback:
   `NEXT_PUBLIC_MENGANTAR_ORIGIN_ID`, jangan hardcode). Response = object per-kurir; ambil
-  `estimatedSpecialPrice` (ongkir) & `estimatedDate` (estimasi), **sembunyikan** kurir `unsupported: true`,
-  urutkan termurah→termahal.
+  `estimatedPrice` (ongkir yang ditagih ke pembeli) & `estimatedDate` (estimasi), **sembunyikan** kurir
+  `unsupported: true`, urutkan termurah→termahal.
+- **Ongkir ditagih = `estimatedPrice` (harga normal), saldo Mengantar dipotong `estimatedSpecialPrice`**
+  (keputusan pemilik 27 Nov 2026, dulu ditagih `estimatedSpecialPrice`). Uji sandbox PR #142 (26 Nov,
+  J&T Keputih → Driyorejo Gresik): kutipan 22.600 (normal) vs 15.820 (special), dan saldo terpotong
+  **Rp15.820 di kedua pesanan** — selisihnya pendapatan toko. Pemetaan di `mapCourierEstimates`
+  (`src/lib/mengantar-estimate.ts`, satu pintu untuk kutipan klien DAN verifikasi server); bila
+  `estimatedPrice` kosong jatuh ke `estimatedSpecialPrice`. Tarif normal ≈ tarif publik J&T/SPX.
+- **Diverifikasi ulang lewat ekspor CSV transaksi Mengantar (27 Nov 2026, 6 pesanan uji sandbox
+  23–26 Nov, J&T, asal SUB → GSK/SUB)** untuk memastikan kedua angka memang berbeda dan memahami
+  mekanismenya. Kolom ekspor: `Shipping Fee` = `Shipping Fee Without Discount` = **`estimatedPrice`**
+  (22.600 / 43.400 / 47.460 / 54.240), `Shipping Discount` = **tepat 30%** dari angka itu (6.780 /
+  13.020 / 14.238 / 16.272), dan `Estimated Pricing` = **`estimatedSpecialPrice`** = tarif normal −
+  diskon (15.820 / 30.380 / 33.222 / 37.968) — angka inilah yang dipotong dari saldo. Mekanismenya:
+  Mengantar selalu mencatat tarif normal lalu memberi diskon akun 30%, APA PUN yang kita kutip ke
+  pembeli; kutipan kita tak memengaruhi potongan saldo. Cara mengecek ulang: dashboard Mengantar →
+  Transaksi → Export, bandingkan `Estimated Pricing` dengan kolom Jumlah (potongan saldo) dan
+  `Shipping Fee` dengan `orders.ongkos_kirim`.
 - **UI cek ongkir**: `ShippingOptions` (tombol trigger → bottom sheet `BottomSheet`, pola seperti
   `PaymentModal`): skeleton saat loading, pesan + tombol retry saat gagal, "Belum ada kurir tersedia
   ke alamat tujuan" bila semua unsupported. Kurir terpilih disimpan ke state `selected_courier`,
@@ -301,6 +318,16 @@ perantara yang diisi cron, dan checkout hanya **membaca**.
   waktu resi terbit. Pesanan lama (NULL) sengaja **tidak di-backfill**; kartu menyebut jumlahnya
   sebagai "tanpa jadwal tercatat". Keputusan pemilik: jadwal rutin di **kartu**, penyimpangan di
   **lonceng** — kartu tidak pernah menghasilkan notifikasi.
+- **Mengantar hanya menerima penjemputan H+0 sampai H+2** (hari ini, besok, lusa — MGT-85,
+  2026-11-03). Bila libur admin + Minggu mendorong tanggal jemput ke H+3 atau lebih, booking **ditunda**:
+  `bookShipmentForPaidOrder` menulis `shipment_status = 'DEFERRED'` + `pickup_date` tujuan
+  (`deferShipment`, migration `20261103120000`) alih-alih mengirim `POST /order` yang pasti ditolak 400.
+  Cron `mengantar-pickup` (06.00 WIB, Senin–Sabtu, **termasuk hari libur**) memanggil
+  `bookDeferredShipments()` dan membookingnya begitu tanggalnya masuk jendela (aturan di
+  `isWithinBookingWindow`, `MENGANTAR_MAX_PICKUP_AHEAD_DAYS = 2`). OMS menampilkan lencana biru
+  "Dibooking otomatis · jemput …"; bila tanggalnya lewat dan masih DEFERRED, pesanan muncul di
+  `lunas_tanpa_resi`. Migration belum jalan → constraint menolak DEFERRED → booking dilanjutkan
+  seperti dulu (tak ada pesanan yang tertahan).
 
 - **⚠️ Cron Vercel memakai UTC, bukan WIB.** 06:00 WIB = **23:00 UTC hari SEBELUMNYA**, jadi
   "Senin–Sabtu WIB" ditulis sebagai **Minggu–Jumat UTC** → `0 23 * * 0-5`. Menulis `0 6 * * 1-6`
@@ -509,7 +536,7 @@ booking & pembatalannya.
   pos`; per 2026-10-02 juga `spx`). Nama `"J&T"` hanya ada di `COURIER_DISPLAY_NAMES` (label kita)
   dan di `orders.nama_ekspedisi` — **bukan** di respons Mengantar.
 - **Respons cek ongkir TIDAK punya field `nama_ekspedisi`/`jenis_layanan`.** Bentuknya objek
-  ber-key kode kurir: `{ data: { JT: { estimatedSpecialPrice, estimatedDate, unsupported } } }`.
+  ber-key kode kurir: `{ data: { JT: { estimatedPrice, estimatedSpecialPrice, estimatedDate, unsupported } } }`.
   Kolom `nama_ekspedisi`/`jenis_layanan` adalah kolom tabel `orders` kita. Jadi filter
   "nama_ekspedisi mengandung J&T" tidak akan cocok apa pun.
 - **Dicocokkan EKSAK (`id === 'JT'`), bukan substring `includes('jt')`** — pencocokan longgar akan
@@ -536,8 +563,8 @@ booking & pembatalannya.
   **Daftar LENGKAP tetap disimpan di cache** `shippingOptionsKey` — `orders/create` memakainya untuk
   jatuh ke gudang termurah BERIKUTNYA bila gudang pilihan gagal verifikasi stok. Men-dedupe sebelum
   cache akan menghapus jalur fallback itu.
-- `fetchShippingEstimate` (jalur satu gudang, **tanpa pemanggil**) TIDAK menerapkan daftar putih.
-  Jangan dipakai untuk checkout.
+- Route `GET /api/mengantar/shipping/estimate` (satu gudang) masih ada untuk pemanggil lama, tapi
+  TIDAK menerapkan daftar putih kurir. Jangan dipakai untuk checkout.
 
 ### Booking Kurir (`POST /order`) — TERPASANG
 
@@ -597,8 +624,23 @@ Dipanggil `src/lib/mengantar-cancel.ts`, lewat alur pembatalan OMS. Terverifikas
 - **`success: true` BUKAN jaminan sukses.** Mengantar bisa menaruh order bermasalah di `errors` /
   `ordersClosedDestination` sambil tetap `success: true` — keduanya diperiksa
   (`collectPartialErrors`) dan dianggap **gagal**.
-- **`quantity` = jumlah KOLI, bukan jumlah barang.** Selalu `1`; mengirim total pcs membuat kurir
-  menagih beberapa paket untuk satu kiriman.
+- **`customProducts` = tabel produk di label resi** (sejak 29 Nov 2026,
+  `src/lib/mengantar-custom-products.ts`; kontrak: [create-order.md](https://api-public.mengantar.com/docs/id/create-order.md)).
+  Satu baris per produk (`name` = **SKU** sejak 1 Des 2026 agar gudang mudah mencocokkan saat
+  packing — tanpa `variant`, karena SKU varian sudah membedakannya; SKU kosong → nama produk +
+  `variant`. **Deskripsi Paket `parcelContent` juga berisi SKU**: "JumlahX SKU" dipisah koma, mis.
+  `2x NT-POC-BUAH500, 1x NT-PKT-CABE`, maks. 100 karakter — terbukti di sandbox 1 Des 2026 bahwa
+  label standar Mengantar hanya mencetak Deskripsi Paket, bukan tabel customProducts), `qty`,
+  `weight` kg per satuan; `price` sengaja tidak
+  dikirim karena dokumentasinya bertentangan soal field itu). Dua syarat Mengantar, pelanggarannya
+  = seluruh booking ditolak 400: **`quantity` = Σ qty** dan **`weight` = Σ qty × weight**.
+  Berat pesanan tetap = berat yang dikutip ke pembeli (`shippingWeightKg`); selisih pembulatan &
+  minimal 1 kg dititipkan ke satu baris, dan Σ dijaga tak pernah melebihi berat yang dikutip.
+  Bila tak bisa disusun aman, booking jatuh ke bentuk lama (tanpa customProducts, `quantity` 1).
+- **`quantity` = jumlah barang** (dokumentasi Mengantar), bukan koli. Catatan lama di sini
+  ("jumlah KOLI, mengirim total pcs ditagih beberapa paket", 20 Agt 2026) tak pernah punya sumber
+  atau bukti uji. Apakah ongkir berubah saat `quantity > 1` dibuktikan lewat booking sandbox PR #143
+  (bandingkan ongkir yang dikutip dengan potongan saldo).
 - **`weight` dihitung ulang server** dari `products.berat` (bukan dari client, bukan dari
   `order_items` yang tak menyimpan berat). `goodsValue` dari `SUM(price × qty)` `order_items` —
   bukan `totalAmount` yang sudah memuat ongkir & dikurangi diskon.
@@ -624,6 +666,17 @@ Penanganan kegagalan (poin penting — uang pembeli sudah masuk):
      booking tetap jalan tanpa kunci (dicatat di log).
   Pemeriksaan "sudah Lunas?" dari baris yang dibaca lebih dulu BUKAN penjaga — dua callback
   serentak sama-sama lolos dari sana.
+- **Booking yang terputus dilanjutkan (audit U5, 19 Nov 2026).** Webhook membooking kurir SEBELUM
+  membalas gateway; bila fungsinya mati di tengah, pesanan tertinggal Lunas tanpa resi. Tiga lapis:
+  1. `maxDuration = 60` di kedua webhook dan cron `mengantar-pickup` (timeout terburuk ±40 dtk).
+  2. Kunci `BOOKING` dicap waktu (`shipment_booking_started_at`, migration `20261119120000`) dan
+     basi setelah 10 menit (`SHIPMENT_BOOKING_STALE_MS`, `lib/shipment-actions.ts`).
+  3. Notifikasi ulang gateway untuk pesanan yang sudah Lunas tapi `needsBookingResume` (Diproses,
+     tanpa resi, shipment NULL atau BOOKING) memanggil booking lagi; kunci yang masih baru ditolak.
+     Tombol Booking ulang juga terbuka untuk kunci basi.
+  Mengambil alih kunci basi aman: kunci idempotensi `POST /order` (invoice + `shipment_attempt`)
+  sama dengan percobaan yang mati, jadi Mengantar mengembalikan order yang sudah terbentuk.
+  Yang TIDAK dilanjutkan: event `purchase` GA4/Meta yang belum sempat terkirim (risiko ganda).
 - **Penolakan kurir ber-`success: true`** (item `status: "error"` tanpa `cnote_no`) → alasan
   `courier-rejected`, `_id` dan alasannya disimpan di `shipment_error`
   (`src/lib/mengantar-booking-response.ts`). Saldo tidak terpotong untuk kiriman seperti ini.
@@ -678,6 +731,44 @@ ongkir **1000× lebih mahal** (terbukti: `weight=1` → JNE Rp30.000, `weight=10
   promo, sedangkan server memakai `requirements` **dengan** item hadiah. Bila ada promo hadiah aktif,
   lookup cache fallback pemilihan gudang tak akan cocok dan turun ke `resolveWarehouseForOrder`
   (aman, tapi kurang optimal). Bukan akibat fitur berat — sudah begitu sebelumnya.
+
+### Webhook Status Paket — `POST /api/webhooks/mengantar` (29 Nov 2026)
+
+Kontrak resmi: [webhook.md](https://api-public.mengantar.com/docs/id/webhook.md). Mengantar
+MENDORONG `{ cnote_no, order_id, courier, service_code, status_category }` setiap status paket
+berubah; tiga pemicu lama (sinkron saat halaman Pesanan OMS dibuka, `/track`, cron `sync-delivered`)
+tetap jalan sebagai jaring pengaman karena pengiriman webhook best effort.
+
+- **Tanda tangan wajib** (`lib/mengantar-webhook.ts`): HMAC-SHA256 hex atas `{x-timestamp}.{isi
+  mentah}` dengan `MENGANTAR_WEBHOOK_SECRET`, dibandingkan waktu-konstan; `x-timestamp` (milidetik)
+  maksimal 5 menit. Salah/basi → 401 tanpa menyentuh DB. Isi MENTAH — JSON yang di-parse lalu
+  diserialisasi ulang tak akan cocok. Contoh uji resmi dokumentasi ada di unit test.
+- **Satu aturan dengan sinkron OMS** (`lib/courier-status-sync.ts`): pesanan dicari dari
+  `orders.no_tracking` (syarat sama: Lunas + Diproses/Dikirim). DELIVERED → `delivered_at` dikunci +
+  Diproses → Dikirim; PICKED UP / ON DELIVERY → Dikirim; tak pernah otomatis Selesai.
+  CANCELED/CANCELLED hanya dicatat — pembatalan tetap keputusan admin.
+- **⚠️ UNDELIVERED** memuat kata "delivered"; tanpa entri khusus di `COURIER_STATUS_MAP` paket yang
+  GAGAL diantar dianggap diterima (membuka hak ulasan). Entri itu sengaja di atas 'delivered'.
+- **⚠️ Scan hub J&T "Paket Telah Diterima Oleh DC_SUKOLILO"** juga memuat "diterima". Penerima
+  berkode garis bawah (DC_…, SUB_GATEWAY, TH_…) = gudang sortir → tahap Dikirim, bukan diterima
+  (`SCAN_HUB_DITERIMA` di `lib/tracking.ts`, ditemukan 1 Des 2026 pada INV-20261201-V8FPYS67).
+- **Penjemputan gagal tak punya status webhook sendiri.** SPX 1 Des 2026: riwayat pelacakan memuat
+  "Pesanan gagal di-pick up . Segera jadwalkan ulang pick up pesanan." pukul 13.03, tapi webhook
+  yang datang 13.19 hanya `PENDING PICKUP`. Karena itu `PENDING PICKUP` pada pesanan Diproses
+  membaca riwayat (`fetchTrackingDetail(awb, { fresh: true })`) lalu `applyCourierLabels` mengisi
+  `orders.pickup_failed_at` → notifikasi `gagal_pickup` di lonceng OMS (KRM-20). Pola kalimatnya
+  di `PENJEMPUTAN_GAGAL` (`lib/tracking.ts`); kalimat J&T belum pernah teramati.
+- **Jawaban**: semua kiriman SAH dijawab 200, termasuk yang diabaikan (resi bukan milik toko, status
+  yang tak menggerakkan apa pun). Mengantar MENJEDA webhook setelah 20 gagal beruntun dalam 24 jam
+  (aktifkan lagi di Pengaturan → Integrasi → Webhook), jadi galat hanya untuk salah konfigurasi
+  (500, secret kosong) dan penulisan status yang gagal (500, minta diulang).
+- **Pemasangan**: isi env `MENGANTAR_WEBHOOK_SECRET` dulu, baru Webhook URL — secret muncul setelah
+  URL pertama kali disimpan (kode verifikasi email akun), jadi urutannya: simpan URL → salin secret
+  ke Vercel → redeploy. Sandbox & production punya secret sendiri.
+- **Uji sandbox**: `POST {sandbox}/api/public/{KEY}/order/simulation` `{ courier, trackingId,
+  statusCategory: ON DELIVERY | DELIVERED | RTS }` memindahkan status satu pesanan sandbox dan
+  mengirim satu webhook ([simulate-order-status.md](https://api-public.mengantar.com/docs/id/simulate-order-status.md)).
+  Hanya ada di sandbox (production 404); API key di URL → dijalankan pemilik, bukan asisten.
 
 ## Validasi Form Checkout (client-side)
 
@@ -835,6 +926,14 @@ tidak perlu berubah saat skema DB berganti.
   dibayar / kedaluwarsa / pesanan sebelum migration, **bukan** "datanya hilang". Tanpa CHECK daftar
   nilai: Xendit menambah channel kapan saja, dan constraint yang ketinggalan akan menggagalkan
   penyimpanan status LUNAS pesanan yang uangnya sudah masuk. **Tanpa backfill.**
+- **`orders.paid_at`** (migration `20261123130000_orders_paid_at.sql`, SRS BYR-16) — kapan uang
+  masuk, untuk laporan bulanan & rekonsiliasi tim FAT. Ditulis bersama status Lunas di
+  `claimPaidTransition` / `recordPaymentAfterCancel` (ikut syarat compare-and-swap, jadi callback
+  kembar tak menggesernya). Nilainya `settlement_time` Midtrans (format `YYYY-MM-DD HH:mm:ss` dalam
+  WIB, dibaca `midtransTimeToIso` → `+07:00`); bila tak ada, waktu server. Ini penting untuk cron
+  `expire-orders`, yang bisa menemukan pembayaran berjam-jam kemudian. **Jangan** isi dari
+  `created_at` — itu tanggal pesanan dibuat, dan laporan akan tampak lengkap padahal salah bulan.
+  Pesanan sebelum 23 Nov 2026 = NULL; bila perlu, isi dari Get Status / ekspor Midtrans.
 - **`order_items`**: `order_id` → `orders.id`, `product_id` (nullable — dummy non-UUID → null),
   `quantity`, `price_at_purchase` (**snapshot harga saat beli**, bukan harga produk sekarang).
 - **Enum ↔ label**:
@@ -859,6 +958,32 @@ tidak perlu berubah saat skema DB berganti.
     mana pun (hanya placeholder di `TrackSearchForm`), jadi keduanya hidup berdampingan.
 - **Baris warisan**: `rowToOrder` pakai `orderId: nomor_invoice ?? id` (aman untuk baris lama
   tanpa `nomor_invoice`).
+
+### Kunci idempotensi pembuatan pesanan (audit U3, SRS CHK-14)
+
+Respons `POST /api/orders/create` yang hilang di jalan (sinyal putus, refresh, gateway timeout)
+padahal pesanannya sudah tersimpan dulu berakhir dengan pesanan KEDUA saat pembeli menekan bayar
+lagi — stok tertahan dua kali dan pembeli bisa membayar keduanya. PR #132 menutup putus SETELAH
+respons diterima (penerbitan tagihan); ini menutup putus SEBELUMNYA.
+
+- **Klien** (`src/lib/checkout-attempt.ts`): satu kunci acak (`crypto.randomUUID`) per ISI pesanan,
+  disimpan di `sessionStorage` (`infarm_checkout_attempt`, selamat dari refresh). Kunci yang sama
+  dipakai lagi hanya bila isinya sama persis dan jawaban sebelumnya TIDAK PASTI (koneksi putus, 5xx,
+  409 `ORDER_IN_PROGRESS`). Jawaban pasti (2xx, atau 4xx lain) membuang kuncinya.
+- **Server** (`src/lib/order-create-idempotency.ts` + tabel `order_idempotency_keys`, migration
+  `20261111130000`): sidik isi = SHA-256 teks kanonik body tanpa kuncinya.
+  - Di AWAL (sebelum cek ongkir/stok): kunci sudah berinvoice & isi sama → **200
+    `{ invoice, replayed: true }`** (hanya nomor invoice); isi beda → **422
+    `IDEMPOTENCY_KEY_REUSED`**; klaim masih berjalan → **409 `ORDER_IN_PROGRESS`**.
+  - Tepat SEBELUM `saveOrder`: kunci DIKLAIM (insert; primary key menolak klaim kedua → klik
+    kembar hanya satu yang sampai ke RPC). Berhasil → invoice dicatat di kunci. Gagal (stok, kuota
+    promo, galat) → klaim DILEPAS supaya bisa dicoba lagi.
+  - Klaim tanpa invoice lebih tua dari 2 menit = permintaan yang mati → boleh diambil alih.
+- **Sengaja tabel terpisah, bukan parameter RPC `create_order_with_items`.** Celah yang tersisa:
+  proses mati tepat di antara RPC sukses dan pencatatan invoice (milidetik), lalu diulang setelah
+  2 menit → pesanan kedua. Menutupnya butuh mengubah RPC; risikonya tak sepadan.
+- Kunci tak dikirim (klien lama) → perilaku lama. Kunci berbentuk salah → 422
+  `IDEMPOTENCY_KEY_INVALID`. Tabel belum ada → jalan tanpa perlindungan (tercatat di log).
 
 
 ---
@@ -984,10 +1109,10 @@ migration + perubahan client tanpa manfaat.
 - **`allowed_payment_channels` hanya bila `XENDIT_ALLOWED_CHANNELS` diisi.** Kosong = semua kanal
   aktif di akun tampil (perilaku lama). Kanal yang disebut tapi belum aktif di akun membuat Xendit
   menolak SELURUH sesi (`INVALID_PAYMENT_CHANNEL`) — checkout mati total. Isi hanya bila daftar
-  di dashboard sudah pasti. **Metode bayar terbaru — keputusan pemilik 2026-10-21 (berlaku juga untuk
-  Midtrans):** QRIS, e-wallet GoPay/ShopeePay (+ OVO/DANA bila tersedia), kartu kredit, dan **VA**
-  (kembali dipakai; refund VA tetap manual). Menggantikan keputusan 2026-10-20 (tanpa VA) dan
-  kesepakatan 2026-09-28. Lihat CLAUDE.md → "Metode bayar yang dipakai".
+  di dashboard sudah pasti. **Metode bayar terbaru — keputusan 2026-11-20 (berlaku juga untuk
+  Midtrans):** QRIS, e-wallet GoPay/ShopeePay/OVO/DANA, dan **VA** (refund VA tetap manual). Kartu
+  kredit TIDAK dipakai. Menggantikan keputusan 2026-10-21 (masih dengan kartu kredit), 2026-10-20
+  (tanpa VA), dan kesepakatan 2026-09-28. Lihat CLAUDE.md → "Metode bayar yang dipakai".
   Batas refund QRIS lewat `POST /refunds` = 7 hari sejak bayar (docs.xendit.co/qr-codes; terbukti
   2026-10-20: INV-20261009-GF0NDJSZ ditolak `INELIGIBLE_TRANSACTION` di hari ke-11, sedangkan
   INV-20261020-STKV9YEJ di hari yang sama berhasil sampai SUDAH_REFUND).
@@ -1148,6 +1273,32 @@ resi masih roadmap (dijalankan dengan mock).
    (Email WAJIB dan menjadi kunci Lacak Pesanan — lihat "Validasi Form Checkout" & "Layanan Pesanan Guest".)
 9. User isi form → klik "Bayar Sekarang" → `POST /api/orders/create` → RPC atomik `create_order_with_items`
    (insert `orders` + `order_items` + kurangi stok; rollback bila stok kurang; nomor invoice `INV-…`)
+   Sebelum RPC, server bisa menolak dengan **409** yang meminta pembeli melihat angka baru lalu
+   menekan bayar lagi: `SHIPPING_CHANGED`/`SHIPPING_MISMATCH` (ongkir), `PROMO_QUOTA_EXHAUSTED`
+   (kuota promo habis), dan `PRICE_CHANGED` (harga berubah — lihat di bawah).
+
+#### 409 `PRICE_CHANGED` — harga berubah sejak halaman dibuka
+
+Server selalu menagih harga otoritatif dari DB (K-3), tapi TIDAK diam-diam: bila admin mengubah
+harga selagi halaman produk/checkout pembeli terbuka (uji preview 28 Okt 2026: Rp15.000 → Rp10.000,
+checkout menampilkan Rp37.000 sementara pesanan dibuat Rp27.000), pesanan ditolak sebelum apa pun
+disimpan. Aturan perbandingannya satu fungsi murni, `src/lib/price-change.ts` (`detectPriceChange`):
+
+- **Per baris**: `items[].price` kiriman checkout vs harga satuan server (promo_price / harga varian /
+  alokasi paket `allocateComboPrices`). Hadiah promo tak dibandingkan (klien tak mengirimnya).
+- **Total**: `totalAmount` kiriman checkout vs total server (`subtotal + ongkir − diskon − subsidi
+  ongkir`) yang dihitung pada **ongkir pilihan pembeli** — pindah ke gudang bertarif lebih murah tetap
+  diterima tanpa bertanya seperti sebelumnya. Selisih total saja (mis. promo mulai/berakhir) juga
+  memicu `PRICE_CHANGED`, dengan `items` kosong.
+- Semua angka dibulatkan ke rupiah utuh.
+
+Respons: `{ code: 'PRICE_CHANGED', error, items: [{ productId, variantId?, comboId?, name, oldPrice,
+newPrice }], newTotal }`. Checkout (`src/app/checkout/page.tsx`) lalu memperbarui harga baris di cookie
+`infarm_checkout` (dicocokkan produk+varian+paket), memuat ulang produk (`by-ids`) dan promo dengan
+`?fresh=1`, menampilkan pesan menetap "Nama: Rp15.000 → Rp10.000" + "Total baru Rp…", dan TIDAK
+mengarahkan ke pembayaran. Percobaan kedua membawa harga baru, jadi cocok. Detail produk di checkout
+juga selalu ditarik dengan `?fresh=1` (lolos cache CDN). Klien API lama yang mengirim `totalAmount`
+asal (mis. 0) kini mendapat 409 ini.
 10. Backend **terbitkan sesi pembayaran** → `POST /api/payments/invoice` → Xendit Payment Sessions (`POST /sessions`) *(sudah ada, dipakai checkout)*
 11. Xendit kirim balik `payment_link_url` + `expires_at`; `payment_session_id` disimpan ke `orders.id_transaksi`, tautan & kedaluwarsanya ke `invoice_url`/`invoice_expires_at` *(sudah ada)*
 12. Pembeli diarahkan ke halaman pembayaran Xendit dan memilih metodenya di sana; menekan "Bayar Sekarang" lagi memakai ULANG sesi yang sama selama belum kedaluwarsa *(sudah ada)*

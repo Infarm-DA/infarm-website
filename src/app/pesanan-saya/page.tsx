@@ -4,12 +4,13 @@
 // (di luar route group store), seperti /checkout.
 //
 // ?tab=selesai membuka tab Selesai langsung — dipakai redirect dari /review lama dan tautan
-// "Beri Ulasan" di halaman sukses checkout.
+// "Beri Ulasan" di halaman sukses checkout. ?tab=ulas (menu "Ulas Pesanan" di sidebar) hanya
+// menampilkan pesanan yang siap diulas.
 
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import Image from 'next/image'
-import OrdersView, { type OrderTab } from '@/components/pesanan-saya/OrdersView'
+import OrdersView, { type OrderTab, type OrdersViewMode } from '@/components/pesanan-saya/OrdersView'
 
 export const metadata: Metadata = {
   title: 'Pesanan Saya — infarm.id',
@@ -23,6 +24,8 @@ export default async function PesananSayaPage({
 }) {
   const { tab } = await searchParams
   const initialTab: OrderTab | undefined = tab === 'selesai' ? 'selesai' : tab === 'aktif' ? 'aktif' : undefined
+  // ?tab=ulas (menu "Ulas Pesanan" di sidebar) = hanya pesanan yang siap diulas, tanpa tab.
+  const mode: OrdersViewMode = tab === 'ulas' ? 'ulas' : 'semua'
 
   return (
     <div className="flex min-h-screen flex-col bg-brand-surface pt-14 text-zinc-900">
@@ -33,13 +36,13 @@ export default async function PesananSayaPage({
           </Link>
           <Link href="/" className="flex items-center gap-2">
             <Image src="/images/logo-infarm.png" alt="Logo Infarm" width={32} height={32} priority unoptimized className="h-8 w-auto object-contain" />
-            <span className="text-xl font-bold tracking-tight">Pesanan Saya</span>
+            <span className="text-xl font-bold tracking-tight">{mode === 'ulas' ? 'Ulas Pesanan' : 'Pesanan Saya'}</span>
           </Link>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-md flex-1 px-4 py-5">
-        <OrdersView initialTab={initialTab} />
+        <OrdersView initialTab={initialTab} mode={mode} />
       </main>
     </div>
   )

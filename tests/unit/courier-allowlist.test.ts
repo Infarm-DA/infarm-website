@@ -10,6 +10,7 @@ import {
   courierDisplayName,
   courierIdFromLabel,
   isOfferableCourier,
+  mapCourierEstimates,
   type ShippingCourier,
 } from '@/lib/mengantar-estimate'
 
@@ -49,5 +50,21 @@ describe('courierIdFromLabel', () => {
     expect(courierIdFromLabel(null)).toBe('JT')
     expect(courierIdFromLabel('')).toBe('JT')
     expect(courierIdFromLabel('JNE')).toBe('JT')
+  })
+})
+
+// Ongkir yang ditagih ke pembeli = estimatedPrice (harga normal), keputusan pemilik 27 Nov 2026.
+// Saldo Mengantar dipotong estimatedSpecialPrice (uji sandbox PR #142: 22.600 vs 15.820).
+describe('mapCourierEstimates — harga yang ditagih', () => {
+  it('memakai estimatedPrice, bukan estimatedSpecialPrice', () => {
+    const [jt] = mapCourierEstimates({
+      JT: { estimatedPrice: 22600, estimatedSpecialPrice: 15820, estimatedDate: '2-4 hari' },
+    })
+    expect(jt.price).toBe(22600)
+  })
+
+  it('estimatedPrice kosong → jatuh ke estimatedSpecialPrice, tak pernah 0', () => {
+    const [jt] = mapCourierEstimates({ JT: { estimatedSpecialPrice: 15820, estimatedDate: '2-4 hari' } })
+    expect(jt.price).toBe(15820)
   })
 })

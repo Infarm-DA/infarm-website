@@ -16,11 +16,15 @@
 // dan yang menentukan hanyalah kolom metode bayar — jadi ia dibuat mencolok, bukan sekadar ada.
 
 import { useCallback, useEffect, useState } from 'react'
-import { Wallet, Landmark, HelpCircle, Loader2, Inbox, RefreshCw, Hourglass } from 'lucide-react'
+import { Wallet, Landmark, HelpCircle, Loader2, Inbox, RefreshCw, Hourglass, CalendarClock } from 'lucide-react'
 import OmsHeader from '@/components/oms/OmsHeader'
 import { formatRupiah } from '@/lib/format'
 import { paymentMethodInfo, paymentMethodLabel } from '@/lib/payment-method'
+import { refundDeadline, type RefundDeadline } from '@/lib/refund-deadline'
 import type { RefundWorkItem } from '@/types/order'
+
+// Keterangan tombol pudar untuk akun yang tak punya izin pengembalian dana.
+const KHUSUS_FAT = 'Khusus akun tim FAT'
 
 // Berapa lama pesanan ini sudah menunggu dikembalikan, dalam hari.
 function hariMenunggu(iso: string): number {
@@ -111,6 +115,30 @@ function sedangDiproses(order: RefundWorkItem): boolean {
   return order.refundStatus === 'SEDANG_DIPROSES'
 }
 
+// Teks & warna tanda tenggat refund otomatis (lib/refund-deadline.ts). Lewat tenggat, tombol TETAP
+// tampil — tenggat dihitung dari tanggal pesanan (lebih awal dari tanggal settle) dan QRIS memakai
+// batas terpendek, jadi menyembunyikannya bisa menutup refund yang sebenarnya masih diterima gateway.
+function tandaTenggat(order: RefundWorkItem, t: RefundDeadline): { warna: string; judul: string; isi: string } {
+  const g = namaGateway(order)
+  const tanggal = formatTanggal(t.deadlineIso)
+  const catatan = t.catatan ? ` ${t.catatan}.` : ''
+  if (t.state === 'lewat') {
+    return {
+      warna: 'border-red-200 bg-red-50 text-red-800',
+      judul: `Tenggat refund otomatis sudah lewat (${tanggal}, batas ${t.windowDays} hari)`,
+      isi: `${g} kemungkinan menolak. Bila ditolak, transfer manual ke pembeli lalu tekan Catat pengembalian.${catatan}`,
+    }
+  }
+  return {
+    warna:
+      t.state === 'segera'
+        ? 'border-amber-200 bg-amber-50 text-amber-800'
+        : 'border-gray-200 bg-gray-50 text-gray-700',
+    judul: `Refund otomatis bisa sampai ${tanggal} · sisa ${t.daysLeft} hari`,
+    isi: `Batas ${g} ${t.windowDays} hari sejak pesanan. Lewat tanggal itu, pengembalian hanya bisa lewat transfer manual.${catatan}`,
+  }
+}
+
 // Pengambilan data murni — tidak menyentuh state sama sekali, supaya bisa dipanggil dari effect
 // maupun dari penangan tombol tanpa keduanya menduplikasi penanganan galatnya.
 async function ambilRefunds(): Promise<{ orders?: RefundWorkItem[]; error?: string }> {
@@ -140,6 +168,10 @@ export default function RefundPage() {
   // dimatikan — bukan hanya barisnya sendiri. Menekan dua sekaligus berarti dua permintaan uang
   // berjalan bersamaan tanpa ada yang tahu hasil yang pertama.
   const [autoId, setAutoId] = useState<string | null>(null)
+  // Izin pengembalian dana akun yang login (khusus tim FAT, keputusan pemilik 26 Nov 2026).
+  // null = belum terbaca → tombol ikut pudar dulu. HANYA tampilan: penjaganya requireRefunder()
+  // di server, jadi tombol yang diakali tetap ditolak 403.
+  const [canRefund, setCanRefund] = useState<boolean | null>(null)
 
   // Pemuatan pertama. Sengaja TIDAK memanggil setState secara sinkron di badan effect (dan
   // membatalkan diri saat komponen dilepas) — pola yang sama dipakai NotificationBell.
@@ -151,6 +183,14 @@ export default function RefundPage() {
       else setOrders(hasil.orders ?? [])
       setLoading(false)
     })
+    fetch('/api/oms/me', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((me: { canRefund?: boolean } | null) => {
+        if (active) setCanRefund(me?.canRefund === true)
+      })
+      .catch(() => {
+        if (active) setCanRefund(false)
+      })
     return () => {
       active = false
     }
@@ -293,6 +333,11 @@ export default function RefundPage() {
                 ulang
               </p>
             )}
+            {canRefund === false && (
+              <p className="mt-1 text-sm text-gray-500">
+                Anda hanya bisa melihat daftar ini. Pengembalian dana dan pencatatannya khusus akun tim FAT.
+              </p>
+            )}
           </div>
           <button
             type="button"
@@ -372,6 +417,28 @@ export default function RefundPage() {
                     <p className="mt-1 pl-6 text-xs leading-relaxed opacity-90">{jalur.langkah}</p>
                   </div>
 
+                  {/* Tenggat refund otomatis — hanya untuk metode yang bisa kembali ke sumber dan
+                      tenggatnya diketahui. Baris SEDANG_DIPROSES sudah terkirim, jadi dilewati. */}
+                  {(() => {
+                    if (!bisaOtomatis(order) || sedangDiproses(order)) return null
+                    const t = refundDeadline({
+                      gateway: order.gateway,
+                      paymentMethod: order.paymentMethod,
+                      orderDate: order.date,
+                    })
+                    if (!t) return null
+                    const tanda = tandaTenggat(order, t)
+                    return (
+                      <div className={`mt-2 rounded-lg border p-3 ${tanda.warna}`}>
+                        <p className="flex items-center gap-2 text-sm font-semibold">
+                          <CalendarClock className="h-4 w-4 flex-none" />
+                          {tanda.judul}
+                        </p>
+                        <p className="mt-1 pl-6 text-xs leading-relaxed opacity-90">{tanda.isi}</p>
+                      </div>
+                    )
+                  })()}
+
                   {/* Baris yang uangnya SUDAH dikirim ke Xendit tapi belum dipastikan (SEC-049).
                       Ditandai terang-terangan karena tindakan yang benar di sini berlawanan
                       dengan baris lain: jangan kirim, periksa. */}
@@ -402,7 +469,8 @@ export default function RefundPage() {
                         <button
                           type="button"
                           onClick={() => void kembalikanOtomatis(order)}
-                          disabled={autoId !== null}
+                          disabled={autoId !== null || canRefund !== true}
+                          title={canRefund === false ? KHUSUS_FAT : undefined}
                           className="inline-flex items-center gap-2 rounded-lg bg-sky-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {autoId === order.orderId && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -412,7 +480,9 @@ export default function RefundPage() {
                       <button
                         type="button"
                         onClick={() => buka(order)}
-                        className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800"
+                        disabled={canRefund !== true}
+                        title={canRefund === false ? KHUSUS_FAT : undefined}
+                        className="rounded-lg bg-emerald-700 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Catat pengembalian
                       </button>

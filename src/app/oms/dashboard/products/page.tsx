@@ -9,7 +9,7 @@
 //
 // FILTER: state disimpan di URL query params (pola sama dengan halaman Pesanan) agar bisa
 // di-bookmark & di-share, tapi PENYARINGANNYA di client atas data yang sudah dimuat —
-// /api/products/list juga dipakai storefront, jadi endpoint itu sengaja tidak disentuh.
+// /api/products/list?fresh=1 = versi KHUSUS ADMIN (lengkap, tanpa cache); versi publik tanpa fresh hanya produk tayang (SEC-066).
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Image from 'next/image'
@@ -20,6 +20,14 @@ import OmsHeader from '@/components/oms/OmsHeader'
 import DateRangePicker from '@/components/oms/DateRangePicker'
 import VariantManagerModal from '@/components/oms/VariantManagerModal'
 import ProductImagePreview from '@/components/oms/ProductImagePreview'
+import { PhotoOrderControls, usePhotoDrag } from '@/components/oms/PhotoOrder'
+import { moveItem } from '@/lib/photo-order'
+import PaketComposer, {
+  paketDraftToPayload,
+  type PaketComposerStatus,
+  type PaketDraftItem,
+} from '@/components/oms/PaketComposer'
+import type { PaketItem } from '@/lib/paket'
 import { PRODUCT_CATEGORIES, getCategoryLabel } from '@/lib/data/categories'
 import {
   validateName,
@@ -31,17 +39,23 @@ import {
   validateBerat,
   validateDescription,
   validateImages,
-  validateImageFile,
+  validateImagesPayload,
   isLowPrice,
   suggestMinOrderQty,
   LOW_PRICE_THRESHOLD,
   ACCEPTED_IMAGE_ACCEPT,
   NAME_MAX,
   DESC_MAX,
+  MAX_PRODUCT_IMAGES,
+  PAYLOAD_TOO_LARGE_MESSAGE,
 } from '@/lib/product-validation'
+import { prepareProductImage } from '@/lib/compress-image'
 import { WEIGHT_GRAM_MIN, formatWeight } from '@/lib/shipping-weight'
+import NumberedPagination from '@/components/oms/NumberedPagination'
+import PpnSwitch from '@/components/oms/PpnSwitch'
 import type { ProductCategory, StoredProduct } from '@/types/product'
 import { DEFAULT_LOW_STOCK_PERCENT, type LowStockCell } from '@/lib/low-stock'
+import { formatRupiah } from '@/lib/format'
 
 // === Tipe Data ===
 
@@ -58,9 +72,13 @@ type Product = {
   berat?: number // berat satuan (GRAM); undefined = belum diisi admin → badge peringatan
   description?: string // deskripsi produk (tampil di halaman detail ecommerce)
   image: string // foto utama (thumbnail tabel) = images[0]
-  images?: string[] // galeri foto (maks 9)
+  images?: string[] // galeri foto (maks MAX_PRODUCT_IMAGES)
   archived: boolean // true = disembunyikan dari ecommerce, tetap ada di OMS
   createdAt?: string // ISO date dari DB; bila kosong, baris tersaring keluar saat filter tanggal aktif
+  isPaket?: boolean // produk paket: stok turunan dari isinya, berat 1 paket diisi admin
+  paketItems?: PaketItem[]
+  khususPaket?: boolean // khusus isi paket: tak tampil & tak dijual satuan (lib/khusus-paket.ts)
+  kenaPpn?: boolean // dikenai PPN — hanya untuk ekspor FAT, harga tak berubah (lib/ppn.ts)
 }
 
 // Bentuk data form pada modal edit
@@ -74,13 +92,15 @@ type EditForm = {
   minOrderQty: number | '' // minimum pembelian (pcs)
   berat: number | '' // berat satuan (gram) — dasar perhitungan ongkir
   description: string // deskripsi produk
-  images: string[] // galeri foto (maks 9); images[0] = foto utama
+  images: string[] // galeri foto (maks MAX_PRODUCT_IMAGES); images[0] = foto utama
+  khususPaket: boolean // centang "Khusus isi paket" — harga & deskripsi boleh kosong selama tercentang
+  kenaPpn: boolean // switch "Kena PPN" (hanya untuk ekspor FAT)
 }
 
 // Ambang "stok menipis" = persen dari stok terakhir diisi, per gudang (setelan admin di
 // /oms/dashboard/pengaturan). Sel-sel menipisnya diambil dari GET /api/warehouses/stock/low —
 // fungsi yang sama dengan widget "Stok Rendah" di Dashboard, supaya jumlahnya selalu cocok.
-const MAX_IMAGES = 9 // maksimal foto per produk (sesuai slider detail produk)
+const MAX_IMAGES = MAX_PRODUCT_IMAGES // maksimal foto per produk (sama dengan slider detail produk)
 const PAGE_SIZE = 10 // baris per halaman (sama dengan halaman Pesanan)
 
 // Opsi filter status stok. Ambang batasnya mengikuti setelan admin agar konsisten dengan
@@ -97,6 +117,13 @@ const STATUS_FILTERS = [
   { value: 'arsip', label: 'Diarsipkan' },
 ] as const
 type StatusFilter = (typeof STATUS_FILTERS)[number]['value']
+
+// Filter penanda PPN (masukan tim FAT 26 Nov 2026) — untuk memeriksa produk mana yang sudah ditandai.
+const PPN_FILTERS = [
+  { value: 'ya', label: 'Kena PPN' },
+  { value: 'tidak', label: 'Tidak kena PPN' },
+] as const
+type PpnFilter = (typeof PPN_FILTERS)[number]['value']
 
 // Kelas bersama untuk SEMUA field di bilah filter (input teks, tanggal, dan select).
 // Satu konstanta supaya keenam field tak pernah berbeda warna/ukuran sendiri-sendiri.
@@ -144,17 +171,13 @@ function mapStored(p: StoredProduct): Product {
     images: p.images,
     archived: p.archived ?? false,
     createdAt: p.createdAt,
+    isPaket: p.isPaket,
+    paketItems: p.paketItems,
+    khususPaket: p.khususPaket,
+    kenaPpn: p.kenaPpn,
   }
 }
 
-// Format angka ke Rupiah
-function formatRupiah(value: number): string {
-  return new Intl.NumberFormat('id-ID', {
-    style: 'currency',
-    currency: 'IDR',
-    minimumFractionDigits: 0,
-  }).format(value)
-}
 
 // Wrapper: useSearchParams (dipakai ProductsContent) WAJIB dibungkus <Suspense>, kalau tidak
 // build Next.js gagal. Pola sama dengan halaman Pesanan.
@@ -176,6 +199,7 @@ function ProductsContent() {
   const kategori = searchParams.get('kategori') ?? ''
   const stok = (searchParams.get('stok') as StockFilter | null) ?? ''
   const status = (searchParams.get('status') as StatusFilter | null) ?? ''
+  const ppn = (searchParams.get('ppn') as PpnFilter | null) ?? ''
   const q = searchParams.get('q') ?? ''
 
   // Input pencarian punya state sendiri supaya mengetik terasa instan; URL baru diperbarui
@@ -205,6 +229,11 @@ function ProductsContent() {
   // Gudang → Kelola Stok (satu tempat, tercatat di riwayat mutasi), jadi tak ada state stok di sini.
   const [saving, setSaving] = useState(false)
   const [editError, setEditError] = useState<string | null>(null)
+  // Jumlah foto yang masih dikecilkan di browser — Simpan ditahan sampai selesai.
+  const [editPhotosPending, setEditPhotosPending] = useState(0)
+  // Isi paket di modal edit. null = produk satuan; array = produk paket (stok dari isinya).
+  const [editPaket, setEditPaket] = useState<PaketDraftItem[] | null>(null)
+  const [editPaketStatus, setEditPaketStatus] = useState<PaketComposerStatus>({ error: null, stock: 0 })
 
   // Modal Hapus
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
@@ -353,7 +382,7 @@ function ProductsContent() {
     [],
   )
 
-  const hasActiveFilters = Boolean(dari || sampai || kategori || stok || status || q)
+  const hasActiveFilters = Boolean(dari || sampai || kategori || stok || status || ppn || q)
 
   function resetFilters() {
     setSearchInput('')
@@ -414,6 +443,8 @@ function ProductsContent() {
       if (kategori && p.slug !== kategori) return false
       if (status === 'aktif' && p.archived) return false
       if (status === 'arsip' && !p.archived) return false
+      if (ppn === 'ya' && !p.kenaPpn) return false
+      if (ppn === 'tidak' && p.kenaPpn) return false
 
       if (fromDay || toDay) {
         // Baris tanpa createdAt (mis. kolom belum terisi di DB lama) disaring keluar saat filter
@@ -426,7 +457,7 @@ function ProductsContent() {
 
       return true
     })
-  }, [products, q, kategori, status, dari, sampai])
+  }, [products, q, kategori, status, ppn, dari, sampai])
 
   // Hasil akhir tabel = basis di atas + filter status stok. AND antar semua jenis filter.
   const filtered = useMemo(
@@ -467,7 +498,12 @@ function ProductsContent() {
   }
 
   // Menjalankan aksi massal ke API lalu memperbarui daftar di layar.
-  async function runBulk(action: 'archive' | 'restore' | 'delete' | 'category', category?: string) {
+  // `kenaPpn` hanya untuk aksi 'ppn' (tandai / lepas penanda PPN).
+  async function runBulk(
+    action: 'archive' | 'restore' | 'delete' | 'category' | 'ppn',
+    category?: string,
+    kenaPpn?: boolean,
+  ) {
     const ids = [...selected]
     if (ids.length === 0) return
     setBulkBusy(true)
@@ -475,7 +511,7 @@ function ProductsContent() {
       const res = await fetch('/api/products/bulk', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, ids, category }),
+        body: JSON.stringify({ action, ids, category, kenaPpn }),
       })
       const data = (await res.json().catch(() => ({}))) as { error?: string; affected?: number }
       if (!res.ok) {
@@ -490,6 +526,8 @@ function ProductsContent() {
       } else if (action === 'archive' || action === 'restore') {
         const archived = action === 'archive'
         setProducts((prev) => prev.map((p) => (idSet.has(p.id) ? { ...p, archived } : p)))
+      } else if (action === 'ppn') {
+        setProducts((prev) => prev.map((p) => (idSet.has(p.id) ? { ...p, kenaPpn: kenaPpn === true } : p)))
       } else if (category) {
         const label = getCategoryLabel(category as ProductCategory) ?? category
         setProducts((prev) =>
@@ -506,7 +544,11 @@ function ProductsContent() {
             ? 'diarsipkan'
             : action === 'restore'
               ? 'dipulihkan'
-              : 'diubah kategorinya'
+              : action === 'ppn'
+                ? kenaPpn
+                  ? 'ditandai kena PPN'
+                  : 'ditandai tidak kena PPN'
+                : 'diubah kategorinya'
       setToast(`${data.affected ?? ids.length} produk ${verb}.`)
       setSelected(new Set())
     } catch {
@@ -557,6 +599,7 @@ function ProductsContent() {
     setEditTarget(product)
     setEditError(null)
     setEditSkuDuplicate(false)
+    setEditPaket(product.isPaket ? (product.paketItems ?? []).map((i) => ({ ...i })) : null)
     // Galeri untuk diedit: pakai images bila ada, fallback ke foto utama tunggal
     const gallery =
       product.images && product.images.length > 0
@@ -579,12 +622,15 @@ function ProductsContent() {
       berat: product.berat ?? '',
       description: product.description ?? '',
       images: gallery,
+      khususPaket: Boolean(product.khususPaket),
+      kenaPpn: Boolean(product.kenaPpn),
     })
   }
 
   function closeEdit() {
     setEditTarget(null)
     setForm(null)
+    setEditPaket(null)
     setEditError(null)
     setEditSkuDuplicate(false)
   }
@@ -593,18 +639,29 @@ function ProductsContent() {
   // Stok TIDAK divalidasi di sini karena tidak bisa diubah dari modal ini.
   const editErrors = useMemo(() => {
     if (!form) return {} as Record<string, string | undefined>
+    // Khusus isi paket (tercentang): harga & deskripsi boleh kosong — produknya tak dijual satuan.
+    // Bila diisi tetap divalidasi. Melepas centang = syarat tayang penuh berlaku (pesan per field).
+    const tanpaHarga = form.khususPaket && (form.price === '' || form.price === 0)
     return {
       sku: validateSkuFormat(form.sku),
       name: validateName(form.name),
       category: validateCategory(form.slug),
-      price: validatePrice(form.price),
-      originalPrice: validateOriginalPrice(form.originalPrice, form.price),
+      price: tanpaHarga ? undefined : validatePrice(form.price),
+      originalPrice: tanpaHarga ? undefined : validateOriginalPrice(form.originalPrice, form.price),
       minOrderQty: validateMinOrderQty(form.minOrderQty),
+      // Wajib juga untuk paket: berat 1 paket utuh diisi admin, tidak dihitung dari isinya.
       berat: validateBerat(form.berat),
-      description: validateDescription(form.description),
-      images: validateImages(form.images.length),
+      description: form.khususPaket && form.description.trim() === '' ? undefined : validateDescription(form.description),
+      images: form.khususPaket ? undefined : validateImages(form.images.length),
     }
-  }, [form])
+  }, [form, editPaket])
+
+  // Paket: isinya wajib lengkap & sah (validatePaketComposition di PaketComposer).
+  const editPaketError = editPaket
+    ? editPaket.length === 0
+      ? 'Isi paket minimal 1 produk.'
+      : editPaketStatus.error
+    : null
 
   // SKU error gabungan (format lalu duplikat) + status valid keseluruhan modal
   const editSkuError = editErrors.sku ?? (editSkuDuplicate ? 'SKU sudah digunakan produk lain' : undefined)
@@ -618,7 +675,8 @@ function ProductsContent() {
     !editErrors.minOrderQty &&
     !editErrors.berat &&
     !editErrors.description &&
-    !editErrors.images
+    !editErrors.images &&
+    !editPaketError
 
   // Cek duplikat SKU saat onBlur (kecualikan produk yang sedang diedit)
   async function checkEditSku() {
@@ -638,40 +696,41 @@ function ProductsContent() {
     }
   }
 
-  // Menambahkan satu/lebih foto ke galeri (data URL), dibatasi maks 9
-  function handleEditImage(fileList: FileList | null) {
-    if (!fileList || !form) return
+  // Menambahkan satu/lebih foto ke galeri, dibatasi MAX_IMAGES. Tiap foto dikecilkan dulu di browser
+  // (prepareProductImage) supaya banyak foto muat dalam sekali Simpan; urutan pilihan dipertahankan.
+  async function handleEditImage(fileList: readonly File[]) {
+    if (fileList.length === 0 || !form) return
     const available = MAX_IMAGES - form.images.length
     if (available <= 0) {
       setEditError(`Maksimal ${MAX_IMAGES} foto.`)
       return
     }
     // Ambil sebanyak slot tersisa; sisanya diabaikan
-    Array.from(fileList)
-      .slice(0, available)
-      .forEach((file) => {
-        const fileError = validateImageFile(file)
-        if (fileError) {
-          setEditError(fileError)
-          return
-        }
-        setEditError(null)
-        const reader = new FileReader()
-        reader.onload = () =>
-          setForm((f) =>
-            f
-              ? f.images.length >= MAX_IMAGES
-                ? f
-                : { ...f, images: [...f.images, reader.result as string] }
-              : f,
-          )
-        reader.readAsDataURL(file)
-      })
+    const files = fileList.slice(0, available)
+    setEditError(null)
+    setEditPhotosPending((n) => n + files.length)
+    const added: string[] = []
+    for (const file of files) {
+      const prepared = await prepareProductImage(file)
+      setEditPhotosPending((n) => n - 1)
+      if ('error' in prepared) {
+        setEditError(`"${file.name}": ${prepared.error}`)
+        continue
+      }
+      added.push(prepared.dataUrl)
+    }
+    if (added.length === 0) return
+    setForm((f) => (f ? { ...f, images: [...f.images, ...added].slice(0, MAX_IMAGES) } : f))
   }
 
   // Menghapus satu foto dari galeri berdasarkan indeks
   function removeEditImage(index: number) {
     setForm((f) => (f ? { ...f, images: f.images.filter((_, i) => i !== index) } : f))
+  }
+
+  // Memindahkan foto (seret atau ◀ ▶) — urutan = urutan slide di toko, foto pertama = utama
+  function moveEditImage(from: number, to: number) {
+    setForm((f) => (f ? { ...f, images: moveItem(f.images, from, to) } : f))
   }
 
   async function handleSaveEdit() {
@@ -685,7 +744,10 @@ function ProductsContent() {
       editErrors.price ??
       editErrors.originalPrice ??
       editErrors.description ??
-      editErrors.images
+      editErrors.images ??
+      editPaketError ??
+      (editPhotosPending > 0 ? 'Foto masih diproses, tunggu sebentar lalu simpan lagi.' : undefined) ??
+      validateImagesPayload(form.images)
     if (firstError) {
       setEditError(firstError)
       return
@@ -711,12 +773,28 @@ function ProductsContent() {
           // Tanpa field itu, /api/products/update membiarkan stok apa adanya.
           minOrderQty: Number(form.minOrderQty) || 1,
           berat: Number(form.berat),
+          ...(editPaket ? { paketItems: paketDraftToPayload(editPaket) } : {}),
           description: form.description.trim(),
           imageUrl: form.images[0],
           images: form.images,
+          // Hanya dikirim untuk produk satuan; server memvalidasi syarat tayang saat centang dilepas.
+          ...(editPaket ? {} : { khususPaket: form.khususPaket }),
+          kenaPpn: form.kenaPpn,
         }),
       })
-      if (!res.ok) throw new Error()
+      if (!res.ok) {
+        // 413 datang dari Vercel (body > ±4,5 MB) sebelum route berjalan — tak ada JSON error.
+        if (res.status === 413) {
+          setEditError(PAYLOAD_TOO_LARGE_MESSAGE)
+          setSaving(false)
+          return
+        }
+        // Pesan server (mis. isi paket ditolak) lebih berguna daripada pesan umum.
+        const data = (await res.json().catch(() => ({}))) as { error?: string }
+        setEditError(data.error ?? 'Gagal menyimpan perubahan. Coba lagi.')
+        setSaving(false)
+        return
+      }
       const { product } = (await res.json()) as { product: StoredProduct }
       const mapped = mapStored(product)
       setProducts((prev) => prev.map((p) => (p.id === mapped.id ? mapped : p)))
@@ -919,6 +997,25 @@ function ProductsContent() {
               </select>
             </div>
 
+            <div>
+              <label htmlFor="pf-ppn" className={FILTER_LABEL_CLASS}>
+                PPN
+              </label>
+              <select
+                id="pf-ppn"
+                value={ppn}
+                onChange={(e) => updateFilters({ ppn: e.target.value || null })}
+                className={FILTER_FIELD_CLASS}
+              >
+                <option value="">Semua</option>
+                {PPN_FILTERS.map((f) => (
+                  <option key={f.value} value={f.value}>
+                    {f.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             {/* Rentang tanggal dibuat — SATU kalender (DateRangePicker), bukan lagi dua kolom
                 terpisah yang mengharuskan admin menjaga sendiri urutan dari/sampai. */}
             <DateRangePicker
@@ -1051,6 +1148,22 @@ function ProductsContent() {
               >
                 <RestoreIcon />
                 Pulihkan Terpilih
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk('ppn', undefined, true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+              >
+                Tandai Kena PPN
+              </button>
+              <button
+                type="button"
+                disabled={bulkBusy}
+                onClick={() => runBulk('ppn', undefined, false)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+              >
+                Lepas PPN
               </button>
               <div className="relative">
                 <button
@@ -1193,6 +1306,30 @@ function ProductsContent() {
                           >
                             {product.name}
                           </span>
+                          {product.isPaket && (
+                            <span
+                              title="Produk paket — stok mengikuti isinya"
+                              className="mr-1 mt-1 inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-700"
+                            >
+                              Paket
+                            </span>
+                          )}
+                          {product.khususPaket && (
+                            <span
+                              title="Khusus isi paket — tidak tampil & tidak dijual satuan di toko; stoknya tetap dihitung untuk paket"
+                              className="mr-1 mt-1 inline-flex rounded-full bg-violet-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-violet-700"
+                            >
+                              Khusus Isi Paket
+                            </span>
+                          )}
+                          {product.kenaPpn && (
+                            <span
+                              title="Kena PPN — harga sudah termasuk PPN 11%; PPN-nya tampil per produk di ekspor Pesanan"
+                              className="mr-1 mt-1 inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-800"
+                            >
+                              PPN
+                            </span>
+                          )}
                           {product.archived && (
                             <span className="mt-1 inline-flex rounded-full bg-gray-200 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-gray-500">
                               Diarsipkan
@@ -1202,7 +1339,9 @@ function ProductsContent() {
                       </div>
                     </td>
                     <td className={`px-3 py-4 font-mono text-xs text-gray-500 ${product.archived ? 'opacity-60' : ''}`}>
-                      <span title={product.sku} className="block truncate">{product.sku}</span>
+                      {/* SKU dibungkus ke bawah, bukan dipotong "…": SKU panjang (mis. POT-SETBASKOM-TTP)
+                          harus terbaca utuh untuk dicocokkan dengan spreadsheet tim sales. */}
+                      <span className="block break-words">{product.sku}</span>
                     </td>
                     <td className={`px-3 py-4 ${product.archived ? 'opacity-60' : ''}`}>
                       <span
@@ -1270,13 +1409,13 @@ function ProductsContent() {
                         >
                           <PencilIcon />
                         </button>
-                        {/* Kelola varian */}
+                        {/* Kelola varian — tidak untuk produk paket (paket tak punya varian) */}
                         <button
                           type="button"
                           onClick={() => setVariantTarget(product)}
                           aria-label={`Kelola varian ${product.name}`}
                           title={`Kelola varian${summaries[product.id] ? ` (${summaries[product.id].count} varian)` : ''}`}
-                          className="relative inline-flex items-center rounded-lg border border-emerald-200 bg-white p-2 text-emerald-700 transition hover:bg-emerald-50"
+                          className={`relative items-center rounded-lg border border-emerald-200 bg-white p-2 text-emerald-700 transition hover:bg-emerald-50 ${product.isPaket ? 'hidden' : 'inline-flex'}`}
                         >
                           <LayersIcon />
                           {summaries[product.id] && (
@@ -1341,28 +1480,13 @@ function ProductsContent() {
             </table>
           </div>
 
-          {/* Paginasi (client-side atas hasil filter) */}
+          {/* Paginasi bernomor (client-side atas hasil filter) — tampilan sama dengan halaman Pesanan */}
           {totalPages > 1 && (
-            <div className="flex items-center justify-between gap-2 border-t border-gray-100 px-5 py-3">
-              <button
-                type="button"
-                disabled={currentPage <= 1}
-                onClick={() => setPage(currentPage - 1)}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Sebelumnya
-              </button>
-              <span className="text-xs text-gray-500">
-                Halaman {currentPage} dari {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={currentPage >= totalPages}
-                onClick={() => setPage(currentPage + 1)}
-                className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Berikutnya
-              </button>
+            <div className="flex flex-col gap-3 border-t border-gray-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <p className="text-xs text-gray-400">
+                Menampilkan {pageProducts.length} dari {filtered.length} produk
+              </p>
+              <NumberedPagination page={currentPage} totalPages={totalPages} onChange={setPage} />
             </div>
           )}
         </section>
@@ -1417,39 +1541,19 @@ function ProductsContent() {
               Perubahan disimpan permanen &amp; tampil di ecommerce.
             </p>
 
-            {/* Galeri foto (maks 9). Foto pertama = foto utama. */}
+            {/* Galeri foto (maks MAX_IMAGES). Foto pertama = foto utama. */}
             <div className="mt-4">
               <label className="mb-1.5 block text-sm font-medium text-gray-700">
                 Foto Produk <span className="font-normal text-gray-400">(maks {MAX_IMAGES}, foto pertama = utama)</span>
               </label>
+              {form.images.length > 1 && (
+                <p className="mb-2 text-xs text-gray-400">
+                  Urutan foto = urutan slide di toko. Seret foto, atau pakai ◀ ▶, untuk memindahkannya.
+                </p>
+              )}
               <div className="grid grid-cols-4 gap-3 sm:grid-cols-5">
-                {form.images.map((src, index) => (
-                  <div
-                    key={index}
-                    className="group relative aspect-square overflow-hidden rounded-lg border border-gray-200 bg-gray-100"
-                  >
-                    {/* Klik thumbnail → preview ukuran penuh. Lihat ProductImagePreview:
-                        state-nya lokal per sel supaya membuka preview tak me-render ulang tabel
-                        produk di belakang modal ini. */}
-                    <ProductImagePreview src={src} alt={`Foto ${index + 1}`} />
-                    {/* Penanda foto utama. `pointer-events-none` supaya badge tak menghalangi klik
-                        preview di pojok kiri atas thumbnail. */}
-                    {index === 0 && (
-                      <span className="pointer-events-none absolute left-1 top-1 z-10 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
-                        Utama
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => removeEditImage(index)}
-                      aria-label={`Hapus foto ${index + 1}`}
-                      className="absolute right-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900/60 text-xs leading-none text-white opacity-0 transition group-hover:opacity-100"
-                    >
-                      ×
-                    </button>
-                  </div>
-                ))}
-                {/* Tombol tambah foto (muncul selama < 9 foto) */}
+                <EditPhotoTiles images={form.images} onMove={moveEditImage} onRemove={removeEditImage} />
+                {/* Tombol tambah foto (muncul selama < MAX_IMAGES foto) */}
                 {form.images.length < MAX_IMAGES && (
                   <label className="flex aspect-square cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed border-gray-300 bg-gray-50 text-gray-400 transition hover:border-emerald-400 hover:bg-emerald-50/40">
                     <span className="text-2xl leading-none">+</span>
@@ -1460,13 +1564,19 @@ function ProductsContent() {
                       multiple
                       className="hidden"
                       onChange={(e) => {
-                        handleEditImage(e.target.files)
+                        // Salin daftar file dulu: mengosongkan value input ikut mengosongkan FileList,
+                        // sedangkan pengecilan foto berjalan asinkron.
+                        const files = e.target.files ? Array.from(e.target.files) : []
                         e.target.value = ''
+                        void handleEditImage(files)
                       }}
                     />
                   </label>
                 )}
               </div>
+              {editPhotosPending > 0 && (
+                <p className="mt-1 text-xs text-gray-500">Mengecilkan {editPhotosPending} foto…</p>
+              )}
               {editErrors.images && (
                 <p className="mt-1 text-xs font-medium text-red-600">{editErrors.images}</p>
               )}
@@ -1510,6 +1620,7 @@ function ProductsContent() {
               {/* Stok TIDAK bisa diubah dari sini. Satu-satunya tempat mengedit stok adalah
                   halaman Gudang → Kelola Stok, supaya setiap perubahan punya konteks gudang dan
                   tercatat di riwayat mutasi. Di sini hanya ringkasan read-only. */}
+              {!editPaket && (
               <EditField label="Sisa Stok (pcs)">
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5">
                   <div className="min-w-0">
@@ -1529,23 +1640,88 @@ function ProductsContent() {
                   </Link>
                 </div>
               </EditField>
+              )}
               <EditField label="Minimal Pembelian (pcs)">
                 <input type="text" inputMode="numeric" value={form.minOrderQty} onChange={(e) => { const d = e.target.value.replace(/\D/g, ''); setForm({ ...form, minOrderQty: d === '' ? '' : Number(d) }) }} placeholder="1" className={modalInput(!!editErrors.minOrderQty)} aria-invalid={!!editErrors.minOrderQty} />
                 {editErrors.minOrderQty
                   ? <p className="mt-1 text-xs font-medium text-red-600">{editErrors.minOrderQty}</p>
                   : <p className="mt-1 text-xs text-gray-400">1 = pembeli boleh beli satuan.</p>}
               </EditField>
-              {/* Berat — dasar perhitungan ongkir. Produk lama masih kosong sampai admin mengisinya. */}
-              <EditField label="Berat (gram)">
+              {/* Berat — dasar perhitungan ongkir. Produk lama masih kosong sampai admin mengisinya.
+                  Produk paket: berat 1 paket utuh (termasuk kemasan & barang tanpa SKU), diisi
+                  admin; jumlah berat isinya tampil sebagai pembanding di bagian Isi Paket. */}
+              <EditField label={editPaket ? 'Berat 1 Paket (gram)' : 'Berat (gram)'}>
                 <input type="text" inputMode="numeric" value={form.berat} onChange={(e) => { const d = e.target.value.replace(/\D/g, ''); setForm({ ...form, berat: d === '' ? '' : Number(d) }) }} placeholder="Contoh: 500" className={modalInput(!!editErrors.berat)} aria-invalid={!!editErrors.berat} />
                 {editErrors.berat
                   ? <p className="mt-1 text-xs font-medium text-red-600">{editErrors.berat}</p>
                   : <p className="mt-1 text-xs text-gray-400">
-                      {typeof form.berat === 'number' && form.berat >= WEIGHT_GRAM_MIN
-                        ? `Ongkir dihitung dari ${formatWeight(form.berat)} per pcs.`
-                        : 'Berat 1 pcs. Dipakai menghitung ongkir.'}
-                    </p>}
-              </EditField>
+                      {editPaket
+                        ? 'Berat 1 paket utuh, termasuk kemasan. Dipakai menghitung ongkir. Pembanding: jumlah berat isi di bawah.'
+                        : typeof form.berat === 'number' && form.berat >= WEIGHT_GRAM_MIN
+                          ? `Ongkir dihitung dari ${formatWeight(form.berat)} per pcs.`
+                          : 'Berat 1 pcs. Dipakai menghitung ongkir.'}
+                    </p>}              </EditField>
+            </div>
+
+            {/* Jenis produk & isi paket. Produk satuan bisa dijadikan paket (bila tak bervarian);
+                paket tak bisa dikembalikan menjadi produk satuan dari sini. */}
+            <div className="mt-4">
+              {editTarget.isPaket ? (
+                <p className="text-sm font-semibold text-gray-700">Isi Paket</p>
+              ) : (
+                <label className="flex items-center gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={editPaket !== null}
+                    disabled={Boolean(summaries[editTarget.id])}
+                    onChange={(e) => setEditPaket(e.target.checked ? [] : null)}
+                    className="h-4 w-4 accent-emerald-700"
+                  />
+                  Jadikan produk paket
+                  {summaries[editTarget.id] && (
+                    <span className="text-xs text-gray-400">(produk bervarian tidak bisa dijadikan paket)</span>
+                  )}
+                </label>
+              )}
+              {/* Khusus isi paket: hanya untuk produk satuan (paket tak bisa menjadi isi paket lain). */}
+              {!editPaket && (
+                <div className="mt-3">
+                  <label className="flex items-center gap-2 text-sm text-gray-700">
+                    <input
+                      type="checkbox"
+                      checked={form.khususPaket}
+                      onChange={(e) => setForm({ ...form, khususPaket: e.target.checked })}
+                      className="h-4 w-4 accent-violet-700"
+                    />
+                    Khusus isi paket (tidak tampil &amp; tidak dijual satuan di toko)
+                  </label>
+                  <p className="mt-1 text-xs text-gray-400">
+                    {form.khususPaket
+                      ? 'Stoknya tetap dihitung untuk paket. Harga, deskripsi, dan foto boleh kosong.'
+                      : editTarget.khususPaket
+                        ? 'Centang dilepas: produk akan TAYANG satuan setelah disimpan — harga jual, deskripsi, dan berat wajib lengkap.'
+                        : 'Centang bila produk ini hanya dipakai sebagai isi paket.'}
+                  </p>
+                </div>
+              )}
+              {/* Penanda PPN — berlaku untuk produk satuan maupun paket (hanya untuk ekspor FAT). */}
+              <div className="mt-3">
+                <PpnSwitch
+                  id="edit-kena-ppn"
+                  checked={form.kenaPpn}
+                  onChange={(next) => setForm({ ...form, kenaPpn: next })}
+                />
+              </div>
+              {editPaket && (
+                <div className="mt-3">
+                  <PaketComposer
+                    value={editPaket}
+                    onChange={setEditPaket}
+                    onStatusChange={setEditPaketStatus}
+                    excludeProductId={editTarget.id}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Peringatan harga kecil — non-blocking, sama dengan form tambah produk */}
@@ -1647,6 +1823,57 @@ function ProductsContent() {
 // === Sub-komponen ===
 
 // Kelas input modal; border merah saat error
+// Sel-sel foto di modal Edit Produk. Komponen tersendiri (pola sama dengan ProductImagePreview):
+// state seret berubah tiap kali kursor melewati foto lain, dan menaruhnya di ProductsContent
+// berarti me-render ulang seluruh tabel produk di belakang modal.
+function EditPhotoTiles({
+  images,
+  onMove,
+  onRemove,
+}: {
+  images: string[]
+  onMove: (from: number, to: number) => void
+  onRemove: (index: number) => void
+}) {
+  const { tileProps, tileState } = usePhotoDrag(onMove)
+  // src sebagai key (bukan indeks) supaya preview tiap foto ikut berpindah bersama fotonya;
+  // nomor kemunculan menjaga key tetap unik bila file yang sama diunggah dua kali.
+  const seen = new Map<string, number>()
+  const keys = images.map((src) => {
+    const n = (seen.get(src) ?? 0) + 1
+    seen.set(src, n)
+    return `${src}#${n}`
+  })
+  return images.map((src, index) => (
+    <div
+      key={keys[index]}
+      {...tileProps(index)}
+      className={`group relative aspect-square cursor-grab overflow-hidden rounded-lg border border-gray-200 bg-gray-100 active:cursor-grabbing ${tileState(index)}`}
+    >
+      {/* Klik thumbnail → preview ukuran penuh. Lihat ProductImagePreview:
+          state-nya lokal per sel supaya membuka preview tak me-render ulang tabel
+          produk di belakang modal ini. */}
+      <ProductImagePreview src={src} alt={`Foto ${index + 1}`} />
+      {/* Penanda foto utama. `pointer-events-none` supaya badge tak menghalangi klik
+          preview di pojok kiri atas thumbnail. */}
+      {index === 0 && (
+        <span className="pointer-events-none absolute left-1 top-1 z-10 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
+          Utama
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={() => onRemove(index)}
+        aria-label={`Hapus foto ${index + 1}`}
+        className="absolute right-1 top-1 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-gray-900/60 text-xs leading-none text-white opacity-0 transition group-hover:opacity-100"
+      >
+        ×
+      </button>
+      <PhotoOrderControls index={index} count={images.length} label={`foto ${index + 1}`} onMove={onMove} />
+    </div>
+  ))
+}
+
 function modalInput(hasError = false): string {
   const base = 'w-full rounded-lg border bg-white px-3 py-2.5 text-sm text-gray-900 outline-none transition focus:ring-2'
   return hasError

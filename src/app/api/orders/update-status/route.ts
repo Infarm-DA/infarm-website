@@ -9,21 +9,12 @@ import { NextResponse } from 'next/server'
 import { getAdminIdentity, requireAdmin } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
 import { maskOrderForRole } from '@/lib/oms-pii'
-import {
-  getOrderByOrderId,
-  getOrderUuidByInvoice,
-  markRefundNeeded,
-  setShipmentCancellation,
-  updateOrderStatus,
-} from '@/lib/mock-db/orders'
-import { restoreStock } from '@/lib/mock-db/products'
-import { recordOrderStockChanges } from '@/lib/stock-audit'
+import { getOrderByOrderId, setShipmentCancellation, updateOrderStatus } from '@/lib/mock-db/orders'
 import { canTransition } from '@/lib/order-status-machine'
 import { cancelShipmentOrder } from '@/lib/mengantar-cancel'
-import { expireInvoiceForCancelledOrder } from '@/lib/order-invoice-expiry'
 import type { Order, OrderFulfillmentStatus } from '@/types/order'
-import { releasePromoQuota } from '@/lib/mock-db/promotions'
 import { courierIdFromLabel } from '@/lib/mengantar-estimate'
+import { applyCancellationEffects, revalidateAfterCancellation } from '@/lib/order-cancel-effects'
 
 // createAdminClient (Supabase) butuh runtime Node.js, bukan Edge
 export const runtime = 'nodejs'
@@ -178,7 +169,27 @@ export async function PATCH(request: Request) {
     logistics = { courier, service, trackingNumber }
   }
 
-  const updatedFull = await updateOrderStatus(orderId, newStatus, logistics)
+  // COMPARE-AND-SWAP (SEC-020): status yang dibaca di atas ikut menjadi syarat UPDATE. Tanpa ini klik
+  // ganda atau dua admin serentak sama-sama lolos canTransition, dan efek pembatalan di bawah
+  // (kembalikan stok + kuota promo) berjalan dua kali. Pesanan berstatus kosong/tak dikenal tak punya
+  // nilai pembanding, jadi tetap ditulis tanpa syarat seperti sebelumnya.
+  const updatedFull = await updateOrderStatus(
+    orderId,
+    newStatus,
+    logistics,
+    order.status ? [order.status] : undefined,
+  )
+  if (!updatedFull) {
+    // Hasil kosong bisa berarti kalah balapan ATAU galat database. Dibaca ulang supaya admin mendapat
+    // pesan yang benar: status berubah → muat ulang; status sama → memang gagal menyimpan.
+    const fresh = await getOrderByOrderId(orderId)
+    if (fresh && fresh.status !== order.status) {
+      return NextResponse.json(
+        { error: 'Status pesanan sudah berubah. Muat ulang halaman, lalu periksa lagi.' },
+        { status: 409 },
+      )
+    }
+  }
   // Pesanan yang dikembalikan ke modal ikut tersensor untuk peran 'staff' (lib/oms-pii.ts) — ia
   // menggantikan baris di tabel Pesanan, jadi harus sama bentuknya dengan /api/orders/list.
   const actor = await getAdminIdentity()
@@ -203,49 +214,24 @@ export async function PATCH(request: Request) {
 
   // Bila dibatalkan: lepaskan kembali stok yang dialokasikan untuk pesanan ini (produk OMS).
   if (newStatus === 'Dibatalkan') {
-    await restoreStock(
-      order.items.map((i) => ({
-        productId: i.productId,
-        quantity: i.quantity,
-        variantId: i.variantId ?? undefined,
-      })),
-      order.warehouseId,
-    )
-    // Kembalikan juga kuota promo yang dipakai pesanan ini (idempoten, lihat releasePromoQuota)
-    await releasePromoQuota(order.orderId)
+    // Termasuk riwayat mutasinya ('order_cancelled'; kolom "diubah oleh" sengaja tak diisi supaya
+    // semua baris pembatalan konsisten — nomor invoice sudah menunjukkan asalnya). Stok yang gagal
+    // kembali ditandai untuk dicoba ulang (audit U4).
+    //
+    // Satu pintu (lib/order-cancel-effects.ts): stok & kuota kembali, tagihan yang masih hidup
+    // ditutup (pesanan LUNAS otomatis dilewati), dan pesanan LUNAS ditandai perlu refund — uang
+    // pembeli masih di kita, keadaan yang paling mudah terlupakan karena tak ada yang tampak tersisa.
+    const { invoiceExpiry, perluRefund } = await applyCancellationEffects(order)
 
-    // Riwayat mutasi. Di jalur ini pelakunya ADMIN (pembatalan dari OMS), jadi recordOrderStockChanges
-    // tetap dipakai untuk alasan 'order_cancelled' — kolom "diubah oleh" memang tak diisi di sini
-    // supaya semua baris pembatalan konsisten; nomor invoice sudah menunjukkan asal perubahannya.
-    const orderUuid = await getOrderUuidByInvoice(order.orderId)
-    await recordOrderStockChanges({
-      items: order.items.map((i) => ({
-        productId: i.productId,
-        ...(i.variantId ? { variantId: i.variantId } : {}),
-        quantity: i.quantity,
-      })),
-      ...(order.warehouseId ? { warehouseId: order.warehouseId } : {}),
-      orderInvoice: order.orderId,
-      ...(orderUuid ? { orderId: orderUuid } : {}),
-      direction: 'in',
-    })
+    // Stok kembali → segarkan cache storefront. Tanpa ini stok yang dikembalikan baru tampil di
+    // toko setelah jeda cache produk habis.
+    revalidateAfterCancellation(order.items.map((i) => i.productId))
 
     // Penghapusan penjemputan dijalankan PALING AKHIR — setelah status, stok, dan mutasinya
     // tercatat. Urutan ini disengaja: ketiga langkah di atas adalah keadaan pesanan kita sendiri
     // dan harus utuh apa pun yang terjadi di Mengantar. Kegagalan di sini tidak membatalkan
     // satu pun dari mereka, dan tidak menggagalkan respons.
     const shipmentCancellation = await cancelPickupFor(order)
-
-    // Mematikan tagihan yang masih hidup. Untuk pesanan yang sudah LUNAS ini otomatis dilewati
-    // (tak ada yang perlu dimatikan), jadi di jalur OMS ia hanya bekerja pada pembatalan pesanan
-    // yang belum dibayar.
-    const invoiceExpiry = await expireInvoiceForCancelledOrder(order)
-
-    // Pesanan LUNAS yang dibatalkan = uang pembeli masih di kita. Ditandai otomatis karena inilah
-    // keadaan yang paling mudah terlupakan: pesanannya tampak selesai, stoknya rapi, penjemputannya
-    // terhapus — tak ada satu pun yang menyisakan pekerjaan terlihat, padahal ada.
-    const perluRefund = order.paymentStatus === 'Lunas'
-    if (perluRefund) await markRefundNeeded(order.orderId)
 
     return NextResponse.json({
       success: true,

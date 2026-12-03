@@ -18,6 +18,8 @@
 //   - production      : MENGANTAR_BASE_URL = https://app.mengantar.com
 // Beralih lingkungan = ganti satu env var + redeploy. TIDAK ada perubahan kode.
 
+import { isProductionDeployment } from '@/lib/deployment-env'
+
 // Host produksi. Dipakai bila MENGANTAR_BASE_URL belum di-set, supaya cek ongkir tak pernah mati
 // hanya karena env belum lengkap — dan agar nilai bawaannya adalah yang benar untuk pembeli nyata.
 const DEFAULT_MENGANTAR_HOST = 'https://app.mengantar.com'
@@ -80,18 +82,6 @@ function isProductionMengantarHost(host: string): boolean {
     // daripada menulis ke host yang tak kita kenali.
     return true
   }
-}
-
-// true HANYA di deployment produksi sungguhan.
-//
-// `NODE_ENV === 'production'` sendirian TIDAK cukup: `next build`/`next start` lokal dan SELURUH
-// preview deployment Vercel juga ber-NODE_ENV production. Preview biasanya mewarisi environment
-// variable produksi, jadi tanpa cek `VERCEL_ENV` sebuah preview branch bisa membooking kurir
-// sungguhan. VERCEL_ENV tak ada (mis. server lokal / VPS sendiri) → cukup andalkan NODE_ENV.
-function isProductionDeployment(): boolean {
-  if (process.env.NODE_ENV !== 'production') return false
-  const vercelEnv = process.env.VERCEL_ENV
-  return !vercelEnv || vercelEnv === 'production'
 }
 
 export type MengantarWriteHost =

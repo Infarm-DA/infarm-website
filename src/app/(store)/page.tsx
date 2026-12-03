@@ -9,13 +9,18 @@ import CategoryGrid from '@/components/home/CategoryGrid'
 import BestSellingProducts from '@/components/home/BestSellingProducts'
 import Footer from '@/components/home/Footer'
 import { getBestSellingCatalogPage } from '@/lib/mock-db/cached-reads'
+import { HOME_CATALOG_PAGE_SIZE } from '@/lib/home-catalog'
+import { serializeJsonLd, websiteJsonLd } from '@/lib/seo'
+import type { Metadata } from 'next'
 
-// Halaman di-cache & revalidasi tiap 60 detik (ISR). Data produk tak berubah tiap detik, jadi
-// cukup segar per menit. Perubahan produk dari OMS memicu revalidatePath('/') → cache langsung fresh.
-export const revalidate = 60
+// Canonical beranda: tanpa query string (mis. ?utm_*) agar Google menganggapnya satu halaman.
+export const metadata: Metadata = { alternates: { canonical: '/' } }
 
-// Jumlah produk halaman pertama yang di-render server (selaras PAGE_SIZE di BestSellingProducts)
-const FIRST_PAGE_SIZE = 10
+// Halaman di-cache (ISR) dengan cadangan 1 jam. Perubahan produk/stok dari OMS memicu
+// revalidatePath('/') + revalidateTag('products'), pembayaran memicu revalidateTag('sales') → cache
+// langsung fresh. Jangan diturunkan tanpa alasan: tiap render ulang = Fluid Active CPU Vercel
+// (lihat STOREFRONT_REVALIDATE di cached-reads.ts, 29 Okt 2026).
+export const revalidate = 3600
 
 // Homepage publik infarm — merakit Hero, value proposition, kategori, produk terlaris, dan footer
 // menjadi satu halaman yang menyesuaikan diri di berbagai ukuran layar.
@@ -24,11 +29,17 @@ export default async function HomePage() {
   // Efeknya: kembali ke beranda menampilkan card seketika, tanpa skeleton/refetch client.
   const { products: initialProducts, hasMore: initialHasMore } = await getBestSellingCatalogPage(
     0,
-    FIRST_PAGE_SIZE,
+    HOME_CATALOG_PAGE_SIZE,
   )
 
   return (
     <main className="flex flex-1 flex-col bg-brand-surface">
+      {/* Nama situs untuk hasil pencarian Google (lihat websiteJsonLd di lib/seo.ts) */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: serializeJsonLd(websiteJsonLd()) }}
+      />
+
       {/* Section 1 — Hero & Navigation (berisi kolom pencarian + autocomplete) */}
       <HeroSection />
 

@@ -25,9 +25,11 @@
 export type OrderIssueKind =
   | 'penjemputan_belum_dihapus' // shipment_status CANCEL_FAILED — kurir tetap datang, saldo tertahan
   | 'booking_gagal' // shipment_status FAILED — sudah dibayar, kurir belum dibooking
+  | 'gagal_pickup' // kurir melaporkan penjemputan gagal, paket masih di gudang (pickup_failed_at)
   | 'lunas_tanpa_resi' // lunas, tak ada resi, tak ada tanda FAILED — webhook/booking macet diam-diam
   | 'tagihan_masih_hidup' // dibatalkan tapi tagihan Xendit gagal dimatikan — masih bisa dibayar
   | 'perlu_refund' // uang pembeli masih di kita
+  | 'stok_gagal_kembali' // pesanan batal, sebagian stoknya gagal dikembalikan (audit U4)
   | 'jadwal_jemput_terlewat' // tanggal penjemputan tercatat sudah lewat, status masih Diproses
   | 'diproses_terlalu_lama' // resi ada tapi kurir tak kunjung memindai paket (pesanan tanpa jadwal)
 
@@ -62,13 +64,16 @@ export type OrderIssueInput = {
   shipment_status?: string | null
   shipment_booked_at?: string | null
   pickup_date?: string | null // YYYY-MM-DD (WIB) — jadwal kurir datang; null untuk pesanan lama
+  pickup_failed_at?: string | null // kurir melaporkan penjemputan gagal (migration 20261202120000)
   refund_status?: string | null
   invoice_expire_error?: string | null
   invoice_expired_at?: string | null
+  stock_restore_pending?: unknown // jsonb; null = tak ada stok tertunda (migration 20261111120000)
   created_at: string
 }
 
 import { wibDateString } from '@/lib/pickup-schedule'
+import { parseStockRestorePending } from '@/lib/stock-restore'
 
 const MENIT_MS = 60_000
 const HARI_MS = 24 * 60 * MENIT_MS
@@ -98,10 +103,21 @@ export function classifyOrderIssue(row: OrderIssueInput, nowMs: number): OrderIs
   //    Hanya untuk pesanan yang masih berjalan — yang sudah batal tak butuh kurir lagi.
   if (row.shipment_status === 'FAILED' && !dibatalkan) return 'booking_gagal'
 
+  // 2b. Kurir melaporkan penjemputan GAGAL dan paket masih di gudang (Diproses). Ditulis seketika
+  //     oleh webhook/sinkron (lib/courier-status-sync.ts), tak menunggu tanggal jemput lewat seperti
+  //     'jadwal_jemput_terlewat' — tim sales/gudang perlu tahu hari itu juga untuk menjadwal ulang.
+  //     Hilang sendiri begitu kurir memindai paket (status naik ke Dikirim) atau pesanan dibatalkan.
+  if (diproses && row.pickup_failed_at) return 'gagal_pickup'
+
   // 3. Sudah dibayar, tak ada resi, dan TIDAK ada tanda FAILED: booking tak pernah tercatat gagal
   //    karena memang tak pernah berjalan (webhook Xendit tak sampai) atau terputus di tengah.
   //    Inilah kegagalan yang paling sunyi — tak ada satu pun kolom galat yang terisi.
-  if (lunas && diproses && !punyaResi && row.shipment_status !== 'FAILED') {
+  //    Booking yang DITUNDA (DEFERRED) karena tanggal jemputnya di luar jendela H+2 Mengantar bukan
+  //    masalah selama tanggal itu belum lewat — cron membookingnya sendiri. Sudah lewat dan masih
+  //    DEFERRED = cron tak berhasil membooking → ikut dilaporkan di sini.
+  const menungguJendela =
+    row.shipment_status === 'DEFERRED' && !!row.pickup_date && row.pickup_date >= wibDateString(nowMs)
+  if (lunas && diproses && !punyaResi && row.shipment_status !== 'FAILED' && !menungguJendela) {
     const umur = umurMs(row.created_at, nowMs)
     if (umur !== null && umur >= LUNAS_TANPA_RESI_MENIT * MENIT_MS) return 'lunas_tanpa_resi'
   }
@@ -116,7 +132,12 @@ export function classifyOrderIssue(row: OrderIssueInput, nowMs: number): OrderIs
     return 'perlu_refund'
   }
 
-  // 6. Jadwal penjemputan yang tercatat sudah LEWAT (tanggal WIB kemarin atau sebelumnya) tapi
+  // 6. Pesanan batal yang sebagian stoknya GAGAL kembali ke gudang (audit U4). Stok itu tak
+  //    terjual dan tak tersedia — hilang dari toko sampai dikembalikan. Cron pagi mencobanya ulang
+  //    sendiri; yang masih tercatat di sini berarti percobaan itu juga gagal atau belum sempat.
+  if (parseStockRestorePending(row.stock_restore_pending)) return 'stok_gagal_kembali'
+
+  // 7. Jadwal penjemputan yang tercatat sudah LEWAT (tanggal WIB kemarin atau sebelumnya) tapi
   //    status masih Diproses → kurir tidak mengambil paket pada harinya, atau resinya belum
   //    disinkronkan. Dinilai tepat ke hari dari pickup_date, dan HANYA cabang ini yang berlaku bila
   //    jadwal tercatat: aturan 2 hari di bawah salah saat libur panjang (paket yang dibooking Jumat
@@ -126,7 +147,7 @@ export function classifyOrderIssue(row: OrderIssueInput, nowMs: number): OrderIs
     return row.pickup_date < wibDateString(nowMs) ? 'jadwal_jemput_terlewat' : null
   }
 
-  // 7. Pesanan TANPA jadwal tercatat: resi sudah terbit tapi status tak pernah naik ke Dikirim →
+  // 8. Pesanan TANPA jadwal tercatat: resi sudah terbit tapi status tak pernah naik ke Dikirim →
   //    kurir belum memindai paket. Diukur dari shipment_booked_at, bukan created_at: yang ditunggu
   //    adalah penjemputan, dan jamnya baru berjalan sejak kurir punya perintah jemput.
   if (diproses && lunas && punyaResi) {
@@ -159,14 +180,15 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
     kind: 'booking_gagal',
     label: 'Booking kurir gagal',
     labelJamak: (n) => `${n} pesanan lunas gagal dibooking ke kurir`,
-    tindakan: 'Periksa pesan galat di kolom No. Resi, lalu booking ulang.',
+    tindakan:
+      'Periksa pesan galat di kolom No. Resi, lalu tekan "Booking ulang". Bila kurir menolak rute, booking di dashboard Mengantar lalu "Catat resi manual".',
     href: '/oms/dashboard/orders?masalah=booking_gagal',
   },
   lunas_tanpa_resi: {
     kind: 'lunas_tanpa_resi',
     label: 'Lunas tapi belum ada resi',
     labelJamak: (n) => `${n} pesanan lunas belum punya resi setelah ${LUNAS_TANPA_RESI_MENIT} menit`,
-    tindakan: 'Booking kurir tidak pernah berjalan. Periksa log webhook Xendit, lalu booking manual.',
+    tindakan: 'Booking kurir tidak pernah berjalan. Tekan "Booking ulang" di kolom No. Resi.',
     href: '/oms/dashboard/orders?masalah=lunas_tanpa_resi',
   },
   tagihan_masih_hidup: {
@@ -182,6 +204,22 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
     labelJamak: (n) => `${n} pesanan menunggu pengembalian dana`,
     tindakan: 'Selesaikan di halaman Pengembalian Dana.',
     href: '/oms/dashboard/refund',
+  },
+  stok_gagal_kembali: {
+    kind: 'stok_gagal_kembali',
+    label: 'Stok pesanan batal gagal kembali',
+    labelJamak: (n) => `${n} pesanan batal yang stoknya belum kembali ke gudang`,
+    tindakan:
+      'Sistem mencobanya lagi tiap pagi. Untuk sekarang, tekan "Coba kembalikan stok" di kolom Status; bila tetap gagal, cek Kelola Stok sebelum menambah stok manual.',
+    href: '/oms/dashboard/orders?masalah=stok_gagal_kembali',
+  },
+  gagal_pickup: {
+    kind: 'gagal_pickup',
+    label: 'Paket gagal dijemput kurir',
+    labelJamak: (n) => `${n} paket gagal dijemput kurir`,
+    tindakan:
+      'Pastikan paket sudah dikemas dan siap di gudang, lalu jadwalkan ulang penjemputan di dashboard Mengantar (Riwayat Pesanan → Pickup Assistance) atau hubungi CS Mengantar.',
+    href: '/oms/dashboard/orders?masalah=gagal_pickup',
   },
   jadwal_jemput_terlewat: {
     kind: 'jadwal_jemput_terlewat',
@@ -205,8 +243,10 @@ export const ORDER_ISSUE_ORDER: OrderIssueKind[] = [
   'penjemputan_belum_dihapus',
   'booking_gagal',
   'lunas_tanpa_resi',
+  'gagal_pickup',
   'tagihan_masih_hidup',
   'perlu_refund',
+  'stok_gagal_kembali',
   'jadwal_jemput_terlewat',
   'diproses_terlalu_lama',
 ]
@@ -224,6 +264,16 @@ export function isOrderIssueKind(value: unknown): value is OrderIssueKind {
 // konstanta: kalau keduanya menyaring kandidat berbeda, kotak "Perlu tindakan" bisa menghitung
 // pesanan yang tak muncul saat tautannya diklik.
 export const ORDER_ISSUE_CANDIDATE_FILTER =
+  'shipment_status.in.(CANCEL_FAILED,FAILED),' +
+  'refund_status.in.(PERLU_REFUND,SEDANG_DIPROSES),' +
+  'invoice_expire_error.not.is.null,' +
+  'stock_restore_pending.not.is.null,' +
+  'order_status.eq.PROCESSING'
+
+// Penyaring yang sama TANPA kolom stock_restore_pending — dipakai hanya bila migration
+// 20261111120000 belum dijalankan. Filter ke kolom yang tak dikenal menggagalkan SELURUH query
+// (42703), dan lonceng OMS tak boleh mati hanya karena satu migration tertinggal.
+export const ORDER_ISSUE_CANDIDATE_FILTER_LEGACY =
   'shipment_status.in.(CANCEL_FAILED,FAILED),' +
   'refund_status.in.(PERLU_REFUND,SEDANG_DIPROSES),' +
   'invoice_expire_error.not.is.null,' +

@@ -35,9 +35,9 @@
 // tak akan pernah dibersihkan oleh cleanup mana pun. Pesanan di DB — satu-satunya yang diuji di
 // sini — sudah lengkap sebelum tagihan dibuat.
 
-import { readFileSync } from 'node:fs'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { test, expect, type Page } from '@playwright/test'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 const ALLOW_PAID = process.env.E2E_ALLOW_PAID === '1'
 
@@ -68,7 +68,7 @@ function parseRupiah(text: string): number {
 
 // Kredensial Supabase untuk uji.
 //
-// Urutan: env khusus uji lebih dulu, baru `.env.local` sebagai kemudahan lokal. Proses Playwright
+// Urutan: env khusus uji lebih dulu, baru `.env.development.local` sebagai kemudahan lokal. Proses Playwright
 // TIDAK mewarisi env dev server (`next dev` yang memuatnya), jadi tanpa salah satunya uji ini tak
 // punya cara membaca database.
 //
@@ -88,7 +88,7 @@ function kredensialSupabase(): { url: string; key: string } {
 
 function dariEnvLocal(kunci: string): string {
   try {
-    const isi = readFileSync('.env.local', 'utf-8')
+    const isi = bacaBerkasEnvUji()
     const baris = isi.split('\n').find((l) => l.startsWith(`${kunci}=`))
     return baris ? baris.slice(kunci.length + 1).trim() : ''
   } catch {
@@ -189,7 +189,7 @@ test.describe('Checkout — integritas data UI vs database', () => {
     expect(
       url && key,
       'Kredensial Supabase tak ditemukan. Set E2E_SUPABASE_URL & E2E_SUPABASE_SERVICE_ROLE_KEY, ' +
-        'atau sediakan .env.local. Uji ini tak bisa memverifikasi apa pun tanpanya.',
+        'atau sediakan .env.development.local. Uji ini tak bisa memverifikasi apa pun tanpanya.',
     ).toBeTruthy()
     db = createClient(url, key, { auth: { persistSession: false } })
 

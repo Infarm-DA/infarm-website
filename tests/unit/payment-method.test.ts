@@ -37,6 +37,15 @@ describe('paymentMethodInfo', () => {
     expect(paymentMethodInfo('BSS_VIRTUAL_ACCOUNT')?.channel).toBe('Sahabat Sampoerna')
   })
 
+  it('VA BSI & SeaBank (Midtrans) → transfer-bank, jadi refund otomatis diblokir', () => {
+    expect(paymentMethodInfo('BSI_VIRTUAL_ACCOUNT')?.family).toBe('transfer-bank')
+    expect(paymentMethodInfo('SEABANK_VIRTUAL_ACCOUNT')).toEqual({
+      channel: 'SeaBank',
+      family: 'transfer-bank',
+      familyLabel: 'Transfer Bank',
+    })
+  })
+
   it('direct debit BRI → keluarga direct-debit (bisa di-refund), label BRI', () => {
     expect(paymentMethodInfo('BRI_DIRECT_DEBIT')).toEqual({ channel: 'BRI', family: 'direct-debit', familyLabel: 'Direct Debit' })
   })

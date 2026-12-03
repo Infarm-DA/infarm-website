@@ -24,11 +24,10 @@ Lapisan data inti **sudah memakai Supabase** (PostgreSQL):
 > Supabase untuk berjalan di lokal (lihat bagian Environment Variables). Tanpa itu muncul
 > error `supabaseUrl is required.` / `Module not found: @supabase/ssr`.
 
-Integrasi **Mengantar (logistik)** **sudah terpasang sebagian**: pencarian alamat tujuan dan
-**cek ongkir otomatis** di halaman checkout sudah jalan (detail: [docs/checkout-flow.md](docs/checkout-flow.md)
-→ "Mengantar (Logistik)").
-Tracking/booking resi masih roadmap. Integrasi **Xendit (pembayaran)** **belum diimplementasi** —
-masih roadmap; bagian Xendit di bawah adalah **target arsitektur**, bukan kondisi sekarang.
+Integrasi **Mengantar (logistik)** terpasang: pencarian alamat, cek ongkir multi-gudang, booking
+kurir setelah bayar, slot penjemputan harian, dan sinkron resi/tanggal terima (detail:
+[docs/checkout-flow.md](docs/checkout-flow.md) → "Mengantar (Logistik)"). Pembayaran **Xendit dan
+Midtrans** terpasang, dipilih env `PAYMENT_PROVIDER` (lihat "Integrasi yang sudah terpasang").
 Tandai jelas mana yang sudah ada vs masih rencana saat menulis kode.
 
 > Catatan penamaan: folder `src/lib/mock-db/` namanya warisan dari fase mock file-based,
@@ -46,8 +45,11 @@ file di awal sesi sehingga tak menghemat context sama sekali.
 
 | File | Isi | Baca saat |
 |---|---|---|
+| [docs/PRD.md](docs/PRD.md) | Tujuan bisnis, pengguna, cakupan, prioritas, syarat launching, keputusan produk | Menilai apakah sebuah fitur perlu dibuat atau menentukan prioritas |
+| [docs/SRS.md](docs/SRS.md) | Perilaku sistem per modul dengan ID kebutuhan dan status. **Perubahan perilaku wajib memperbaruinya dalam commit yang sama** | Mengubah perilaku fitur, menyusun uji, atau memahami cakupan sistem |
 | [docs/warehouse.md](docs/warehouse.md) | Gudang cabang, stok per gudang, Kelola Stok, Riwayat Mutasi, filter gudang di Pesanan | Menyentuh stok, ongkir, gudang, atau halaman Pesanan OMS |
 | [docs/oms-dashboard.md](docs/oms-dashboard.md) | Header OMS (notifikasi & pengaturan), Revenue Dashboard, tabel/filter Produk, validasi form produk, foto multi, harga coret, produk terlaris | Mengerjakan halaman `/oms/dashboard/*` |
+| [docs/impor-harga.md](docs/impor-harga.md) | Skrip `npm run impor-harga`: template CSV harga massal, aturan isian, simpan, penyegaran cache via `/api/revalidate/products` | Mengubah harga massal, skrip impor, atau route revalidate |
 | [docs/storefront-pages.md](docs/storefront-pages.md) | AppBar & search, katalog, detail produk, legal, maintenance, floating WhatsApp, recently viewed, skala z-index | Mengerjakan halaman publik / elemen mengambang |
 | [docs/checkout-flow.md](docs/checkout-flow.md) | Alur end-to-end, skema `orders`, promo & combo, minimum pembelian, Mengantar, validasi checkout, pembatalan & layanan by no. telepon, email konfirmasi | Menyentuh keranjang, checkout, order, promo, atau ongkir |
 | [docs/design-system.md](docs/design-system.md) | Palet warna brand, token Tailwind, tipografi | Menyentuh tampilan apa pun |
@@ -183,8 +185,8 @@ punya pemilik yang bisa dibuktikan lewat jalur email, jadi tak akan pernah muncu
   (`lib/midtrans/reconcile.ts`): yang sudah Settlement ditandai Lunas lewat `handlePaid`, bukan
   dibatalkan; status tak terbaca → dilewati, dicoba besok. Alasannya INV-20261021-S6W6VGX9: Settlement
   di Midtrans, PENDING di DB karena notifikasinya tak pernah terkirim (dashboard tak bisa mengirim ulang).
-- **Logistik / Pengiriman**: Mengantar — **search alamat + cek ongkir di checkout sudah jalan**
-  (client-side via `src/lib/mengantar.ts`). Tracking/booking kurir masih roadmap.
+- **Logistik / Pengiriman**: Mengantar — search alamat + cek ongkir (proxy server, `src/lib/mengantar.ts`
+  di klien), booking kurir setelah bayar (`lib/shipment-booking.ts`), slot jemput harian, sinkron resi.
 - **Analytics**: Google Analytics 4 via `@next/third-parties` — dipasang lewat
   `<GoogleAnalyticsGate>` (`src/components/analytics/`) di `src/app/layout.tsx`: render kondisional
   bila `NEXT_PUBLIC_GA_ID` terisi, dan di-gate agar TIDAK aktif di area `/oms` (tak melacak admin).
@@ -340,12 +342,13 @@ src/
 │   ├── order-cancellation/       # OrderCancellationView (client)
 │   ├── pesanan-saya/             # OrdersView (daftar + tab), OrderCard, CancelOrderSheet, ReviewSheet, HoneypotField
 │   ├── track/                    # Komponen pelacakan (TrackSearchForm, ShippingStepper,
-│   │                             #   TrackingTimeline, OrderItemsCard = kartu produk dipesan)
+│   │                             #   OrderItemsCard = kartu produk dipesan)
 │   ├── oms/                      # Sidebar (mendukung sub-menu), header, ComboForm,
 │   │                             #   PromotionForm, GudangTabs (sub-nav area Gudang),
 │   │                             #   WarehouseStockFields (input stok awal — HANYA form Tambah Produk),
 │   │                             #   RevenueChart (stacked bar pendapatan + tampilan tabel),
 │   │                             #   DashboardPeriodFilter (toggle periode dashboard)
+│   │                             #   pengaturan/ (satu berkas per seksi halaman Pengaturan + SettingCard)
 │   │                             #   (SalesChart DIHAPUS — datanya dummy)
 │   └── ui/                       # UI generik: AppBar (menu+logo+HeaderSearch tengah+cart/profil),
 │                                 #   MenuDrawer (drawer kiri: nav+kategori), ProfileIconLink
@@ -385,13 +388,15 @@ src/
 │   ├── mengantar.ts              # Client: search alamat (via proxy) + cek ongkir (fetch langsung)
 │   ├── order-token.ts            # Token HMAC tautan pembatalan: exp 7 hari + nonce (server-only)
 │   ├── server-secret.ts          # SATU pintu secret HMAC dari env; production fail-fast bila kosong
-│   ├── supabase/                 # Client Supabase: server.ts (admin/SSR) + browser.ts
+│   ├── supabase/                 # Client Supabase: server.ts (admin/SSR/publik); tanpa client browser
 │   ├── mock-db/                  # Akses data Supabase: products, orders, reviews, combos, promotions,
 │   │                             #   admins, variants, settings (store_settings key-value),
 │   │                             #   warehouses (gudang + stok per gudang),
 │   │                             #   stock-mutations (riwayat stok), pickup (jadwal pickup harian)
 │   │                             #   — server only
 │   │                             #   + cached-reads.ts (wrapper unstable_cache storefront: revalidate 30s + tags)
+│   │                             #   orders.ts = PINTU TUNGGAL pesanan (re-export); isinya di orders-shared/
+│   │                             #   -read/-write/-shipment/-refund/-sales. Pemanggil selalu impor orders.ts
 │   └── data/                     # Dummy data tampilan pelengkap (dummy-*.ts)
 ├── emails/                       # Template HTML email (order-confirmation.html) — placeholder {{...}}
 ├── hooks/                        # use-debounce.ts, use-media-query.ts (breakpoint reaktif),
@@ -406,8 +411,24 @@ src/
 #   dari SOURCE .env.local ke TARGET .env.migration.local — untuk mengisi project Supabase preview.
 #   Pesanan, ulasan, admin_users SENGAJA tidak disalin (data pembeli & hash password). Urut FK,
 #   preserve id. Jalankan: node scripts/migrate-data.mjs [--run [--replace --target=<ref target>]]
+# scripts/import-produk.ts: IMPOR PRODUK MASSAL dari spreadsheet (.csv/.xlsx) + foto (folder/ZIP unduhan
+#   Drive) langsung ke Supabase dari laptop admin — Vercel tak terlibat. Logika murni di
+#   src/lib/product-import/ (teruji unit). Stok selalu 0 & produk disembunyikan (diisi tim gudang).
+#   Jalankan: npm run impor-produk -- "<paket.zip>" [--simpan [--tampilkan]] — panduan docs/impor-produk.md
+#   Foto boleh menyusul: tanpa foto → logo Infarm (/images/product-placeholder.png); foto susulan massal
+#   lewat --foto-saja [--simpan] [--timpa[=SKU,…]] (hanya image_url/images produk yang sudah ada yang diubah);
+#   foto dikenali dari folder per SKU ("SKU/… - Slide N.png", "… SN.png") atau nama berkas; >12 → 12 pertama (MAX_PRODUCT_IMAGES = 12).
+#   Kolom opsional khusus_paket=ya → produk KHUSUS ISI PAKET (cukup SKU + berat; tak diarsipkan).
+#
+# BERAT PAKET (4 Nov 2026): diisi admin/tim sales (berat 1 paket utuh, termasuk kemasan), TIDAK dihitung
+#   dari isinya — jangan menghidupkan lagi perhitungan Σ berat isi; itu hanya pembanding di OMS/laporan.
+#
+# KHUSUS ISI PAKET (products.khusus_paket, 3 Nov 2026): tak tampil & tak dijual satuan, stoknya tetap
+#   dihitung paket — BEDA dengan archived (isi arsip = stok 0). Visibilitas toko WAJIB lewat
+#   tampilDiToko()/bisaDibeliSatuan() di src/lib/khusus-paket.ts; jangan menulis `!p.archived` baru di
+#   storefront. Rincian di docs/produk-paket.md.
 # public/images/email/: aset gambar email (mis. logo-infarm.png) — lihat README di folder tsb
-# public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (CategoryGrid resolve fs)
+# public/images/categories/<slug>.(webp|jpg): foto latar tombol kategori beranda (daftar CATEGORY_IMAGES di src/lib/home-images.ts)
 # public/images/icons/{cart,user}.png: ikon UI header (512px, PUTIH, transparan — latar header hijau)
 # public/images/couriers/<kode-kurir>.png: logo kurir di checkout (mis. jt.png). Nama file = kode
 #   kurir dari respons Mengantar huruf kecil; peta di src/lib/courier-logo.ts. BERWARNA (kotaknya
@@ -416,14 +437,14 @@ src/
 # public/images/value-props/<slug>.png: ikon 4 keunggulan beranda (512px, BERWARNA, transparan —
 #   lingkaran latar #E8F5E0 terang; nama file = slug judul, lihat ValuePropositionBanner)
 # public/images/banners/: banner beranda (1080×400, dipakai StoreBanner di bawah Kategori Produk)
-# public/images/hero-background(.jpg) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
-#   (desktop landscape 16:9 / mobile portrait 9:16; HeroSection resolve fs, fallback ke desktop)
+# public/images/hero-background(.webp) + hero-background-mobile.(jpg|webp|png): bg hero art-direction
+#   (desktop landscape 16:9 / mobile portrait 9:16; daftar HERO_IMAGES di src/lib/home-images.ts,
+#   mobile kosong → desktop; foto baru WAJIB didaftarkan, dijaga tests/unit/home-images.test.ts)
 # supabase/: migrations/ (SQL, sumber kebenaran skema) + README.md (cara apply via Dashboard)
 ```
 
-> Folder berikut **belum ada** dan baru dibuat saat integrasi terkait dikerjakan:
-> `src/lib/xendit/`, `src/app/api/webhooks/`, `src/lib/cart.ts`, `src/lib/fetcher.ts`.
-> (`src/proxy.ts` **sudah ada** — guard auth OMS.)
+> Folder berikut **belum ada**: `src/lib/cart.ts`, `src/lib/fetcher.ts`. (`src/lib/xendit/`,
+> `src/lib/midtrans/`, `src/app/api/webhooks/`, dan `src/proxy.ts` sudah ada.)
 > Catatan: logika Mengantar memakai **file** `src/lib/mengantar.ts` (bukan folder `src/lib/mengantar/`).
 
 ---
@@ -489,7 +510,7 @@ Tulis komentar untuk memudahkan maintenance. Ikuti aturan berikut:
 - **Katalog `/products` kini PURE produk OMS** (Supabase) — dummy TIDAK lagi digabung di katalog
   maupun section "Produk Terlaris" homepage.
 - `src/lib/data/dummy-*.ts` masih dipakai sebagai: **fallback** detail produk
-  (`dummy-product-details`, bila id bukan produk OMS), fallback ringkasan checkout, dan sebagai
+  (`dummy-product-details`, bila id bukan produk OMS) dan sebagai
   peta pelengkap saat me-resolve item cookie di keranjang/checkout (produk OMS didahulukan;
   yang diarsipkan dibuang).
 
@@ -526,6 +547,9 @@ Cache Components (`use cache`/PPR) **belum aktif** → pakai caching klasik Next
   menggantikan ini: ia cache data DI DALAM fungsi, fungsinya tetap dijalankan.
   **`?fresh=1` = lolos cache** (`private, no-store`): WAJIB dipakai OMS (`/api/products/list?fresh=1`)
   dan checkout saat memuat ulang promo setelah 409 `PROMO_QUOTA_EXHAUSTED` (`freshUrl()`).
+  ⚠️ Sejak 20 Nov 2026 (SEC-066) `products/list?fresh=1` **khusus admin** (401 tanpa sesi) dan
+  memuat katalog lengkap; `products/list` tanpa `fresh` hanya produk tampil di toko dengan field
+  ringkas. `promotions/list`, `products/sales-count`, `products/check-sku` juga khusus admin.
   **Endpoint publik baru** yang isinya sama untuk semua orang → pakai `publicCacheHeaders`; yang
   bergantung sesi/cookie atau galat (4xx/5xx) → JANGAN. Cek: dua `curl -I` berturut-turut ke
   production harus MISS → HIT.
@@ -543,8 +567,8 @@ Cache Components (`use cache`/PPR) **belum aktif** → pakai caching klasik Next
   **Kalau nambah titik mutasi baru, WAJIB tambah `revalidateTag` yang sesuai** (kalau bolong → data basi).
 - **Resolusi produk hemat**: keranjang pakai `GET /api/products/by-ids?ids=` (cached), autocomplete
   hero pakai `GET /api/products/search?q=` (cached, maks 8) — BUKAN lagi tarik seluruh katalog via
-  `/api/products/list`. `/api/products/list` (full, tanpa cache) tetap dipakai OMS & sebagian storefront
-  lama (checkout/ProductCatalog/ReviewForm) — kandidat migrasi ke by-ids/paginasi saat katalog membesar.
+  `/api/products/list`. Storefront tak lagi memanggil `/api/products/list`; OMS memakai versi
+  `?fresh=1` (khusus admin, lengkap), dan versi publiknya tinggal dipakai uji e2e checkout.
 - **Storage**: upload gambar baru pakai `cacheControl: '3600'` (`mock-db/products.ts`); efek hanya untuk upload baru.
 - **Catatan**: `revalidate`/`revalidateTag`/`x-vercel-cache` hanya efektif di **production Vercel**
   (bukan `next dev`). API route handler selalu `x-vercel-cache: MISS` (tak di-CDN-cache) walau data
@@ -579,12 +603,29 @@ WAJIB ikut. Nilai yang keliru membuat seluruh aplikasi lambat tanpa satu pun gal
 
 Paket Hobby hanya boleh SATU region. Cron di berkas yang sama ikut berjalan di region ini.
 
+### Jadwal cron (`vercel.json` → `crons`)
+
+Vercel Cron memanggil `GET` dengan header `Authorization: Bearer $CRON_SECRET` dan **hanya di deployment
+produksi** (preview tak pernah menjalankannya). Jadwal ditulis dalam **UTC**. Kalau toko pindah dari
+Vercel, ketiganya wajib dibuat ulang di penjadwal pengganti (cron VPS, GitHub Actions, dll.) dengan
+header yang sama — tanpa itu stok pesanan tak dibayar tak pernah kembali dan slot jemput tak terbuat.
+
+| Path | Jadwal (UTC) | WIB | Tugas |
+|---|---|---|---|
+| `/api/cron/mengantar-pickup` | `0 23 * * 0-5` | 06.00 Senin–Sabtu | Buat slot penjemputan Mengantar hari itu, satu per alamat jemput |
+| `/api/cron/expire-orders` | `0 * * * *` | tiap jam, menit ke-00 | Tutup pesanan lewat tenggat bayar + kembalikan stok; rapikan status bayar pesanan batal; ulangi stok yang gagal kembali. Midtrans dibaca statusnya dulu |
+| `/api/cron/sync-delivered` | `0 2 * * *` | 09.00 tiap hari | Tanya kurir paket mana yang sudah sampai → isi `orders.delivered_at` (hak ulasan 14 hari) |
+
+`expire-orders` dan `sync-delivered` menerima `?dryRun=1` (laporan saja, tanpa menulis) — aman untuk
+memeriksa penjadwal baru. `mengantar-pickup` TIDAK punya dry run dan membuat slot sungguhan.
+
 ---
 
 ## Supabase (sudah terpasang)
 
 - **Client**: server `src/lib/supabase/server.ts` (`createClient` anon/SSR + `createAdminClient`
-  service_role); browser `src/lib/supabase/browser.ts`
+  service_role, `createPublicClient` anon untuk baca publik). Client browser (`browser.ts`) DIHAPUS
+  16 Nov 2026 karena tak pernah dipakai — semua akses data lewat API Route
 - **Row Level Security (RLS) wajib aktif** di semua tabel. Tabel `orders` (berisi data pribadi)
   dikunci dari publik → semua baca/tulis lewat server (`createAdminClient`)
 - **Skema** dikelola lewat **migration file** di `supabase/migrations/` (sumber kebenaran).
@@ -604,7 +645,7 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   password yang bisa dipakai**) & `20260814120000_add_admin_users_role.sql`.
 - **Verifikasi password**: `src/lib/mock-db/admins.ts` (server-only, `node:crypto` scrypt +
   `timingSafeEqual`). `authenticateAdmin(username, password)` & `getAdminById(id)` — keduanya
-  mengembalikan `AdminIdentity { id, name, role }`. `admin_users` **tak punya kolom email**; nama
+  mengembalikan `AdminIdentity { id, name, role, canRefund }`. `admin_users` **tak punya kolom email**; nama
   tampilan = `name`, fallback `username`.
 - **Daftar hitam kredensial bocor** (`KNOWN_COMPROMISED_HASHES` di `admins.ts`, temuan SEC-011):
   seed awal dulu ditulis lengkap dengan password DAN hash-nya di file yang ikut ter-commit. Rotasi
@@ -633,6 +674,14 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   - Guard tulis stok: **`requireStockEditor()`** → `401` bila tak login, **`403`** bila peran salah
     (ia sudah login; yang kurang wewenang). Dipakai `POST /api/warehouses/stock/set`.
     `canEdit` yang dikirim endpoint matrix HANYA untuk menyembunyikan tombol — UI bukan penjagaan.
+- **Izin pengembalian dana (`admin_users.boleh_refund`, 26 Nov 2026)** — TERPISAH dari peran: hanya
+  akun tim FAT yang boleh refund gateway (`/api/oms/refunds/xendit`) dan menutup baris refund
+  (`PATCH /api/oms/refunds`: Catat pengembalian / Tidak perlu dikembalikan). Guard
+  **`requireRefunder()`** → 403 `FORBIDDEN_REFUND`; halaman Pengembalian Dana memudarkan tombolnya
+  lewat `canRefund` dari `/api/oms/me`. Sengaja bukan peran baru: peran selain `admin` kena sensor
+  data pembeli. Kolom belum di-migrate → tak ada yang boleh refund (gagal-tertutup). Kolom yang
+  lahir belakangan dibaca lewat jalur cadangan `readAdminRow()` di `admins.ts` — urutannya menjaga
+  `role` tetap terbaca bila hanya `boleh_refund` yang belum ada.
 - **Token sesi**: `src/lib/oms-auth.ts` — `createSessionToken`/`verifySessionToken`
   (HMAC-SHA256 via Web Crypto, jalan di edge & node), `sanitizeOmsRedirect`,
   `OMS_SESSION_COOKIE`. Secret diambil **malas** lewat `requireServerSecret('OMS_SESSION_SECRET')`
@@ -646,6 +695,11 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   admin tak bisa mengunci dirinya sendiri.
 - **Guard** (`proxy.ts`, `matcher: '/oms/dashboard/:path*'`): `verifySessionToken` cookie →
   invalid/kedaluwarsa → `307` ke `/oms/login?redirect=<tujuan asli>`. `/oms/login` tak diproteksi.
+- **Akun nonaktif = sesi mati seketika** (SEC-064): `proxy.ts` dan `requireAdmin`/`requireAdminRole`
+  tak cukup memeriksa tanda tangan cookie — keduanya membaca `getAdminById`, yang menolak akun
+  dihapus, `is_active` bukan `true`, atau DB tak terbaca. Langkah darurat laptop hilang/karyawan
+  keluar cukup menonaktifkan akun; rotasi `OMS_SESSION_SECRET` hanya bila secret-nya yang bocor.
+  `getAdminId()` hanya memeriksa tanda tangan — jangan dipakai sebagai keputusan boleh/tidak.
 - **Logout**: tombol "Keluar" di `Sidebar` → `POST /api/oms/logout` (hapus cookie httpOnly) +
   `router.replace('/oms/login')`.
 - **Catatan**: proxy hanya menjaga **halaman** dashboard. Route handler mutasi OMS
@@ -659,7 +713,7 @@ sesi disimpan sebagai **cookie httpOnly bertanda tangan HMAC** (bukan lagi penan
   `b***@domain`, `refundNote` dibuang; wilayah alamat tetap utuh. Dipasang di `/api/orders/list`,
   `/api/oms/orders/detail`, `/api/orders/update-status`, `/api/oms/refunds` GET, `/api/oms/search`,
   `/api/notifications` (nama di pesan "pesanan bermasalah"), dan tabel pesanan terbaru dashboard.
-  Ekspor CSV staff tanpa kolom Customer & Telepon (flag `buyerPiiMasked` dari `/api/orders/list`).
+  Ekspor CSV Pesanan (semua peran) tanpa data pembeli sama sekali — satu baris per produk, lihat `lib/order-export.ts`.
   Peran selain `'admin'` SELALU tersensor; identitas tak terbaca → diperlakukan sebagai staff.
   Nama pengulas di halaman Ulasan TIDAK disensor (sudah tampil publik di toko). Aksi tulis staff
   belum dikunci selain yang memakai `requireAdminRole` — menunggu keputusan pemilik.
@@ -790,10 +844,10 @@ Detail lengkap: [docs/warehouse.md](docs/warehouse.md)
 
 ## OMS: Header, Dashboard & Halaman Produk → `docs/oms-dashboard.md`
 
-**Pendapatan WAJIB tetap dipecah per status pembayaran** (Lunas / Pending / Dibatalkan) selama Xendit
-belum terpasang — order baru selalu `PENDING` padahal stok sudah dipotong, jadi satu angka gabungan
-menyesatkan. **Ambang "stok menipis" bukan konstanta**: baca `getLowStockThreshold()` (server) atau
-`GET /api/settings/low-stock-threshold` (client). Notifikasi header dihitung real-time (tanpa tabel
+**Pendapatan WAJIB tetap dipecah per status pembayaran** (Lunas / Pending / Dibatalkan) — order baru
+`PENDING` sampai webhook gateway masuk padahal stok sudah dipotong, dan yang tak dibayar dibatalkan
+cron, jadi satu angka gabungan menyesatkan. **Ambang "stok menipis" bukan konstanta**: persen per gudang dari stok terakhir diisi — baca
+`getLowStockPercent()` / `readLowStockCells()` (server) atau `GET /api/settings/low-stock-percent` (client). Notifikasi header dihitung real-time (tanpa tabel
 `notifications`) dan memakai polling, bukan Supabase Realtime.
 Detail lengkap: [docs/oms-dashboard.md](docs/oms-dashboard.md)
 
@@ -836,7 +890,36 @@ ada di tempat aslinya; ROADMAP.md adalah indeks + penunjuknya.
 - Commit format (Conventional Commits):
   - `feat: tambah halaman keranjang dengan cookie`
   - `fix: perbaiki kalkulasi ongkir Mengantar`
-- Jangan push langsung ke branch utama — gunakan PR, squash merge
+- Jangan push langsung ke branch utama — gunakan PR, merge commit (bukan squash), supaya satu
+  perbaikan di PR gabungan masih bisa dibatalkan sendiri
+- **`master` hanya berubah lewat Pull Request yang CI-nya hijau — tanpa pengecualian, termasuk untuk
+  asisten AI.** Dilarang `git push origin master`, `git commit` lalu push di `master`, force-push ke
+  `master`, atau merge lokal ke `master` lalu push. Semua kerja di branch (`feat/…`, `fix/…`,
+  `chore/…`), lalu PR. ⚠️ GitHub TIDAK menegakkan aturan ini untuk kita: repo private di akun gratis
+  tak bisa memasang *branch protection* / *rulesets* (butuh GitHub Pro; dicek 19 Nov 2026 — itu
+  sebabnya notifikasi "Protect your branch" terus muncul). Satu-satunya pagar adalah kebiasaan ini,
+  jadi perlakukan sebagai aturan keras. Bila kelak pindah ke GitHub Pro/Team, pasang branch
+  protection untuk `master`: wajib PR + status check CI hijau.
+
+### Jalur Uji & PR — Hemat Build Vercel (keputusan pemilik 2026-11-06)
+
+**Sebelum mengerjakan perubahan apa pun, tentukan jalurnya dan sebutkan ke pemilik**: termasuk uji
+yang mana, dan perlu PR sendiri atau tidak.
+
+| Jalur | Berlaku untuk | Cara |
+|---|---|---|
+| **A. Localhost** | Tampilan, teks, data yang hanya dibaca dari DB, logika yang tercakup unit test | Commit lokal, uji di localhost + database preview. Belum perlu PR. |
+| **B. Preview PR gabungan** | Pembelian sandbox, webhook, cron, cache/ISR/CDN, booking & riwayat kurir Mengantar | Kumpulkan commit lokal sampai 3–5 commit yang tak saling bergantung, baru satu PR. |
+| **C. PR sendiri** | Perbaikan mendesak terkait uang atau keamanan | Tak menunggu digabung. |
+
+- Satu perbaikan satu commit. Perubahan jalur A yang sudah lolos localhost ikut PR gabungan berikutnya.
+- **Yang memicu build adalah push**: tiap push ke branch ber-PR = satu build preview, tiap merge ke
+  master = satu build production. Selesaikan semua koreksi di lokal dulu. Push dan PR hanya bila
+  pemilik meminta.
+- Localhost WAJIB memakai `.env.development.local` (database preview), jangan `.env.local`
+  (production). Di worktree: salin file itu dari folder utama dan jalankan `next dev --webpack`.
+  `next dev` menulis ulang `AGENTS.md` — kembalikan dengan `git checkout -- AGENTS.md`, jangan ikut di-commit.
+- Hasil uji localhost dicatat di Notion Daily Report; statusnya tetap In Progress dan baru Done setelah merge.
 
 ---
 
@@ -908,7 +991,9 @@ GA_API_SECRET                    # server-only, OPSIONAL. API secret Measurement
                                  # Dipasangkan dengan NEXT_PUBLIC_GA_ID di atas — keduanya harus ada.
 
 # Sudah dipakai sekarang (Webhook Xendit)
-XENDIT_CALLBACK_TOKEN            # server-only, WAJIB. Dibandingkan waktu-konstan dengan header
+XENDIT_CALLBACK_TOKEN            # ⚠️ TIDAK DIPAKAI LAGI sejak 20 Nov 2026: webhook Xendit dipensiunkan
+                                 # permanen dan selalu membalas 410 (SEC-057). Catatan di bawah = sejarah.
+                                 # server-only, WAJIB. Dibandingkan waktu-konstan dengan header
                                  # `x-callback-token` di POST /api/webhooks/xendit. Xendit TIDAK
                                  # menandatangani body-nya (tak ada HMAC seperti Stripe), jadi token
                                  # ini satu-satunya pembeda callback asli vs palsu. Ambil dari
@@ -964,6 +1049,15 @@ CRON_SECRET                      # server-only, WAJIB. Vercel otomatis menyisipk
                                  # tahu URL-nya bisa memicu pembuatan slot pickup baru di Mengantar.
                                  # Tanpa var ini endpoint membalas 500 (bukan 401) — salah
                                  # konfigurasi kita, bukan serangan.
+MENGANTAR_WEBHOOK_SECRET         # server-only, WAJIB bila Webhook URL diisi di akun Mengantar.
+                                 # Webhook Secret yang muncul SETELAH Webhook URL pertama kali disimpan
+                                 # (Pengaturan Akun → Integrasi → Webhook, butuh kode verifikasi email
+                                 # akun). Dipakai POST /api/webhooks/mengantar memverifikasi HMAC
+                                 # x-signature. Secret SANDBOX → scope Preview, secret akun asli →
+                                 # scope Production (tiap akun punya secret sendiri). Kosong = endpoint
+                                 # membalas 500 dan Mengantar MENJEDA webhook setelah 20 gagal — isi
+                                 # env-nya SEBELUM mengisi Webhook URL. Production: URL
+                                 # https://shop.infarm.co.id/api/webhooks/mengantar
 
 NEXT_PUBLIC_SITE_URL             # PUBLIC/client, OPSIONAL. Asal URL situs (mis.
                                  # https://infarm.id) untuk menyusun success/failure redirect
@@ -1008,20 +1102,35 @@ MIDTRANS_IS_PRODUCTION           # server-only, OPSIONAL. 'true' = host producti
                                  # ⚠️ Lingkungan TIDAK ditebak dari awalan kunci: akun Midtrans baru memakai
                                  # kunci sandbox tanpa `SB-` (`Mid-server-…`) — menebaknya membuat kunci
                                  # sandbox terkirim ke host production → 401 (terukur 2026-10-21).
+APP_ENV                          # server-only, OPSIONAL — HANYA untuk hosting di LUAR Vercel (VPS,
+                                 # Docker). 'production' | 'preview' | 'development'. Di Vercel diabaikan
+                                 # (VERCEL_ENV menang). Kosong di luar Vercel = 'development': panggilan
+                                 # tulis berbayar ke host/kunci PRODUKSI ditolak. WAJIB 'production' bila
+                                 # toko kelak di-host sendiri. Dibaca HANYA oleh src/lib/deployment-env.ts.
 MIDTRANS_ENABLED_PAYMENTS        # server-only, OPSIONAL. Kode `enabled_payments` dipisah koma. Nilai sesuai
-                                 # keputusan 2026-10-21 (QRIS, e-wallet, kartu, VA):
-                                 #   other_qris,gopay,shopeepay,credit_card,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,other_va
-                                 # (echannel = Mandiri Bill; tambah dana,ovo bila akun menyediakannya).
+                                 # keputusan 2026-11-20, + BSI & SeaBank 2026-11-23 (QRIS, e-wallet, VA —
+                                 # TANPA kartu kredit); dipasang di Preview 23 Nov:
+                                 #   other_qris,gopay,shopeepay,ovo,dana,bca_va,bni_va,bri_va,echannel,permata_va,cimb_va,bsi_va,seabank_va
+                                 # (echannel = Mandiri Bill). Di production isi HANYA metode yang sudah
+                                 # aktif di akun Midtrans production. Cek hasilnya di OMS → Pengaturan →
+                                 # Koneksi (metode di luar kesepakatan tampil merah).
                                  # KOSONG = semua metode yang aktif di akun tampil. Set di Production &
                                  # Preview lalu redeploy; tagihan lama tetap memuat daftar saat dibuat.
                                  # Dashboard Midtrans → Settings → Configuration → Payment Notification URL:
                                  #   https://shop.infarm.co.id/api/webhooks/midtrans
+                                 # Deployment PREVIEW (deploymentEnv()=preview, kunci sandbox) mengirim header
+                                 # X-Override-Notification = <preview>/api/webhooks/midtrans per transaksi
+                                 # (lib/midtrans/snap.ts previewNotificationUrl), jadi notifikasi pesanan
+                                 # preview masuk ke preview itu sendiri, bukan ke production. Preview
+                                 # dilindungi Vercel Authentication → aktifkan "Protection Bypass for
+                                 # Automation" (VERCEL_AUTOMATION_BYPASS_SECRET otomatis ikut di URL).
 ```
 
-> **Metode bayar yang dipakai (keputusan pemilik 2026-10-21, menggantikan keputusan 2026-10-20):**
-> **QRIS**; e-wallet **GoPay, ShopeePay** (+ **OVO, DANA** bila tersedia di akun Midtrans); **kartu
-> kredit**; dan **Virtual Account** (BARU — BCA, BNI, BRI, Mandiri, Permata, CIMB, bank lain). Direct
-> debit, gerai retail, dan paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
+> **Metode bayar yang dipakai (keputusan 2026-11-20, dikonfirmasi tertulis tim marketing; menggantikan
+> keputusan 2026-10-21):** **QRIS**; e-wallet **GoPay, ShopeePay, OVO, DANA**; dan **Virtual Account**
+> (BCA, BNI, BRI, Mandiri, Permata, CIMB, BSI, SeaBank — BSI & SeaBank ditambahkan 2026-11-23 sesuai
+> pengajuan aktivasi di akun Midtrans production). **Kartu kredit**, direct debit, gerai retail, dan
+> paylater TIDAK dipakai. Di Midtrans yang tampil diatur env
 > `MIDTRANS_ENABLED_PAYMENTS` (kode `enabled_payments`, lihat env di bawah); di Xendit lewat
 > `XENDIT_ALLOWED_CHANNELS`.
 > ⚠️ **VA tidak bisa direfund lewat API** (Xendit maupun Midtrans — refund Midtrans hanya kartu,
@@ -1090,8 +1199,9 @@ dan paket nyata yang akan dijemput kurir.
 ### Tiga lapis penegaknya (jangan dilemahkan tanpa diminta)
 
 1. **Penjaga lingkungan** — `mengantarWriteHost()` di `src/lib/mengantar-host.ts`. Host PRODUKSI
-   Mengantar hanya boleh ditulis dari deployment produksi (`NODE_ENV=production` dan bukan preview
-   Vercel). SETIAP titik `POST /order` / `POST /time` **wajib** lewat fungsi ini; membaca
+   Mengantar hanya boleh ditulis dari deployment produksi (`isProductionDeployment()` di
+   `src/lib/deployment-env.ts`: `NODE_ENV=production` DAN `VERCEL_ENV=production`, atau di luar
+   Vercel `APP_ENV=production`). Penjaga Xendit & Midtrans memakai fungsi yang sama. SETIAP titik `POST /order` / `POST /time` **wajib** lewat fungsi ini; membaca
    `MENGANTAR_BASE_URL` langsung untuk panggilan tulis = memutar balik penjaganya.
    **Sengaja tanpa jalan pintas** — tuas "izinkan sekali ini" selalu berakhir menyala di tempat
    yang salah. Mau menguji booking? Sandbox di lokal, atau di deployment produksi sungguhan.
@@ -1104,11 +1214,13 @@ dan paket nyata yang akan dijemput kurir.
    produksi HANYA di environment variable Vercel, tidak pernah di `.env.local`. Ini lapisan
    terkuat: tanpa kredensial produksi di lokal, tak ada cara menghabiskan uang sungguhan dari sini.
 
-**Lubang yang masih terbuka & sengaja dibiarkan:** `npm run build && npm run start` di mesin lokal
-ber-`NODE_ENV=production` tanpa `VERCEL_ENV`, jadi lapis 1 mengizinkannya menulis ke host produksi.
-Mengetatkannya sampai mewajibkan `VERCEL_ENV=production` akan membuat booking **gagal senyap** bila
-app kelak di-host sendiri (VPS) — pembeli sudah bayar tapi resi tak pernah terbit, jauh lebih buruk.
-Lubang ini ditutup oleh lapis 3, bukan oleh kode.
+**Lubang `next start` lokal sudah DITUTUP (16 Nov 2026).** Dulu `npm run build && npm run start` di
+laptop (NODE_ENV production, tanpa VERCEL_ENV) dianggap produksi dan boleh menulis ke host produksi.
+Sekarang bawaannya MENOLAK: di luar Vercel sebuah mesin hanya dianggap produksi bila operatornya
+menulis `APP_ENV=production`. Di Vercel, `VERCEL_ENV` selalu menang — `APP_ENV=production` yang ikut
+terwariskan ke preview tak mengubahnya jadi produksi. Kekhawatiran lama ("booking gagal senyap di
+VPS") tak terjadi: produksi VPS yang lupa `APP_ENV` mendapat booking `FAILED` beserta alasannya di
+OMS dan penerbitan tagihan yang menolak dengan pesan jelas. Lapis 3 tetap berlaku.
 
 ---
 
@@ -1125,6 +1237,11 @@ Lubang ini ditutup oleh lapis 3, bukan oleh kode.
   — jangan "menyederhanakannya" kembali ke HMAC(orderId) polos: itu membuat tautan berlaku selamanya
   dan satu-satunya cara mencabutnya adalah merotasi secret, yang sekaligus mematikan token seluruh
   pesanan lain. Format lama sengaja DITOLAK, bukan diterima demi kompatibilitas.
+- **`orders.nomor_invoice` (INV-…) WAJIB tetap acak — jangan diganti nomor berurutan.** Nomor itu
+  kunci pembeli membuka pesanannya di `/track`; nomor berurutan bisa ditebak (00389 → 00390) untuk
+  mengintip pesanan orang lain, dan nomornya juga sudah tercatat di Midtrans, Mengantar, dan email.
+  Kebutuhan nomor urut untuk pembukuan dipenuhi kolom TERPISAH `orders.nomor_invoice_fat`
+  (SI.WEB.YYYY.MM.NNNNN, diberi saat Lunas, tak pernah ditampilkan ke pembeli) — migration 20261129120000.
 - **Endpoint publik jangan mengembalikan nama pelanggan.** `GET /api/orders/get` dulu mengembalikan
   `customerName` utuh padahal terbuka tanpa token dan nomor invoicenya mudah ditebak — nama
   pelanggan bisa dipanen massal. Kini field itu dihapus dari respons, dan `reviews/create` mengisi
@@ -1213,8 +1330,9 @@ Lubang ini ditutup oleh lapis 3, bukan oleh kode.
   ikut dikirim dari keranjang → checkout → `orders/create`, tapi ia **hanya petunjuk**, bukan harga:
   server mencari paketnya di DB, memastikan produk & kuantitasnya cocok persis, lalu mengalokasikan
   harga dengan `allocateComboPrices` — fungsi yang SAMA dengan yang dipakai klien, sehingga
-  pembulatannya identik dan total server = total di layar. Kalau tak cocok, item jatuh ke harga
-  satuan (bukan 422 — pembeli yang mengubah kuantitas memang keluar dari paket). Terukur
+  pembulatannya identik dan total server = total di layar. Kalau tak cocok (paket nonaktif,
+  isi bukan kelipatan seragam definisinya), permintaan DITOLAK 422 `COMBO_INVALID` — dulu jatuh ke
+  harga satuan, dan sikap itu dicabut karena pembeli ditagih lebih tanpa diberi tahu. Terukur
   2026-09-07: tanpa perbaikan `jumlah_total` 43.661, dengan perbaikan 34.161 untuk keranjang yang
   sama; selisih Rp9.500 itu dulu ditagihkan ke pembeli tanpa ia tahu.
 - **Baca publik memakai `createPublicClient()` (anon, TUNDUK RLS), bukan service_role.** Sebelumnya

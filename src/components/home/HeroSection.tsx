@@ -6,37 +6,19 @@
 
 import Image from 'next/image'
 import Link from 'next/link'
-import { existsSync } from 'node:fs'
-import { join } from 'node:path'
 import HeroStats from './HeroStats'
+import { HERO_IMAGES } from '@/lib/home-images'
 
-// Basis nama file hero (art-direction). Taruh file di public/images/ dengan salah satu ekstensi
-// jpg/webp/png:
-//   Desktop/tablet (landscape 16:9)  → hero-background.(jpg|webp|png)
-//   Mobile (portrait 9:16)           → hero-background-mobile.(jpg|webp|png)
-// Bila file mobile belum ada, foto desktop dipakai juga di mobile (fallback).
-const HERO_DESKTOP_BASE = 'hero-background'
-const HERO_MOBILE_BASE = 'hero-background-mobile'
-
-// Cari file hero di public/images/ dengan basis nama tertentu; coba jpg→webp→png.
-// Kembalikan path publik yang ada, atau null. Server-only (Server Component) → aman pakai fs.
-function resolveHeroImage(base: string): string | null {
-  for (const ext of ['jpg', 'webp', 'png'] as const) {
-    const rel = `/images/${base}.${ext}`
-    if (existsSync(join(process.cwd(), 'public', rel))) return rel
-  }
-  return null
-}
+// Foto hero (desktop & mobile) diambil dari daftar tetap HERO_IMAGES di lib/home-images.ts.
 
 // Menampilkan bagian hero teratas homepage: background, kolom pencarian, judul marketing,
 // dan tiga trust badge. Menyesuaikan diri dari mobile hingga layar lebar.
 // Catatan: saran pencarian kini diambil client-side on-type via /api/products/search
 // (dulu seluruh katalog dikirim sebagai prop → payload beranda berat). Hero tak perlu fetch produk lagi.
 export default function HeroSection() {
-  // Resolusi path tiap gambar hero (jpg/webp/png). Tak ada satupun → fallback ke gradient.
-  // Mobile absen → foto desktop dipakai di semua ukuran.
-  const desktopImage = resolveHeroImage(HERO_DESKTOP_BASE)
-  const mobileImage = resolveHeroImage(HERO_MOBILE_BASE)
+  // Tak ada foto → fallback ke gradient. Mobile absen → foto desktop dipakai di semua ukuran.
+  const desktopImage = HERO_IMAGES.desktop
+  const mobileImage = HERO_IMAGES.mobile
 
   return (
     <section className="relative isolate flex min-h-[80vh] flex-col overflow-hidden">

@@ -9,8 +9,9 @@
 // di-bookmark/di-share; resolusinya (termasuk granularity chart) ada di
 // src/lib/dashboard-period.ts, perhitungan pendapatannya di src/lib/dashboard-revenue.ts.
 //
-// CATATAN PENTING soal makna angka: selama Xendit belum terpasang, checkout menyimpan pesanan
-// sebagai "Menunggu" pembayaran dan LANGSUNG memotong stok. Karena itu memajang satu angka
+// CATATAN PENTING soal makna angka: checkout menyimpan pesanan sebagai "Menunggu" pembayaran dan
+// LANGSUNG memotong stok; status baru menjadi Lunas saat webhook payment gateway masuk, dan yang
+// tak dibayar sampai tenggat dibatalkan cron expire-orders. Karena itu memajang satu angka
 // "Total Pendapatan" gabungan menyesatkan — halaman ini WAJIB memisahkan uang yang sudah pasti
 // masuk (Lunas) dari yang masih berpotensi batal (Pending). Jangan digabung lagi.
 
@@ -153,8 +154,8 @@ export default async function DashboardPage({
   // konteks lebih lengkap di halaman Produk & Ulasan) — jangan dihidupkan lagi di sini.
   //
   // CATATAN PENTING: Lunas & Pending TIDAK lagi punya kartu sendiri (keputusan pemilik toko
-  // 2026-08-13). Konsekuensinya kartu "Total Pendapatan" menampilkan uang yang SEBAGIAN BESAR
-  // belum diterima selama Xendit belum terpasang. Pemecahannya kini hanya hidup di chart Tren
+  // 2026-08-13). Konsekuensinya kartu "Total Pendapatan" ikut memuat uang Pending yang belum
+  // tentu diterima. Pemecahannya kini hanya hidup di chart Tren
   // Pendapatan + tampilan Tabel di bawah — JANGAN hapus keduanya, itu satu-satunya tempat admin
   // masih bisa melihat berapa yang benar-benar sudah lunas.
   const SUMMARY_STATS: Stat[] = [
@@ -261,10 +262,11 @@ export default async function DashboardPage({
             <div className="mt-3 flex items-start gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-2.5 text-xs leading-relaxed text-gray-600">
               <Info className="mt-0.5 h-3.5 w-3.5 flex-none text-gray-400" />
               <p>
-                Payment gateway (Xendit) belum terpasang, jadi setiap pesanan baru masuk dengan
-                status pembayaran <span className="font-semibold">Menunggu</span> sampai admin
-                menandainya Lunas di halaman Pesanan. Itu sebabnya Pendapatan Pending biasanya jauh
-                lebih besar daripada Pendapatan Lunas — bukan berarti pembeli gagal bayar.
+                Pendapatan Pending = pesanan yang tagihannya belum dibayar pembeli. Statusnya
+                berubah menjadi <span className="font-semibold">Lunas</span> otomatis begitu
+                payment gateway mengonfirmasi pembayaran; yang tak dibayar sampai tenggat
+                dibatalkan otomatis dan stoknya dikembalikan. Karena itu angka Pending belum
+                tentu menjadi uang masuk.
               </p>
             </div>
           )}
@@ -346,7 +348,7 @@ export default async function DashboardPage({
               <table className="w-full text-left text-sm">
                 <thead className="text-xs font-semibold uppercase tracking-wide text-gray-400">
                   <tr>
-                    <th className="px-6 py-3">No. Invoice</th>
+                    <th className="px-6 py-3">No. Pesanan</th>
                     <th className="px-6 py-3">Pelanggan</th>
                     <th className="px-6 py-3">Total</th>
                     <th className="px-6 py-3">Pembayaran</th>

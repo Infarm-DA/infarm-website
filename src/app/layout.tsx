@@ -8,6 +8,7 @@ import MetaPixelGate from "@/components/analytics/MetaPixelGate";
 import SpeedInsightsGate from "@/components/analytics/SpeedInsightsGate";
 import { buildReferrerOverrideScript } from "@/lib/ga-referrer-override";
 import { isValidMetaPixelId } from "@/lib/meta-pixel";
+import { GOOGLE_SITE_VERIFICATION, siteUrl } from "@/lib/seo";
 import "./globals.css";
 
 // Font identitas merek: dipakai untuk judul & tombol utama (class `font-heading`), BUKAN teks isi —
@@ -32,10 +33,14 @@ const geistMono = Geist_Mono({
 });
 
 // Metadata default situs (di-override per route group bila perlu, mis. (store)/layout.tsx)
+// metadataBase = asal URL absolut untuk canonical & Open Graph (lib/seo.ts). verification =
+// tag Google Search Console, hanya dipasang bila kodenya sudah diisi.
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl()),
   title: "infarm.id — Berkebun Jadi Mudah, Pasti Panen",
   description:
     "Belanja benih, pupuk, media tanam, dan peralatan berkebun original di infarm.id.",
+  ...(GOOGLE_SITE_VERIFICATION ? { verification: { google: GOOGLE_SITE_VERIFICATION } } : {}),
 };
 
 // Root layout: membungkus seluruh halaman dengan struktur HTML, font, dan tema dasar

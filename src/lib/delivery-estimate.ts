@@ -6,6 +6,8 @@
 // Kalau suatu hari berubah ("2 - 4 Hari", "2~4 days", …), cukup berkas ini yang diperbaiki —
 // kolom orders.estimasi_kirim menyimpan teks mentahnya, jadi tak butuh migration.
 
+import type { Order } from '@/types/order'
+
 export type EstimateDays = { min: number; max: number }
 
 // Perkiraan lama sebelum estimasi Mengantar disimpan (sampai 24 Sep 2026). Dipakai untuk pesanan
@@ -50,4 +52,26 @@ export function formatArrivalRange(
   const from = fmt.format(new Date(base.getTime() + min * MS_PER_DAY))
   const to = fmt.format(new Date(base.getTime() + max * MS_PER_DAY))
   return from === to ? from : `${from} – ${to}`
+}
+
+// Estimasi tiba sebuah pesanan — SATU rumus untuk halaman sukses dan halaman lacak, supaya pembeli
+// tak melihat dua janji berbeda untuk paket yang sama.
+//
+// Sampai 24 Sep 2026 ini dikarang: tanggal pesanan +2 s/d +4 hari untuk SEMUA tujuan. Sekarang
+// lamanya diambil dari estimasi Mengantar yang tersimpan di pesanan (orders.estimasi_kirim) —
+// janji yang sama dengan yang pembeli lihat di baris kurir saat checkout.
+//
+// Dihitung sejak kurir DIJADWALKAN mengambil paket (orders.pickup_date, pukul 17.00 WIB — jam slot
+// penjemputan), bukan sejak resi terbit: pesanan Sabtu sore, Minggu, atau saat libur Lebaran
+// baru bergerak pada hari kerja berikutnya, dan menghitung dari waktu booking menjanjikan tanggal
+// tiba yang mustahil. Pesanan tanpa jadwal tercatat (dibooking sebelum kolomnya ada) jatuh ke
+// waktu resi terbit, lalu ke tanggal pesanan. Pesanan lama tanpa estimasi → perkiraan 2–4 hari.
+export function estimateArrivalForOrder(
+  order: Pick<Order, 'date' | 'shipmentBookedAt' | 'deliveryEstimate' | 'pickupDate'>,
+): string {
+  // 17.00 WIB = 10.00 UTC pada tanggal yang sama.
+  const start = order.pickupDate
+    ? `${order.pickupDate}T10:00:00.000Z`
+    : (order.shipmentBookedAt ?? order.date)
+  return formatArrivalRange(start, parseEstimateDays(order.deliveryEstimate))
 }

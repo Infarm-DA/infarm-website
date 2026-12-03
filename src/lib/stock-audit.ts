@@ -9,11 +9,15 @@
 // Semua fungsi BEST EFFORT — kegagalan mencatat tidak pernah dilempar ke pemanggil (lihat
 // catatan di mock-db/stock-mutations.ts). Stok tetap benar; hanya riwayatnya yang bolong.
 
+import 'server-only'
 import { getProductById } from '@/lib/mock-db/products'
 import { getVariantsByIds } from '@/lib/mock-db/variants'
 import { getDefaultWarehouseRow, getWarehouseById, readStockRows } from '@/lib/mock-db/warehouses'
 import { logStockMutations, type StockMutationInput } from '@/lib/mock-db/stock-mutations'
 import { getAdminIdentity } from '@/lib/oms-guard'
+import { orderItemsToStockItems, type PaketItem } from '@/lib/paket'
+import { mergeRequirements } from '@/lib/warehouse'
+import { subtractStockItems, type StockRestoreItem } from '@/lib/stock-restore'
 import type { StockMutationReason } from '@/types/stock-mutation'
 
 // === Identitas pelaku ===
@@ -89,8 +93,14 @@ export async function recordAdminStockChanges(
 
 // === Perubahan dari pesanan (pembeli) ===
 
-// Item pesanan yang menggerakkan stok.
-export type OrderStockItem = { productId: string; variantId?: string; quantity: number }
+// Item pesanan yang menggerakkan stok. `komponenPaket` = potret isi produk paket
+// (OrderItem.komponenPaket); terisi → yang dicatat stok tiap komponennya.
+export type OrderStockItem = {
+  productId: string
+  variantId?: string
+  quantity: number
+  komponenPaket?: PaketItem[]
+}
 
 // Mencatat pergerakan stok akibat pesanan.
 //
@@ -106,8 +116,18 @@ export async function recordOrderStockChanges(input: {
   orderInvoice?: string
   orderId?: string
   direction: 'out' | 'in'
+  // Sel stok yang GAGAL ditulis (audit U4) — dikurangkan dulu supaya riwayat tak mencatat stok
+  // kembali yang sebenarnya tak pernah kembali. Dicatat nanti, saat percobaan ulangnya berhasil.
+  exclude?: StockRestoreItem[]
 }): Promise<void> {
-  const items = input.items.filter((i) => i.productId && i.quantity > 0)
+  // Baris paket diganti komponennya (stok paket tak tersimpan di mana pun), lalu baris yang menunjuk
+  // stok sama dijumlahkan — satu sel stok = satu baris riwayat.
+  const items = subtractStockItems(
+    mergeRequirements(
+      orderItemsToStockItems(input.items.filter((i) => i.productId && i.quantity > 0)),
+    ),
+    input.exclude ?? [],
+  )
   if (items.length === 0) return
 
   // Gudang pemenuh; kosong → gudang default (pesanan lama / RPC versi lama memakai default).

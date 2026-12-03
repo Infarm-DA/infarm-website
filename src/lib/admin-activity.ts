@@ -33,6 +33,8 @@ export type AdminActivityAction =
   | 'order.status_update'
   | 'order.backfill_mengantar_ids'
   | 'shipment.cancel'
+  | 'shipment.rebook'
+  | 'shipment.manual'
   | 'refund.create'
   | 'refund.xendit'
   | 'refund.midtrans'
@@ -41,6 +43,8 @@ export type AdminActivityAction =
   | 'product.update'
   | 'product.delete'
   | 'product.bulk'
+  // Ditulis skrip scripts/impor-harga.ts langsung ke tabel (pelaku 'Skrip impor-harga'), bukan lewat fungsi ini.
+  | 'product.price_import'
   | 'variant.create'
   | 'variant.update'
   | 'variant.delete'
@@ -66,6 +70,7 @@ export type AdminActivityAction =
   | 'warehouse.set_default'
   | 'stock.update'
   | 'stock.import'
+  | 'stock.restore_retry'
   // Pengaturan
   | 'setting.update'
 

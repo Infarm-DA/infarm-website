@@ -3,20 +3,38 @@
 // useSearchParams (di ProductCatalog) wajib dibungkus <Suspense> agar build Next.js tidak error.
 
 import { Suspense } from 'react'
+import { preload } from 'react-dom'
 import ProductCatalog from '@/components/product/ProductCatalog'
+import { getCachedProducts } from '@/lib/mock-db/cached-reads'
+import { catalogPriorityImages, toCatalogItems } from '@/lib/catalog-items'
+import type { Metadata } from 'next'
 
-// Revalidasi shell halaman tiap 60 detik (ISR). Catatan: daftar produk di-fetch sisi-klien
-// via /api/products/list (force-dynamic), jadi isi katalog selalu segar; revalidate ini hanya
-// untuk shell statis halaman agar konsisten dengan halaman listing lain.
-export const revalidate = 60
+// Canonical katalog: varian ?category=/?sort= dianggap halaman yang sama oleh Google.
+export const metadata: Metadata = {
+  title: 'Katalog Produk — infarm.id',
+  alternates: { canonical: '/products' },
+}
 
-export default function ProductsPage() {
+// Revalidasi halaman cadangan tiap 1 jam (ISR), sama dengan cache data produk (STOREFRONT_REVALIDATE). Daftar produk kini ikut
+// dikirim bersama halaman (lihat src/lib/catalog-items.ts); setiap perubahan produk/stok tetap
+// langsung tampil karena jalur ubah produk memanggil revalidatePath('/products') +
+// revalidateTag('products').
+export const revalidate = 3600
+
+export default async function ProductsPage() {
+  const items = toCatalogItems(await getCachedProducts())
+
+  // Foto kartu teratas diunduh bersamaan dengan JavaScript, bukan menunggu kartu dirender.
+  for (const href of catalogPriorityImages(items)) {
+    preload(href, { as: 'image', fetchPriority: 'high' })
+  }
+
   return (
     // pt-14: ruang untuk AppBar fixed (h-14) yang dirender di layout (store)
     <main className="flex flex-1 flex-col bg-brand-surface pt-14">
       {/* ProductCatalog membaca ?category (useSearchParams) → wajib dalam Suspense */}
       <Suspense fallback={<CatalogFallback />}>
-        <ProductCatalog />
+        <ProductCatalog initialProducts={items} />
       </Suspense>
     </main>
   )

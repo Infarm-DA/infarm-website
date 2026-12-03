@@ -11,6 +11,7 @@
 // (Promise.allSettled + timeout per panggilan) → gabungkan seluruh kurir → urutkan termurah.
 // Buyer memilih kurir seperti biasa; gudang mana yang memenuhi tidak perlu ia ketahui.
 
+import 'server-only'
 import {
   isOfferableCourier,
   mapCourierEstimates,
@@ -19,6 +20,7 @@ import {
 } from '@/lib/mengantar-estimate'
 import { mengantarEstimateUrl } from '@/lib/mengantar-host'
 import { readStockRows, readWarehouses } from '@/lib/mock-db/warehouses'
+import { expandRequirementsWithPaket } from '@/lib/mock-db/paket'
 import {
   getDefaultWarehouse,
   getQuoteOriginId,
@@ -40,7 +42,13 @@ import type { Warehouse } from '@/types/warehouse'
 // dicocokkan → pesanan ditolak "ongkos kirim sedang tidak bisa dipastikan". Kasus terburuk kini
 // 2 × 8 detik; route pemanggil (orders/create, shipping/options) memasang maxDuration 30 detik
 // agar fungsi Vercel tak dimatikan di tengah jalan (batas bawaan paket Hobby 10 detik).
-const ESTIMATE_TIMEOUT_MS = 8000
+//
+// Dinaikkan ke 25 detik pada 1 Des 2026: app.mengantar.com menjawab cek ongkir tepat ±20,2 detik
+// berulang kali (diukur dari Indonesia; sesekali 1 detik, sesekali tak menjawab 40 detik), sehingga
+// batas 8 detik membuat SETIAP checkout berakhir "Gagal memuat ongkos kirim". Kasus terburuk kini
+// 2 × 25 detik → route pemanggil memasang maxDuration 60 (paket Pro). Hasil sukses disimpan 10 menit
+// (OPTIONS_TTL_MS), jadi pembuatan pesanan sesudahnya tak menunggu lagi.
+const ESTIMATE_TIMEOUT_MS = 25000
 const ESTIMATE_ATTEMPTS = 2
 
 // Umur simpan hasil perbandingan. Dipakai saat pembuatan order untuk fallback gudang tanpa
@@ -163,7 +171,8 @@ export async function getEligibleWarehouses(
   const warehouses = await readWarehouses(true)
   if (warehouses.length === 0) return []
 
-  const needed = mergeItems(items)
+  // Produk paket dinilai dari stok KOMPONENNYA — itulah yang dipotong RPC checkout.
+  const needed = mergeItems(await expandRequirementsWithPaket(items))
   if (needed.length === 0) return warehouses
 
   const rows = await readStockRows({

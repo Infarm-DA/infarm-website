@@ -15,7 +15,7 @@
 // Dulu alur ini halaman tersendiri (/cancel-order); dipindah saat Pesanan Saya dilebur (2026-10-09).
 
 import { useState } from 'react'
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { AlertTriangle, Ban, CheckCircle2, X } from 'lucide-react'
 import BottomSheet from '@/components/checkout/BottomSheet'
 import HoneypotField from '@/components/pesanan-saya/HoneypotField'
@@ -160,7 +160,7 @@ function CancelOrderBody({
             {order.items.map((it) => (
               <div key={it.productId} className="flex items-center gap-3">
                 <div className="relative h-10 w-10 flex-none overflow-hidden rounded-lg border border-zinc-100 bg-white">
-                  <Image src={it.imageUrl || PLACEHOLDER} alt={it.name} fill unoptimized sizes="40px" className="object-cover" />
+                  <ThumbImage src={it.imageUrl || PLACEHOLDER} alt={it.name} fill unoptimized sizes="40px" className="object-cover" />
                 </div>
                 <div className="min-w-0">
                   <p className="line-clamp-1 text-sm font-semibold text-zinc-900">{it.name}</p>

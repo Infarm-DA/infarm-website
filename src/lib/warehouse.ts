@@ -18,7 +18,7 @@
 
 import type { StockTarget, Warehouse, WarehouseMode } from '@/types/warehouse'
 import {
-  adjustWarehouseStock,
+  adjustWarehouseStockResult,
   getDefaultWarehouseRow,
   getWarehouseById,
   readStockRows,
@@ -26,6 +26,7 @@ import {
   setWarehouseStock,
 } from '@/lib/mock-db/warehouses'
 import { getSetting, setSetting, WAREHOUSE_MODE_KEY } from '@/lib/mock-db/settings'
+import { expandRequirementsWithPaket } from '@/lib/mock-db/paket'
 
 // === Mode ===
 
@@ -81,7 +82,8 @@ export async function resolveWarehouseForOrder(
   const [warehouses, fallback] = await Promise.all([readWarehouses(true), getDefaultWarehouse()])
   if (warehouses.length === 0) return fallback
 
-  const needed = mergeRequirements(orderItems)
+  // Baris produk paket diganti komponennya: stok yang dipotong RPC adalah stok komponen.
+  const needed = mergeRequirements(await expandRequirementsWithPaket(orderItems))
   if (needed.length === 0) return fallback
 
   // Satu query untuk semua produk yang dibutuhkan (hindari N+1 per gudang).
@@ -402,20 +404,28 @@ export async function writeStockPerWarehouse(
 
 // Mengembalikan stok ke gudang saat pesanan dibatalkan (delta positif).
 // `warehouseId` = gudang pesanan tsb (orders.warehouse_id); kosong → gudang default.
+//
+// Mengembalikan sel yang GAGAL ditulis — bukan hanya mencatatnya di log (audit U4). Saat fungsi
+// ini berjalan status pesanan sudah Dibatalkan, jadi pembatalannya tak bisa diulang; tanpa daftar
+// ini stok yang gagal kembali hilang permanen tanpa satu pun tanda di OMS. Sel yang memang tak
+// ada (NO_ROW) bukan kegagalan dan tak ikut dikembalikan.
 export async function returnStockToWarehouse(
   items: StockRequirement[],
   warehouseId?: string,
-): Promise<void> {
+): Promise<StockRequirement[]> {
   const targetId = warehouseId ?? (await getDefaultWarehouse())?.id
-  if (!targetId) return
+  if (!targetId) return []
+  const failed: StockRequirement[] = []
   for (const item of mergeRequirements(items)) {
-    await adjustWarehouseStock({
+    const result = await adjustWarehouseStockResult({
       productId: item.productId,
       variantId: item.variantId,
       warehouseId: targetId,
       delta: item.quantity,
     })
+    if (result === 'ERROR') failed.push(item)
   }
+  return failed
 }
 
 // Catatan: fungsi jarak Haversine SUDAH DIHAPUS. Pemilihan gudang memakai perbandingan ongkir

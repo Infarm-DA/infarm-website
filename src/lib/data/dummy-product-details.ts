@@ -10,7 +10,7 @@ const PLACEHOLDER_IMAGE = '/images/product-placeholder.png'
 
 // === Galeri Foto ===
 
-// Membuat array foto produk tiruan (maks 9). Sementara memakai placeholder yang sama.
+// Membuat array foto produk tiruan (maks 12). Sementara memakai placeholder yang sama.
 // TODO: ganti dengan daftar foto asli dari Supabase Storage.
 function buildGallery(count = 5): string[] {
   const total = Math.min(Math.max(count, 1), 9)
@@ -103,28 +103,6 @@ export type BundleSuggestion = {
   savings: number // total rupiah yang dihemat dibanding beli terpisah
 }
 
-// Menyusun rekomendasi kombo untuk sebuah produk: pasangkan dengan produk lain,
-// lalu beri diskon kombo tambahan ~10% dari total harga promo keduanya.
-export function getBundleSuggestion(product: Product): BundleSuggestion | null {
-  const partner = dummyProducts.find((p) => p.id !== product.id)
-  if (!partner) return null
-
-  const comboBase = product.promoPrice + partner.promoPrice
-  const bundlePrice = Math.round((comboBase * 0.9) / 1000) * 1000 // diskon kombo 10%, dibulatkan ribuan
-  const originalCombo = product.originalPrice + partner.originalPrice
-
-  return {
-    primary: product,
-    partner,
-    bundlePrice,
-    savings: originalCombo - bundlePrice,
-  }
-}
 
 // === Produk "Baru Dilihat" ===
 
-// Mengembalikan 2–3 produk tiruan sebagai simulasi riwayat "baru dilihat" (kecuali produk saat ini).
-// TODO: ganti dengan riwayat asli dari cookie/localStorage setelah fitur tracking dibuat.
-export function getRecentlyViewed(currentId: string, limit = 3): Product[] {
-  return dummyProducts.filter((p) => p.id !== currentId).slice(0, limit)
-}

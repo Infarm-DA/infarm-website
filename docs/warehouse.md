@@ -40,7 +40,11 @@ sistem tetap jalan tanpanya, hanya jatuh ke gudang default):
   - `orders.warehouse_id` (nullable) — gudang pemenuh; NULL untuk pesanan sebelum migration.
   - RLS aktif TANPA policy publik di kedua tabel (origin_id & stok per gudang = data operasional).
 - **Kolom stok lama TETAP ADA & tidak boleh dihapus**: `products.stock` dan `product_variants.stok`.
-  Statusnya kini **fallback**, bukan sumber kebenaran. Semua jalur baca/tulis punya penanganan bila
+  Statusnya kini **turunan/fallback**, bukan sumber kebenaran — ditandai lewat komentar kolom di
+  database (migration `20261116120000_kolom_stok_lama_turunan`, fase 3a audit DB) dan dijaga
+  `tests/unit/stock-read-guard.test.ts`: di luar `mock-db/products.ts`/`variants.ts`, tak ada select
+  yang boleh memilih `stock`/`stok`/`*` dari tabel produk, dan tabel `product_stock_per_warehouse`
+  hanya disentuh modul terdaftar. Semua jalur baca/tulis punya penanganan bila
   tabel gudang belum di-apply (kode `PGRST205`/`PGRST204`/`42P01`/`42703` → anggap belum ada).
 - **SATU pintu akses: `src/lib/warehouse.ts`** (server-only). Komponen/route **JANGAN** membaca
   setting mode, `*MENGANTAR_ORIGIN_ID`, atau kolom stok mentah sendiri:
@@ -186,11 +190,18 @@ adalah prefiks dua href lainnya, jadi `startsWith` akan menyalakan ketiganya sek
   (nilai lama dari server) supaya UI bisa menawarkan undo tanpa menebak.
 - **Impor CSV (sejak 19 Okt 2026, permintaan tim gudang)** — tombol "Unduh template" &
   "Unggah CSV" di baris kontrol (komponen `StockCsvImport`).
-  - `GET /api/warehouses/stock/template` (`requireAdmin`): CSV `;` + BOM **kosong** — header
-    `sku;gudang;stok_akhir;jumlah_masuk` (tanpa nama produk — tim gudang bekerja dengan SKU) + satu baris contoh ber-SKU `CONTOH-…`
-    yang selalu dilewati saat impor. Kolom opsional `stok_sekarang` tetap dibaca bila ada.
-  - `POST /api/warehouses/stock/import` (`requireStockEditor`): `{ csv, dryRun }`. Per baris isi
-    SALAH SATU `stok_akhir` (setel) atau `jumlah_masuk` (tambah, lewat `adjustWarehouseStock` atomik).
+  - `GET /api/warehouses/stock/template` (`requireAdmin`): CSV `;` + BOM **terisi** (sejak 25 Okt
+    2026; sebelumnya kosong) — header `sku;nama_produk;varian;gudang;stok_sekarang;jumlah_masuk`,
+    satu baris per produk/varian × gudang aktif (produk arsip ikut, diawali `[arsip]`; produk pensiun ber-SKU `DUMMY-…` dilewati — 26 Okt 2026), dengan stok
+    database saat diunduh di `stok_sekarang`; `jumlah_masuk` kosong. Tim cukup mengisi `jumlah_masuk`.
+    Stok database sengaja di kolom bacaan, bukan angka yang menimpa: pesanan yang masuk di antara
+    unduh dan unggah tidak boleh terhapus. `nama_produk` & `varian` diabaikan saat impor.
+    **Sejak 26 Okt 2026 kolom `stok_akhir` tidak ada di template** (membingungkan tim sales yang
+    hanya mencatat barang masuk); koreksi stok satuan dilakukan langsung di tabel Kelola Stok.
+  - `POST /api/warehouses/stock/import` (`requireStockEditor`): `{ csv, dryRun }`. Wajib kolom
+    `sku`, `gudang`, dan minimal satu dari `jumlah_masuk` (tambah, lewat `adjustWarehouseStock`
+    atomik) atau `stok_akhir` (setel — boleh ditambahkan sendiri untuk stock opname massal; bila
+    ada, `stok_sekarang` dipakai untuk peringatan stok berubah). Per baris isi SALAH SATU.
   - Rencana disusun ulang dari stok TERKINI pada pratinjau maupun simpan (`planStockImport`,
     `src/lib/stock-csv.ts`). Satu galat saja → simpan ditolak `422`, tak ada impor setengah jalan.
   - Setiap sel tercatat di `stock_mutations` (`manual_update`); ringkasannya di `admin_activity_log`
@@ -268,7 +279,11 @@ dan barisnya tak bisa ditutup selama diedit.
   terbaca setelah barisnya hilang (pola sama `order_items` & `product_combo_items`).
 - **Empat `reason`** (dijaga CHECK constraint — menambah nilai baru WAJIB ubah constraint juga):
   `manual_update` (matrix Kelola Stok) · `product_form` · `order` (pesanan masuk) ·
-  `order_cancelled` (pembatalan, ketiga jalurnya: token, by-phone, dan update-status OMS).
+  `order_cancelled` (pembatalan, keempat jalurnya: token, by-phone, update-status OMS, dan
+  kedaluwarsa — semuanya lewat SATU pintu `returnCancelledOrderStock` di `src/lib/order-stock-return.ts`).
+- **Produk yang muncul di dua baris pesanan** (paket + satuan) dijumlahkan dulu: satu sel stok = satu
+  baris riwayat (100→98, bukan 99→97 dan 98→97 seperti INV-20260924-7Z7GZ5VQ). Dijaga
+  `tests/unit/stock-audit-produk-dobel.test.ts`.
 - **Dicatat dari APLIKASI, bukan trigger DB** — lebih mudah di-debug solo dev, dan hanya lapisan app
   yang tahu admin mana yang login. Titik masuk tunggal: `src/lib/stock-audit.ts`
   (`recordAdminStockChanges`, `recordOrderStockChanges`).
@@ -279,4 +294,26 @@ dan barisnya tak bisa ditutup selama diedit.
 - **Pencatatan BEST EFFORT**: gagal menulis riwayat tak pernah menggagalkan perubahan stok atau
   pembuatan pesanan (error ditelan + `console.error`). Tabel belum di-migrate → kode `PGRST205`
   dianggap "belum ada" dan halaman riwayat tampil kosong.
+
+### Stok yang gagal kembali saat pesanan batal (audit U4, SRS GDG-10)
+
+Status Dibatalkan ditulis LEBIH DULU, stok dikembalikan sesudahnya (kebalikannya bisa oversell).
+Akibatnya, penulisan stok yang gagal di tengah jalan tak bisa diulang dengan membatalkan lagi.
+Sejak 11 Nov 2026 kegagalan itu tidak lagi hanya masuk log:
+
+- `adjustWarehouseStockResult` (`mock-db/warehouses.ts`) membedakan **NO_ROW** (sel memang tak ada —
+  bukan kegagalan) dari **ERROR** (database gagal menulis). `returnStockToWarehouse` dan
+  `restoreStock` mengembalikan daftar sel ERROR.
+- `returnCancelledOrderStock` menyimpan sisanya ke **`orders.stock_restore_pending`** (jsonb, migration
+  `20261111120000`), dan sel yang gagal **tidak** dicatat sebagai `order_cancelled` di riwayat.
+- Daftar masalah OMS menampilkannya sebagai **"Stok pesanan batal gagal kembali"**
+  (`?masalah=stok_gagal_kembali`); baris pesanannya punya tombol **"Coba kembalikan stok"**
+  (`POST /api/oms/stock-restore/retry`, khusus peran admin).
+- Cron `expire-orders` (fase 3) mencoba ulang semuanya tiap pagi. Berhasil → kolom dikosongkan dan
+  alarm hilang sendiri; riwayatnya baru dicatat saat itu.
+- Percobaan ulang **diklaim bersyarat** pada `stock_restore_pending->>at`: cron dan admin yang menekan
+  tombol bersamaan tak bisa sama-sama mengembalikan stok. Klaim yang lebih tua dari 10 menit dianggap
+  milik pemicu yang mati dan boleh diambil alih.
+- Migration belum dijalankan → semuanya diam (tanda tak tersimpan, hanya log seperti dulu); daftar
+  masalah memakai penyaring lama sehingga lonceng tetap jalan.
 

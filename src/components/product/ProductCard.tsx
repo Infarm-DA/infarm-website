@@ -4,13 +4,20 @@
 // CATATAN: kategori sengaja TIDAK ditampilkan (hanya filter internal).
 // rating/terjual OPSIONAL (tipe CatalogCardProduct) → bila data tak ada, baris itu disembunyikan.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { type CatalogCardProduct, isProductOnSale } from '@/types/product'
 import { formatRupiah, formatSold } from '@/lib/format'
 
 // Menampilkan satu kartu produk yang menautkan ke halaman detail produk.
-export default function ProductCard({ product }: { product: CatalogCardProduct }) {
+// priority: kartu teratas (terlihat tanpa scroll) — fotonya dimuat langsung, prioritas tinggi.
+export default function ProductCard({
+  product,
+  priority = false,
+}: {
+  product: CatalogCardProduct
+  priority?: boolean
+}) {
   const { id, name, originalPrice, promoPrice, imageUrl, badge, rating, reviewCount, soldCount } =
     product
   const onSale = isProductOnSale(product)
@@ -25,11 +32,13 @@ export default function ProductCard({ product }: { product: CatalogCardProduct }
       {/* Foto produk dengan rasio 1:1 */}
       <div className="relative aspect-square w-full bg-zinc-50">
         {/* unoptimized dipakai karena imageUrl masih placeholder; hapus saat memakai foto produk asli */}
-        <Image
+        <ThumbImage
           src={imageUrl}
           alt={name}
           fill
           unoptimized
+          loading={priority ? 'eager' : 'lazy'}
+          fetchPriority={priority ? 'high' : 'auto'}
           sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
           className="object-cover transition group-hover:scale-[1.02]"
         />

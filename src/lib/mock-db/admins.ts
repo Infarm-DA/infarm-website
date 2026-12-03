@@ -5,6 +5,7 @@
 // Password disimpan sebagai hash scrypt berformat "saltHex:hashHex" (tanpa dependency eksternal).
 // Login memverifikasi via verifyPassword; seed admin awal lewat SQL (lihat supabase/migrations).
 
+import 'server-only'
 import { createHash, scryptSync, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createAdminClient } from '@/lib/supabase/server'
 
@@ -45,6 +46,7 @@ type AdminRow = {
   name: string | null
   is_active: boolean
   role?: string | null
+  boleh_refund?: boolean | null
 }
 
 // Peran akun OMS (kolom admin_users.role, migration 20260814120000).
@@ -52,12 +54,62 @@ type AdminRow = {
 export type AdminRole = 'admin' | 'staff'
 
 // Identitas admin yang dipakai guard & pencatatan riwayat.
-export type AdminIdentity = { id: string; name: string; role: AdminRole }
+// canRefund = izin pengembalian dana (kolom admin_users.boleh_refund), TERPISAH dari peran.
+// Keputusan pemilik 26 Nov 2026: hanya akun tim FAT yang boleh "Kembalikan lewat Midtrans" dan
+// "Catat pengembalian", walau admin lain juga berperan 'admin'.
+export type AdminIdentity = { id: string; name: string; role: AdminRole; canRefund: boolean }
 
 // Menormalkan nilai kolom role. Nilai tak dikenal / kolom belum di-migrate → 'admin', supaya
 // menambahkan fitur role TIDAK pernah mengunci admin yang sudah ada dari pekerjaannya.
 function toRole(value: string | null | undefined): AdminRole {
   return value?.trim().toLowerCase() === 'staff' ? 'staff' : 'admin'
+}
+
+// === Baca baris admin_users dengan jalur cadangan kolom ===
+//
+// Kolom yang lahir belakangan (role 14 Agu, boleh_refund 26 Nov 2026) bisa belum di-migrate di
+// sebuah database. 42703 (kolom tak ada) → coba set berikutnya. Urutannya PENTING: kalau hanya
+// boleh_refund yang belum ada, set kedua masih membaca role — melompat langsung ke set tanpa role
+// akan memperlakukan akun 'staff' sebagai 'admin'. boleh_refund yang tak terbaca = TIDAK boleh
+// refund (gagal-tertutup, karena izin ini memindahkan uang).
+const ADMIN_COLUMN_SETS = [
+  'id, username, name, is_active, role, boleh_refund',
+  'id, username, name, is_active, role',
+  'id, username, name, is_active',
+] as const
+
+type AdminLookup = { by: 'id' | 'username'; value: string }
+type DbError = { code?: string; message: string }
+
+async function readAdminRow(
+  lookup: AdminLookup,
+  withPassword: boolean,
+): Promise<{ data: AdminRow | null; error: DbError | null }> {
+  const supabase = createAdminClient()
+  let lastError: DbError | null = null
+  for (const cols of ADMIN_COLUMN_SETS) {
+    const query = supabase.from('admin_users').select(withPassword ? `${cols}, password_hash` : cols)
+    const { data, error } =
+      lookup.by === 'id'
+        ? await query.eq('id', lookup.value).maybeSingle()
+        : await query.ilike('username', lookup.value).maybeSingle()
+    if (error?.code === '42703') {
+      lastError = error
+      continue
+    }
+    return { data: (data as unknown as AdminRow | null) ?? null, error }
+  }
+  return { data: null, error: lastError }
+}
+
+function toIdentity(row: AdminRow): AdminIdentity {
+  // admin_users TIDAK punya kolom email; nama tampilan = name, fallback ke username.
+  return {
+    id: row.id,
+    name: row.name ?? row.username,
+    role: toRole(row.role),
+    canRefund: row.boleh_refund === true,
+  }
 }
 
 // Membuat hash password scrypt berformat "saltHex:hashHex" (dipakai saat seeding/ganti password).
@@ -83,33 +135,29 @@ export function verifyPassword(password: string, stored: string): boolean {
 
 // Mengambil identitas admin (termasuk peran) dari id sesi — dipakai guard otorisasi dan untuk
 // mengisi kolom "diubah oleh" pada riwayat mutasi stok.
-// null bila tak ditemukan (mis. akun sudah dihapus tapi cookie sesinya masih ada di browser).
+// null bila tak ditemukan (mis. akun sudah dihapus tapi cookie sesinya masih ada di browser),
+// bila akunnya NONAKTIF, atau bila database tak terbaca.
+//
+// Kenapa is_active ikut diperiksa di sini (SEC-064): cookie sesi hanya membuktikan "server pernah
+// memberi tiket ini", bukan "pemiliknya masih boleh masuk". Dulu akun yang dinonaktifkan tetap
+// bisa memakai sesinya sampai cookie kedaluwarsa (12 jam, atau 30 hari dengan "Ingat Saya"), dan
+// satu-satunya cara memutusnya adalah merotasi OMS_SESSION_SECRET — yang ikut mengeluarkan semua
+// admin lain. Sekarang menonaktifkan akun langsung memutus sesinya pada permintaan berikutnya.
+// Galat database → null (gagal-tertutup): area admin lebih baik menolak sesaat daripada
+// meloloskan akun yang statusnya tak bisa dipastikan.
 export async function getAdminById(id: string): Promise<AdminIdentity | null> {
-  const supabase = createAdminClient()
-  let { data, error } = await supabase
-    .from('admin_users')
-    .select('id, username, name, role')
-    .eq('id', id)
-    .maybeSingle()
-
-  // Kolom role belum di-migrate (42703 = kolom tak ada) → ulangi tanpa kolom itu, lalu perlakukan
-  // sebagai 'admin'. Tanpa fallback ini, halaman OMS mati total sebelum migration dijalankan.
-  if (error?.code === '42703') {
-    ;({ data, error } = await supabase
-      .from('admin_users')
-      .select('id, username, name')
-      .eq('id', id)
-      .maybeSingle())
-  }
+  // Kolom yang belum di-migrate dilewati lewat jalur cadangan readAdminRow — tanpa itu halaman OMS
+  // mati total sebelum migration dijalankan.
+  const { data: row, error } = await readAdminRow({ by: 'id', value: id }, false)
 
   if (error) {
     console.error('Gagal membaca admin by id dari Supabase:', error.message)
     return null
   }
-  const row = data as { id: string; username: string; name: string | null; role?: string | null } | null
-  if (!row) return null
-  // admin_users TIDAK punya kolom email; nama tampilan = name, fallback ke username.
-  return { id: row.id, name: row.name ?? row.username, role: toRole(row.role) }
+  // `!== true`, bukan `=== false`: nilai NULL juga ditolak — akun yang statusnya tak jelas
+  // tidak dianggap aktif.
+  if (!row || row.is_active !== true) return null
+  return toIdentity(row)
 }
 
 // === Batas panjang input login (menutup separuh SEC-023) ===
@@ -157,27 +205,13 @@ export async function authenticateAdmin(
 
   const lookup = escapeLikeWildcards(trimmed)
 
-  const supabase = createAdminClient()
-  let { data, error } = await supabase
-    .from('admin_users')
-    .select('id, username, password_hash, name, is_active, role')
-    .ilike('username', lookup)
-    .maybeSingle()
-
-  // Kolom role belum di-migrate → login tetap harus bisa jalan (lihat catatan di getAdminById).
-  if (error?.code === '42703') {
-    ;({ data, error } = await supabase
-      .from('admin_users')
-      .select('id, username, password_hash, name, is_active')
-      .ilike('username', lookup)
-      .maybeSingle())
-  }
+  // Kolom yang belum di-migrate → login tetap harus bisa jalan (lihat readAdminRow).
+  const { data: row, error } = await readAdminRow({ by: 'username', value: lookup }, true)
 
   if (error) {
     console.error('Gagal membaca admin dari Supabase:', error.message)
     return null
   }
-  const row = data as AdminRow | null
   if (!row || !row.is_active) return null
 
   // Kredensial yang sudah diketahui bocor ditolak SEBELUM password diperiksa — tak peduli
@@ -192,5 +226,5 @@ export async function authenticateAdmin(
 
   if (!verifyPassword(password, row.password_hash)) return null
 
-  return { id: row.id, name: row.name ?? row.username, role: toRole(row.role) }
+  return toIdentity(row)
 }

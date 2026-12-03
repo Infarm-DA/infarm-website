@@ -5,6 +5,7 @@
 // Dipakai widget "Stok Rendah" di Dashboard dan GET /api/warehouses/stock/low (halaman Produk),
 // supaya kedua tempat menghitung dari SATU fungsi dan jumlah peringatannya selalu cocok.
 
+import 'server-only'
 import { createAdminClient } from '@/lib/supabase/server'
 import { readStockRows, readWarehouses } from '@/lib/mock-db/warehouses'
 import { readProducts } from '@/lib/mock-db/products'
@@ -109,7 +110,8 @@ export async function readLowStockCells(percent?: number): Promise<{ percent: nu
     readWarehouses(true),
   ])
 
-  const productById = new Map(products.filter((p) => !p.archived).map((p) => [p.id, p]))
+  // Produk paket dilewati: stoknya turunan dari isinya, dan peringatannya sudah diwakili sel komponen.
+  const productById = new Map(products.filter((p) => !p.archived && !p.isPaket).map((p) => [p.id, p]))
   const variantById = new Map(variants.map((v) => [v.id, v]))
   const warehouseById = new Map(warehouses.map((w) => [w.id, w]))
 

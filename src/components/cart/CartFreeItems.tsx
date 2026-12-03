@@ -3,7 +3,7 @@
 // Item ini TURUNAN dari evaluasi promo (bukan dari cookie): muncul otomatis saat subtotal mencapai
 // min_purchase & hilang saat turun di bawahnya. Harga Rp0, qty terkunci, tanpa checkbox/hapus/atur qty.
 
-import Image from 'next/image'
+import ThumbImage from '@/components/ui/ThumbImage'
 import { Gift } from 'lucide-react'
 
 // Satu produk gratis yang siap ditampilkan (detail sudah di-resolve dari data produk).
@@ -24,7 +24,7 @@ export default function CartFreeItems({ items }: { items: FreeItemView[] }) {
         <div key={`free-${item.productId}`} className="flex gap-3 bg-brand-surface/60 px-4 py-4">
           {/* Foto produk (tanpa link/kontrol — item hadiah tak bisa diubah) */}
           <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg border border-brand-light bg-white">
-            <Image
+            <ThumbImage
               src={item.imageUrl || '/images/product-placeholder.png'}
               alt={item.name}
               fill

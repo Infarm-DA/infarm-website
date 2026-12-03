@@ -1,7 +1,7 @@
 // src/lib/mock-db/cached-reads.ts
 // Pembungkus baca data BER-CACHE khusus untuk STOREFRONT (halaman publik yang di-render server,
 // mis. detail produk /produk/[id]). Memakai unstable_cache Next.js: hasil query Supabase disimpan
-// & di-revalidasi tiap 30 detik, ATAU langsung saat mutasi memanggil revalidateTag(tag terkait).
+// & di-revalidasi tiap 1 jam (cadangan), ATAU langsung saat mutasi memanggil revalidateTag(tag terkait).
 //
 // KENAPA terpisah dari fungsi dasar di products.ts/reviews.ts/combos.ts/orders.ts:
 // - Fungsi dasar dipakai juga oleh API OMS & pembuatan order yang WAJIB baca data FRESH
@@ -12,28 +12,43 @@
 //
 // TAG revalidasi (dipanggil dari API mutasi via revalidateTag):
 //   'products' → create/update/delete produk, order create/cancel (stok berubah)
+//   'variants' → kelola varian, + semua jalur yang mengubah stok (stok varian ikut berubah)
 //   'reviews'  → review create/reply/visibility
 //   'combos'   → combo create/update/delete/toggle
 //   'sales'    → order create/cancel (jumlah terjual berubah)
 //   'settings' → admin menyimpan pengaturan toko (mis. minimum total belanja)
 
+import 'server-only'
 import { unstable_cache } from 'next/cache'
 import { readProducts, getProductById } from './products'
 import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct } from './reviews'
 import { readActiveCombosPublic } from './combos'
 import { getSalesCountByProduct } from './orders'
-import { getVariantsByProduct } from './variants'
+import { getVariantsByIds, getVariantsByProduct } from './variants'
 import { getMinOrderAmount } from './settings'
 import { mergeSoldCounts, type TerjualChannelLain } from '@/lib/sold-display'
 import terjualChannelLain from '@/data/terjual-channel-lain.json'
 import type { Product, CatalogCardProduct } from '@/types/product'
+import { tampilDiToko } from '@/lib/khusus-paket'
 
-// Durasi cache storefront (detik). Data e-commerce tak berubah tiap detik; 30s cukup segar.
-const REVALIDATE = 30
+// Durasi cache storefront (detik): 1 jam, hanya CADANGAN. Setiap jalur yang mengubah data di sini
+// sudah memanggil revalidateTag(tag terkait) — produk/stok, ulasan, combo, varian, jumlah terjual,
+// pengaturan — sehingga perubahan tetap LANGSUNG tampil.
+//
+// ⚠️ Nilai ini ikut MENENTUKAN masa ISR halaman yang memakainya: unstable_cache menurunkan
+// `revalidate` halaman ke nilai terkecil cache yang dibacanya (next/dist/.../unstable-cache.js).
+// Dulu 30 detik di sini membuat /produk/[id] — yang tertulis `revalidate = 300` — dirender ulang
+// tiap 30 detik per pengunjung/bot: 428 render dalam 12 jam, pemakai Fluid Active CPU kedua setelah
+// lonceng OMS (Observability 29 Okt 2026). Menurunkan angka ini = menaikkan CPU Vercel.
+// Riwayat: 30/300 detik (28 Okt 2026: katalog ±1 MB ditulis ulang tiap 30 detik membengkakkan
+// ISR Writes) → 3600 detik (29 Okt 2026).
+const STOREFRONT_REVALIDATE = 3600
+const REVALIDATE = STOREFRONT_REVALIDATE
+const PRODUCTS_REVALIDATE = STOREFRONT_REVALIDATE
 
 // Seluruh produk (untuk peta stok/gambar combo & "dilihat sebelumnya" di detail produk).
 export const getCachedProducts = unstable_cache(readProducts, ['storefront-products'], {
-  revalidate: REVALIDATE,
+  revalidate: PRODUCTS_REVALIDATE,
   tags: ['products'],
 })
 
@@ -82,7 +97,7 @@ export const getCachedRatingSummaryByProduct = unstable_cache(
 // Satu produk berdasarkan id. keyParts menyertakan id agar tiap produk punya entri cache sendiri.
 export function getCachedProductById(id: string) {
   return unstable_cache(() => getProductById(id), ['storefront-product', id], {
-    revalidate: REVALIDATE,
+    revalidate: PRODUCTS_REVALIDATE,
     tags: ['products'],
   })()
 }
@@ -94,6 +109,19 @@ export function getCachedVariantsByProduct(id: string) {
     revalidate: REVALIDATE,
     tags: ['variants'],
   })()
+}
+
+// Beberapa varian sekaligus by id (isi produk paket yang berupa varian — harga & nama varian).
+// Dikembalikan sebagai ARRAY, bukan Map: unstable_cache menyimpan hasil sebagai JSON, dan Map
+// akan terbaca kembali sebagai objek kosong. Kunci cache = id terurut supaya urutan tak berpengaruh.
+export function getCachedVariantsByIds(ids: string[]) {
+  const unik = [...new Set(ids.filter(Boolean))].sort()
+  if (unik.length === 0) return Promise.resolve([])
+  return unstable_cache(
+    async () => [...(await getVariantsByIds(unik)).values()],
+    ['storefront-variants-by-ids', ...unik],
+    { revalidate: REVALIDATE, tags: ['variants'] },
+  )()
 }
 
 // Ulasan tampil untuk satu produk.
@@ -126,7 +154,7 @@ export async function getBestSellingCatalogPage(
     getCachedDisplaySoldCounts(),
     getCachedRatingSummaryByProduct(),
   ])
-  const active = all.filter((p) => !p.archived)
+  const active = all.filter(tampilDiToko)
 
   const sorted = active
     .map((p, index) => ({ p, index, s: sold[p.id] ?? 0 }))

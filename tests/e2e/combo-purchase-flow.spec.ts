@@ -23,20 +23,19 @@
 //    tengah, jalankan uji pembersihan itu sendiri: `npx playwright test -g "membersihkan"`.
 
 import { test, expect, type Page, type BrowserContext, type APIRequestContext } from '@playwright/test'
-import fs from 'node:fs'
-import path from 'node:path'
+import { postOrderWithServerTotal } from './helpers/order-create'
+import { bacaBerkasEnvUji } from './helpers/test-env'
 
 // === Akses Supabase langsung (untuk assert & pembersihan) ===
 //
-// Kredensial dibaca dari .env.local saat runtime, TIDAK di-hardcode dan tidak ikut ter-commit.
+// Kredensial dibaca dari .env.development.local saat runtime, TIDAK di-hardcode dan tidak ikut ter-commit.
 // service_role dipakai karena uji perlu membaca order_items & mengembalikan stok — keduanya
 // tertutup dari anon key.
 function bacaEnv(nama: string): string {
-  const berkas = path.join(process.cwd(), '.env.local')
-  const isi = fs.readFileSync(berkas, 'utf-8')
+  const isi = bacaBerkasEnvUji()
   const cocok = isi.match(new RegExp(`^${nama}=(.*)$`, 'm'))
   const nilai = cocok?.[1]?.trim()
-  if (!nilai) throw new Error(`${nama} tidak ada di .env.local — uji ini butuh akses Supabase`)
+  if (!nilai) throw new Error(`${nama} tidak ada di .env.development.local — uji ini butuh akses Supabase`)
   return nilai
 }
 
@@ -422,37 +421,44 @@ test.describe.serial('Alur pembelian paket combo', () => {
       })
       const { options = [] } = (await optRes.json()) as { options?: { price: number }[] }
 
-      const res = await request.post(`${baseURL}/api/orders/create`, {
-        data: {
-          customerName: NAMA_UJI_STOK,
-          customerPhone: ALAMAT.telepon,
-          customerEmail: ALAMAT.email,
-          items: combo.items.map((it) => ({
-            productId: it.productId,
-            name: it.name,
-            quantity: it.quantity,
-            price: it.unitPrice,
-            comboId: combo.id,
-          })),
-          totalAmount: combo.comboPrice,
-          address: {
-            shippingAddress: ALAMAT.jalan,
-            destinationId: DESTINATION_JAKARTA,
-            provinsi: 'DKI JAKARTA',
-            kota: 'JAKARTA PUSAT',
-            kecamatan: 'GAMBIR',
-            kelurahan: 'GAMBIR',
-            kodepos: '10110',
-          },
-          logistics: { courier: 'J&T', service: 'Reguler' },
-          ...(options[0] ? { shippingCost: options[0].price } : {}),
+      // Total disesuaikan ke hitungan server (helper/order-create). Dulu dikirim harga paket TANPA
+      // ongkir, sehingga server menolak 409 PRICE_CHANGED dan uji ini "lulus" tanpa pernah sampai
+      // ke pemeriksaan stok yang sebenarnya diuji.
+      const res = await postOrderWithServerTotal(request, baseURL!, {
+        customerName: NAMA_UJI_STOK,
+        customerPhone: ALAMAT.telepon,
+        customerEmail: ALAMAT.email,
+        items: combo.items.map((it) => ({
+          productId: it.productId,
+          name: it.name,
+          quantity: it.quantity,
+          price: it.unitPrice,
+          comboId: combo.id,
+        })),
+        totalAmount: combo.comboPrice,
+        address: {
+          shippingAddress: ALAMAT.jalan,
+          destinationId: DESTINATION_JAKARTA,
+          provinsi: 'DKI JAKARTA',
+          kota: 'JAKARTA PUSAT',
+          kecamatan: 'GAMBIR',
+          kelurahan: 'GAMBIR',
+          kodepos: '10110',
         },
+        logistics: { courier: 'J&T', service: 'Reguler' },
+        ...(options[0] ? { shippingCost: options[0].price } : {}),
       })
 
       expect(
-        res.status(),
+        res.status,
         'pesanan dengan anggota paket berstok kurang TIDAK boleh berhasil (201)',
       ).not.toBe(201)
+      // Penolakannya harus karena STOK, bukan karena total — kalau masih PRICE_CHANGED, uji ini
+      // tak membuktikan apa pun tentang stok.
+      expect(
+        res.body.code,
+        `ditolak karena total, bukan stok: ${JSON.stringify(res.body).slice(0, 200)}`,
+      ).not.toBe('PRICE_CHANGED')
 
       // Dan tak boleh ada baris pesanan yang tertinggal: kegagalannya harus utuh, bukan separuh.
       const nyangkut = await sb<{ id: string }[]>(

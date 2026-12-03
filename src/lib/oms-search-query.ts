@@ -25,6 +25,10 @@ export const OMS_SEARCH_MAX_TOKENS = 20
 // data pribadi yang tak dibutuhkan siapa pun.
 export const OMS_SEARCH_NAME_MIN = 3
 
+// Potongan nomor invoice/resi minimal 4 karakter untuk pencarian "mengandung" (mis. "GK8RF44F" dari
+// "INV-20261119-GK8RF44F"). Lebih pendek dari ini ("F4") cocok dengan terlalu banyak pesanan.
+export const OMS_SEARCH_PARTIAL_MIN = 4
+
 // Batas panjang teks mentah — penahan tempelan tak sengaja (mis. satu halaman chat utuh).
 const RAW_MAX_LENGTH = 1000
 
@@ -40,6 +44,20 @@ const SEPARATOR = /[\s,;]+/
 
 // Huruf (termasuk huruf beraksen), titik, apostrof, tanda hubung — cukup untuk nama orang.
 const NAME_TOKEN = /^[\p{L}.'-]+$/u
+
+// Nama yang memuat angka ("testing 60", "Budi 2"): minimal satu kata huruf murni ≥3 huruf, sisanya
+// huruf/angka. Daftar nomor pesanan TIDAK lolos ini karena tiap nomor memuat angka — tak ada kata
+// huruf murni di dalamnya. Dulu nama seperti ini dibaca sebagai nomor invoice, dicocokkan persis,
+// lalu selalu kosong (laporan pemilik 19 Nov 2026: nama pesanan uji tak pernah ketemu).
+const NAME_WITH_DIGITS_TOKEN = /^[\p{L}\d.'-]+$/u
+function looksLikeNameWithDigits(tokens: string[]): boolean {
+  return (
+    tokens.length >= 2 &&
+    tokens.length <= 6 &&
+    tokens.every((t) => NAME_WITH_DIGITS_TOKEN.test(t)) &&
+    tokens.some((t) => NAME_TOKEN.test(t) && t.replace(/[.'-]/g, '').length >= OMS_SEARCH_NAME_MIN)
+  )
+}
 
 // Mengubah nomor HP berbagai format menjadi 08xxxxxxxxxx, atau null bila bukan nomor HP Indonesia.
 // Format tersimpan di orders.no_telepon adalah angka bersih berawalan 08 (lihat lib/phone.ts).
@@ -79,6 +97,7 @@ export function parseOmsSearchQuery(raw: string): OmsSearchQuery {
     }
     return { kind: 'name', name }
   }
+  if (looksLikeNameWithDigits(tokens)) return { kind: 'name', name: tokens.join(' ') }
 
   // === Nomor pesanan / resi ===
   const unique = [...new Set(tokens)]

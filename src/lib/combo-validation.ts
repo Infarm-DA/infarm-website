@@ -5,6 +5,15 @@
 
 import { calcComboPrice, calcNormalPrice, type ComboInput, type ComboItem } from '@/types/combo'
 
+// Membaca satu batas periode dari body: string tanggal ISO yang valid, atau null bila kosong.
+// undefined = nilainya ada tapi tak bisa dibaca (ditolak pemanggil).
+function parsePeriodBound(value: unknown): string | null | undefined {
+  if (value === undefined || value === null || value === '') return null
+  if (typeof value !== 'string' || value.length > 40) return undefined
+  const ms = new Date(value).getTime()
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
+}
+
 export type ComboValidation =
   | { ok: true; value: ComboInput }
   | { ok: false; error: string }
@@ -100,5 +109,18 @@ export function validateComboInput(body: unknown): ComboValidation {
 
   const isActive = typeof b.isActive === 'boolean' ? b.isActive : true
 
-  return { ok: true, value: { name, comboPrice, isActive, items } }
+  // Periode berlaku — keduanya opsional dan berdiri sendiri (beda dari promo yang mewajibkan
+  // sepasang): "mulai saja" = paket tayang sejak tanggal itu, "berakhir saja" = berlaku sampai.
+  // Tanggal di masa lalu TIDAK ditolak di sini: saat edit, paket yang sudah berjalan wajar punya
+  // tanggal mulai yang sudah lewat. Larangan itu hanya untuk paket baru, dan dijaga form.
+  const startAt = parsePeriodBound(b.startAt)
+  const endAt = parsePeriodBound(b.endAt)
+  if (startAt === undefined || endAt === undefined) {
+    return { ok: false, error: 'Tanggal periode paket tidak valid.' }
+  }
+  if (startAt && endAt && new Date(endAt).getTime() <= new Date(startAt).getTime()) {
+    return { ok: false, error: 'Tanggal berakhir harus setelah tanggal mulai.' }
+  }
+
+  return { ok: true, value: { name, comboPrice, isActive, items, startAt, endAt } }
 }
