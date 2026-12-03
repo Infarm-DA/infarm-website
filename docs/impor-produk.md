@@ -25,7 +25,7 @@ Template: [`scripts/templates/template-impor-produk.csv`](../scripts/templates/t
 |---|---|---|
 | `sku_produk` | ✅ | Huruf kapital, angka, tanda hubung. Unik. |
 | `nama_produk` | ✅ | 3–200 karakter |
-| `kategori` | ✅ | Paket · Media Tanam · Fertilizer · Garden Tools · Hidroponik · Bag · Benih BCA · Pot (huruf besar/kecil & spasi bebas: `GARDENTOOLS` diterima; label lama seperti "Benih Premium" dipetakan otomatis) |
+| `kategori` | ✅ | Paket Berkebun · Media Tanam · Nutrisi · Alat Berkebun · Hidroponik · Planter Bag · Benih Premium · Pot Tanaman (huruf besar/kecil & spasi bebas; nama sebelum 3 Des 2026 seperti "Fertilizer", "Garden Tools", "Benih BCA", `GARDENTOOLS` tetap diterima) |
 | `deskripsi` | ✅ | 20–3000 karakter |
 | `berat_gram` | ✅ | Angka bulat, gram — dipakai menghitung ongkir. Paket: berat 1 paket utuh |
 | `min_beli` | | Minimal pembelian (pcs), kosong = 1 |

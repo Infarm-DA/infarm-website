@@ -112,7 +112,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | KAT-02 | Katalog `/products` hanya memuat produk OMS yang boleh tampil; filter kategori (banyak pilihan) dan rentang harga; urutan terbaru, harga terendah, harga tertinggi | ✅ |
 | KAT-03 | Katalog menampilkan 20 kartu per "Muat lebih banyak" | ✅ |
 | KAT-04 | Pencarian dengan saran di header, maksimal 8 hasil | ✅ |
-| KAT-05 | Kategori: Paket, Media Tanam, Fertilizer, Garden Tools, Hidroponik, Bag, Benih BCA, Pot | ✅ |
+| KAT-05 | Kategori (nama tampilan sejak 3 Des 2026): Paket Berkebun, Media Tanam, Nutrisi, Alat Berkebun, Hidroponik, Planter Bag, Benih Premium, Pot Tanaman. Slug di DB & URL tetap (`paket`, `media-tanam`, `fertilizer`, `garden-tools`, `hidroponik`, `bag`, `benih-bca`, `pot`); pencarian header juga mencocokkan nama tampilan | ✅ |
 | KAT-06 | Detail produk: galeri foto dengan panah di desktop dan geser di layar sentuh, harga coret bila harga asli lebih tinggi, deskripsi terlipat 5 baris, rating, jumlah terjual | ✅ |
 | KAT-07 | Produk diarsipkan atau khusus isi paket wajib tidak tampil di toko, sitemap, dan data terstruktur; halamannya membalas 404 | ✅ |
 | KAT-08 | Produk tanpa foto tampil dengan logo Infarm | ✅ |
