@@ -24,8 +24,9 @@ import {
   Truck,
 } from 'lucide-react'
 import Footer from '@/components/home/Footer'
-import { PRODUCT_CATEGORIES } from '@/lib/data/categories'
 import { CATEGORY_IMAGES } from '@/lib/home-images'
+import { PARTNER_GALLERY } from '@/lib/data/partner-gallery'
+import PartnerGallerySlider from '@/components/business/PartnerGallerySlider'
 import {
   SALES_EMAIL,
   SALES_PHONES,
@@ -354,30 +355,16 @@ export default function BusinessPartnershipPage() {
         </div>
       </section>
 
-      {/* === Produk untuk mitra === */}
+      {/* === Cerita mitra === (menggantikan "Produk yang tersedia untuk mitra", 4 Des 2026) */}
       <section className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
         <SectionHeading
-          eyebrow="Produk"
-          title="Produk yang tersedia untuk mitra"
-          desc="Seluruh kategori di toko kami bisa dipesan melalui jalur kemitraan."
+          eyebrow="Cerita Mitra"
+          title="Bersama mitra infarm di lapangan"
+          desc="Testimoni reseller dan dokumentasi pengiriman pesanan partai besar ke mitra kami."
         />
-        <ul className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-          {PRODUCT_CATEGORIES.map((cat) => {
-            const src = CATEGORY_IMAGES[cat.slug]
-            return (
-              <li key={cat.slug}>
-                <Link
-                  href={`/products?category=${cat.slug}`}
-                  className="relative flex aspect-[4/3] items-end overflow-hidden rounded-xl bg-brand-primary shadow-sm transition hover:shadow-md active:scale-[0.98]"
-                >
-                  {src && <Image src={src} alt="" fill sizes="(min-width: 640px) 25vw, 50vw" className="object-cover" />}
-                  <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/65 to-transparent" />
-                  <span className="relative p-3 text-sm font-bold text-white sm:text-base">{cat.label}</span>
-                </Link>
-              </li>
-            )
-          })}
-        </ul>
+        <div className="mt-10">
+          <PartnerGallerySlider items={PARTNER_GALLERY} />
+        </div>
       </section>
 
       {/* Achievements & Bersertifikat sengaja tak ditampilkan di halaman ini (permintaan 4 Des 2026) */}
