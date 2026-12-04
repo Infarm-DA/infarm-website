@@ -44,6 +44,11 @@ function slideStyle(d: number): React.CSSProperties {
   return { transform: `translateX(calc(-50% + ${sign * 130}%)) scale(0.5)`, zIndex: 0, opacity: 0 }
 }
 
+// Menggeser seluruh panggung sejauh jari bergerak (ditambahkan di depan transform posisi slide)
+function withDrag(style: React.CSSProperties, dx: number): React.CSSProperties {
+  return dx === 0 ? style : { ...style, transform: `translateX(${dx}px) ${style.transform}` }
+}
+
 // Gambar yang mewakili slide: foto, atau poster video (null bila video tanpa poster)
 function coverOf(item: PartnerGalleryItem): string | null {
   return item.type === 'video' ? (item.poster ?? null) : item.src
@@ -57,6 +62,9 @@ const WHEEL_GESTURE_END_MS = 150
 // sebelum jeda ini dianggap bagian dari usapan yang sama
 const WHEEL_MIN_GAP_MS = 280
 
+// Jarak geser jari minimum (piksel) untuk pindah slide; di bawahnya slide kembali ke tempat
+const DRAG_THRESHOLD = 50
+
 // === Komponen ===
 
 // Menampilkan slider testimoni & dokumentasi mitra.
@@ -69,7 +77,12 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
   const [soundOn, setSoundOn] = useState(false)
   const activeVideoRef = useRef<HTMLVideoElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
-  const dragStartX = useRef<number | null>(null)
+  // Geser dengan jari/mouse: slide mengikuti jari selama disentuh (dragX, piksel), lalu saat
+  // dilepas pindah bila cukup jauh atau kembali ke tempat semula.
+  const drag = useRef<{ id: number; x: number; y: number; axis: 'x' | 'y' | null } | null>(null)
+  const [dragX, setDragX] = useState(0)
+  const [dragging, setDragging] = useState(false)
+  const movedRef = useRef(false)
   const n = items.length
 
   const go = useCallback((next: number) => setActive(((next % n) + n) % n), [n])
@@ -152,23 +165,59 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
         if (e.key === 'ArrowLeft') go(active - 1)
         if (e.key === 'ArrowRight') go(active + 1)
       }}
-      // Geser jari/mouse: selisih > 40px dianggap swipe
-      onPointerDown={(e) => {
-        dragStartX.current = e.clientX
-      }}
-      onPointerUp={(e) => {
-        if (dragStartX.current === null) return
-        const dx = e.clientX - dragStartX.current
-        dragStartX.current = null
-        if (Math.abs(dx) > 40) go(active + (dx < 0 ? 1 : -1))
-      }}
       role="region"
       aria-roledescription="carousel"
       aria-label="Cerita mitra infarm"
       tabIndex={0}
     >
       {/* Panggung coverflow */}
-      <div className="relative mx-auto h-[380px] max-w-5xl select-none [perspective:1200px] sm:h-[460px]">
+      {/* touch-action: pan-y = usapan naik-turun tetap menggulir halaman, usapan ke samping
+          diserahkan ke slider. Tanpa ini browser HP mengambil alih sentuhan (pointercancel) dan
+          slider hanya bisa digeser lewat tombol. */}
+      <div
+        className="relative mx-auto h-[380px] max-w-5xl touch-pan-y select-none [perspective:1200px] sm:h-[460px]"
+        onPointerDown={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return
+          if (e.pointerType === 'mouse' && e.button !== 0) return
+          drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: null }
+          movedRef.current = false
+        }}
+        onPointerMove={(e) => {
+          const st = drag.current
+          if (!st || st.id !== e.pointerId) return
+          const dx = e.clientX - st.x
+          const dy = e.clientY - st.y
+          // Tentukan arah sekali di awal: dominan vertikal = pengunjung sedang menggulir halaman
+          if (st.axis === null) {
+            if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return
+            st.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'
+            if (st.axis === 'x') {
+              // Jari tetap "dipegang" slider walau keluar area; gagal capture tak boleh membatalkan geser
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId)
+              } catch {}
+              setDragging(true)
+            }
+          }
+          if (st.axis !== 'x') return
+          movedRef.current = true
+          setDragX(dx)
+        }}
+        onPointerUp={(e) => {
+          const st = drag.current
+          drag.current = null
+          if (!st || st.id !== e.pointerId || st.axis !== 'x') return
+          const dx = e.clientX - st.x
+          setDragging(false)
+          setDragX(0)
+          if (Math.abs(dx) >= DRAG_THRESHOLD) go(active + (dx < 0 ? 1 : -1))
+        }}
+        onPointerCancel={() => {
+          drag.current = null
+          setDragging(false)
+          setDragX(0)
+        }}
+      >
         {items.map((item, i) => {
           const d = circularOffset(i, active, n)
           const isActive = d === 0
@@ -176,10 +225,15 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
           return (
             <div
               key={`${item.src}-${i}`}
-              className="absolute top-0 left-1/2 aspect-[3/4] h-full overflow-hidden rounded-2xl bg-zinc-200 shadow-xl ring-1 ring-black/5 transition-all duration-500 ease-out motion-reduce:transition-none"
-              style={slideStyle(d)}
+              className={`absolute top-0 left-1/2 aspect-[3/4] h-full overflow-hidden rounded-2xl bg-zinc-200 shadow-xl ring-1 ring-black/5 ${
+                dragging ? '' : 'transition-all duration-500 ease-out motion-reduce:transition-none'
+              }`}
+              style={withDrag(slideStyle(d), dragX)}
               aria-hidden={!isActive}
-              onClick={() => !isActive && go(i)}
+              onClick={() => {
+                if (movedRef.current) return
+                if (!isActive) go(i)
+              }}
             >
               {showVideo ? (
                 <video
