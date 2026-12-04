@@ -5,7 +5,9 @@
 
 import { describe, expect, it } from 'vitest'
 import {
+  canCheckMengantarAwb,
   canRebook,
+  checkMengantarAwbBlockReason,
   canRecordManualShipment,
   isBookingLockStale,
   manualShipmentBlockReason,
@@ -148,5 +150,41 @@ describe('validateManualShipment', () => {
   it('tanggal atau _id salah bentuk → ditolak', () => {
     expect(validateManualShipment({ ...isian, pickupDate: '11/11/2026' }).ok).toBe(false)
     expect(validateManualShipment({ ...isian, mengantarObjectId: 'abc' }).ok).toBe(false)
+  })
+})
+
+// === Saldo Mengantar kurang (MGT-91) ===
+
+describe('saldo Mengantar kurang', () => {
+  const saldoKurang = (over: Partial<ShipmentActionInput> = {}) =>
+    pesanan({
+      shipmentError: 'unpaid-balance: pesanan Mengantar 261203ULTHTK1 Belum Dibayar',
+      mengantarOrderId: '261203ULTHTK1',
+      ...over,
+    })
+
+  it('Booking ulang DIBLOKIR — pesanannya sudah ada di Mengantar (Belum Dibayar)', () => {
+    expect(canRebook(saldoKurang())).toBe(false)
+    expect(rebookBlockReason(saldoKurang())).toMatch(/Bayar Pesanan/)
+  })
+
+  it('booking gagal karena hal lain tetap boleh Booking ulang', () => {
+    expect(canRebook(pesanan({ shipmentError: 'http-error: 400' }))).toBe(true)
+  })
+
+  it('"Cek resi di Mengantar" hanya untuk kasus saldo kurang yang ORDER_ID-nya tersimpan', () => {
+    expect(canCheckMengantarAwb(saldoKurang())).toBe(true)
+    expect(canCheckMengantarAwb(pesanan({ shipmentError: 'no-awb: tanpa cnote_no' }))).toBe(false)
+    expect(checkMengantarAwbBlockReason(saldoKurang({ mengantarOrderId: undefined }))).toMatch(/Catat resi manual/)
+  })
+
+  it('"Cek resi" ditolak untuk pesanan belum lunas, batal, atau sudah ber-resi', () => {
+    expect(canCheckMengantarAwb(saldoKurang({ paymentStatus: 'Menunggu' }))).toBe(false)
+    expect(canCheckMengantarAwb(saldoKurang({ status: 'Dibatalkan' }))).toBe(false)
+    expect(canCheckMengantarAwb(saldoKurang({ trackingNumber: 'JO8611932987' }))).toBe(false)
+  })
+
+  it('"Catat resi manual" tetap tersedia sebagai jalan keluar terakhir', () => {
+    expect(canRecordManualShipment(saldoKurang())).toBe(true)
   })
 })

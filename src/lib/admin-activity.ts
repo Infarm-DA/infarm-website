@@ -35,6 +35,7 @@ export type AdminActivityAction =
   | 'shipment.cancel'
   | 'shipment.rebook'
   | 'shipment.manual'
+  | 'shipment.check_awb' // "Cek resi di Mengantar" — saldo kurang (MGT-91), GET saja
   | 'refund.create'
   | 'refund.xendit'
   | 'refund.midtrans'

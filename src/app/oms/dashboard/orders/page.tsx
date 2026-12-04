@@ -18,7 +18,13 @@ import DateRangePicker from '@/components/oms/DateRangePicker'
 import { paymentMethodLabel } from '@/lib/payment-method'
 import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } from '@/lib/order-export'
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
-import { canRebook, canRecordManualShipment, type ManualShipmentInput } from '@/lib/shipment-actions'
+import {
+  canCheckMengantarAwb,
+  canRebook,
+  canRecordManualShipment,
+  type ManualShipmentInput,
+} from '@/lib/shipment-actions'
+import { isUnpaidBalanceError, UNPAID_BALANCE_STEPS } from '@/lib/mengantar-order-doc'
 import ManualShipmentModal from '@/components/oms/ManualShipmentModal'
 import type {
   Order,
@@ -339,6 +345,56 @@ function OrdersContent() {
       setToast('Gagal menghubungi server. Coba lagi.')
     } finally {
       setMembookingUlang('')
+    }
+  }
+
+  // "Cek resi di Mengantar" — pesanan tertahan karena saldo Mengantar kurang (MGT-91). Hanya
+  // MEMBACA pesanan di Mengantar (GET, gratis), jadi tanpa konfirmasi biaya seperti Booking ulang.
+  const [mengecekResi, setMengecekResi] = useState('')
+  async function cekResiMengantar(target: Order) {
+    if (mengecekResi) return
+    setMengecekResi(target.orderId)
+    try {
+      const res = await fetch('/api/oms/shipments/check-awb', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        found?: boolean
+        message?: string
+        trackingNumber?: string
+        courier?: string
+        service?: string
+      }
+      if (!res.ok) {
+        setToast(data.error ?? 'Cek resi gagal diproses.')
+        return
+      }
+      if (!data.found || !data.trackingNumber) {
+        setToast(data.message ?? 'Resi belum terbit di Mengantar.')
+        return
+      }
+      const resi = data.trackingNumber
+      setOrders((prev) =>
+        prev.map((x) =>
+          x.orderId === target.orderId
+            ? {
+                ...x,
+                trackingNumber: resi,
+                shipmentStatus: 'BOOKED',
+                shipmentError: undefined,
+                logistics: { courier: data.courier ?? x.logistics?.courier ?? '', service: data.service ?? x.logistics?.service ?? '' },
+              }
+            : x,
+        ),
+      )
+      setToast(`Resi ${resi} tercatat untuk ${target.orderId}.`)
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMengecekResi('')
     }
   }
 
@@ -1001,6 +1057,16 @@ function OrdersContent() {
                           >
                             {order.trackingNumber}
                           </a>
+                        ) : order.shipmentStatus === 'FAILED' && isUnpaidBalanceError(order.shipmentError) ? (
+                          // Saldo Mengantar kurang (MGT-91): penyebabnya disebut langsung, bukan
+                          // "Booking gagal" yang membuat admin menebak server atau saldo.
+                          <span
+                            title={UNPAID_BALANCE_STEPS}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800"
+                          >
+                            <AlertTriangle className="h-3 w-3" />
+                            Saldo Mengantar kurang
+                          </span>
                         ) : order.shipmentStatus === 'FAILED' ? (
                           <span
                             title={order.shipmentError ?? 'Booking kurir gagal'}
@@ -1025,8 +1091,22 @@ function OrdersContent() {
 
                         {/* Booking ulang: pesanan Lunas yang booking-nya gagal (FAILED) atau tak
                             pernah berjalan. Aturannya sama dengan server (lib/shipment-actions.ts). */}
-                        {(canRebook(order) || (order.shipmentStatus && canRecordManualShipment(order))) && (
+                        {(canRebook(order) ||
+                          canCheckMengantarAwb(order) ||
+                          (order.shipmentStatus && canRecordManualShipment(order))) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {/* Saldo kurang: pengganti Booking ulang (yang diblokir untuk kasus ini) */}
+                            {canCheckMengantarAwb(order) && (
+                              <button
+                                type="button"
+                                onClick={() => cekResiMengantar(order)}
+                                disabled={Boolean(mengecekResi)}
+                                title={UNPAID_BALANCE_STEPS}
+                                className="whitespace-nowrap rounded-full border border-amber-400 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {mengecekResi === order.orderId ? 'Mengecek…' : 'Cek resi di Mengantar'}
+                              </button>
+                            )}
                             {canRebook(order) && (
                               <button
                                 type="button"

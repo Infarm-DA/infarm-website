@@ -680,6 +680,15 @@ Penanganan kegagalan (poin penting — uang pembeli sudah masuk):
 - **Penolakan kurir ber-`success: true`** (item `status: "error"` tanpa `cnote_no`) → alasan
   `courier-rejected`, `_id` dan alasannya disimpan di `shipment_error`
   (`src/lib/mengantar-booking-response.ts`). Saldo tidak terpotong untuk kiriman seperti ini.
+- **Saldo Mengantar kurang** (MGT-91, 3 Des 2026): Mengantar TIDAK menolak — menjawab `success: true`
+  dengan pesanan `isPaid: false`, `status: "active"`, tanpa `cnote_no` ("Belum Dibayar" di dashboard).
+  Dikenali sebagai alasan `unpaid-balance` (`lib/mengantar-order-doc.ts`), identitas Mengantar
+  (`ORDER_ID`/`_id`/`batch_id`) TETAP disimpan, kunci idempotensi tak diganti, dan **Booking ulang
+  diblokir**: kunci lama hanya memutar ulang jawaban tanpa resi, kunci baru membuat pesanan kedua.
+  OMS & lonceng menulis "Saldo Mengantar tidak cukup" + langkahnya: isi saldo → **Bayar Pesanan** di
+  dashboard Mengantar (top-up saja TIDAK membayar otomatis) → tombol **"Cek resi di Mengantar"**
+  (`POST /api/oms/shipments/check-awb` → `GET /order?order_id=`, BACA/gratis) yang mencatat resinya.
+  API "Pay unpaid" Mengantar sengaja tak dipakai (memotong saldo = panggilan berbayar).
 - **Kegagalan booking TIDAK membuat webhook membalas non-2xx.** Pembayarannya sah dan sudah
   tercatat; mengulang callback tak memperbaiki alamat yang salah, hanya menumpuk percobaan booking.
 - `BOOKED_BUT_NOT_SAVED` = resi terbit di Mengantar tapi gagal tercatat. Paling berbahaya (tak ada

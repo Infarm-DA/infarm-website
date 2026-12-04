@@ -44,6 +44,8 @@ describe('shouldRotateIdempotencyKey', () => {
     expect(shouldRotateIdempotencyKey('network')).toBe(false)
     expect(shouldRotateIdempotencyKey('server-error')).toBe(false)
     expect(shouldRotateIdempotencyKey('no-awb')).toBe(false)
+    // Saldo kurang (MGT-91): pesanannya PASTI sudah ada di Mengantar — kunci tak boleh diganti
+    expect(shouldRotateIdempotencyKey('unpaid-balance')).toBe(false)
     expect(shouldRotateIdempotencyKey('idempotency-conflict')).toBe(false)
   })
 
