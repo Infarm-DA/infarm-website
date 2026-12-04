@@ -258,22 +258,22 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
           )
         })}
 
-        {/* Panah kiri/kanan */}
+        {/* Panah kiri/kanan: tanpa lingkaran, hijau brand tebal agar mudah terlihat (permintaan 4 Des 2026) */}
         <button
           type="button"
           onClick={() => go(active - 1)}
-          className="absolute top-1/2 left-1 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white text-brand-primary shadow-md ring-1 ring-brand-light/60 transition hover:bg-brand-surface sm:left-4"
+          className="absolute top-1/2 left-1 z-40 flex h-12 w-12 -translate-y-1/2 items-center justify-center text-brand-primary drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)] transition hover:scale-110 active:scale-95 sm:left-4"
           aria-label="Slide sebelumnya"
         >
-          <ChevronLeft className="h-6 w-6" aria-hidden />
+          <ChevronLeft className="h-11 w-11" strokeWidth={3} aria-hidden />
         </button>
         <button
           type="button"
           onClick={() => go(active + 1)}
-          className="absolute top-1/2 right-1 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white text-brand-primary shadow-md ring-1 ring-brand-light/60 transition hover:bg-brand-surface sm:right-4"
+          className="absolute top-1/2 right-1 z-40 flex h-12 w-12 -translate-y-1/2 items-center justify-center text-brand-primary drop-shadow-[0_1px_2px_rgba(255,255,255,0.9)] transition hover:scale-110 active:scale-95 sm:right-4"
           aria-label="Slide berikutnya"
         >
-          <ChevronRight className="h-6 w-6" aria-hidden />
+          <ChevronRight className="h-11 w-11" strokeWidth={3} aria-hidden />
         </button>
       </div>
 

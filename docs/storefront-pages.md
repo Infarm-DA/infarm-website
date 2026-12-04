@@ -276,12 +276,13 @@ mengambang. Jangan menambah lapis baru tanpa memperbarui tabel ini.
   tanpa baca DB; footer ikut dipasang di bawahnya TANPA blok Our Achievements & Bersertifikat
   (`<Footer showAchievements={false} />`, 4 Des 2026 — beranda tetap menampilkannya).
 - Isi (urut, sejak 4 Des 2026): hero + kolase foto kategori, tiga jalur (Reseller, Corporate,
-  Pembelian Partai Besar), **Hubungi Tim Kami** (`#kontak`, latar hijau muda), keuntungan reseller,
-  dan slider **Cerita Mitra** (`components/business/PartnerGallerySlider.tsx`, isi di
-  `lib/data/partner-gallery.ts` — testimoni reseller + foto/video bongkar muat; isi sekarang masih CONTOH).
-  Video hanya diunduh untuk slide aktif yang terlihat; slide lain cukup poster. Aturan berkas (WebP ±1200px,
-  MP4 720p tanpa suara ±15 dtk ±2–3 MB + poster) ada di komentar berkas data. Kartu Corporate & Partai Besar menuju `#kontak`; rincian
-  keduanya dan "empat langkah bermitra" dihapus atas permintaan pemilik.
+  Pembelian Partai Besar), keuntungan reseller, slider **Cerita Mitra**
+  (`components/business/PartnerGallerySlider.tsx`, isi di `lib/data/partner-gallery.ts` — testimoni
+  reseller + foto/video bongkar muat; isi sekarang masih CONTOH), lalu **Hubungi Tim Kami** (`#kontak`,
+  latar hijau muda) tepat sebelum footer. Kartu Corporate & Partai Besar menuju `#kontak`; rincian
+  keduanya dan "empat langkah bermitra" dihapus atas permintaan pemilik. Video slider hanya diunduh
+  untuk slide aktif yang terlihat, mulai bisu (tombol speaker untuk suara); aturan berkas di komentar
+  berkas data.
 - Kontak tim sales di **`src/lib/data/business-contact.ts`** (`SALES_PHONES` dua nomor format
   `08…`, `SALES_EMAIL`). Nomor/email kosong atau tak valid → kartu "Segera tersedia" tanpa tombol;
   selama semua nomor kosong, tombol hero menuju `#kontak` dan muncul tautan WhatsApp CS. Jangan

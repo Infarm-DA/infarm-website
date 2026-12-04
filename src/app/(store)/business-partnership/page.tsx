@@ -236,7 +236,61 @@ export default function BusinessPartnershipPage() {
         </ul>
       </section>
 
-      {/* === Hubungi tim kami === (dinaikkan ke bawah daftar jalur kemitraan 4 Des 2026, latar hijau muda) */}
+      {/* === Rincian Reseller === */}
+      <section id="reseller" className="scroll-mt-20 bg-white">
+        <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
+          <SectionHeading
+            eyebrow="Program Reseller"
+            title="Jadi reseller infarm, jualan lebih tenang"
+            desc="Program reseller kami melayani pelaku usaha yang ingin menjual kembali produk infarm — offline maupun online."
+          />
+          <div className="mt-10 grid gap-8 lg:grid-cols-3">
+            <ul className="grid gap-4 sm:grid-cols-2 lg:col-span-2">
+              {RESELLER_BENEFITS.map((b) => (
+                <li key={b.title} className="flex gap-4 rounded-2xl bg-brand-surface p-5">
+                  <IconBadge Icon={b.Icon} small />
+                  <div>
+                    <h3 className="font-bold text-zinc-900">{b.title}</h3>
+                    <p className="mt-1 text-sm leading-relaxed text-zinc-600">{b.desc}</p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <aside className="flex flex-col rounded-2xl bg-brand-primary p-6 text-white shadow-lg">
+              <h3 className="text-lg font-bold">Cocok untuk</h3>
+              <ul className="mt-4 space-y-3">
+                {RESELLER_FIT.map((f) => (
+                  <li key={f} className="flex items-start gap-2 text-sm">
+                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" aria-hidden />
+                    {f}
+                  </li>
+                ))}
+              </ul>
+              <a
+                href="#kontak"
+                className="mt-auto inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 pt-3 font-heading text-sm font-bold text-brand-primary transition hover:brightness-95 lg:mt-8"
+              >
+                Daftar Jadi Reseller
+                <ArrowRight className="h-4 w-4" aria-hidden />
+              </a>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      {/* === Cerita mitra === (menggantikan "Produk yang tersedia untuk mitra", 4 Des 2026) */}
+      <section className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
+        <SectionHeading
+          eyebrow="Cerita Mitra"
+          title="Bersama mitra infarm di lapangan"
+          desc="Testimoni reseller dan dokumentasi pengiriman pesanan partai besar ke mitra kami."
+        />
+        <div className="mt-10">
+          <PartnerGallerySlider items={PARTNER_GALLERY} />
+        </div>
+      </section>
+
+      {/* === Hubungi tim kami === (paling bawah, setelah Cerita Mitra, sebelum footer — 4 Des 2026; latar hijau muda) */}
       <section id="kontak" className="scroll-mt-20 bg-brand-light/30">
         <div className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
           <div className="text-center">
@@ -310,60 +364,6 @@ export default function BusinessPartnershipPage() {
               .
             </p>
           )}
-        </div>
-      </section>
-
-      {/* === Rincian Reseller === */}
-      <section id="reseller" className="scroll-mt-20 bg-white">
-        <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-          <SectionHeading
-            eyebrow="Program Reseller"
-            title="Jadi reseller infarm, jualan lebih tenang"
-            desc="Program reseller kami melayani pelaku usaha yang ingin menjual kembali produk infarm — offline maupun online."
-          />
-          <div className="mt-10 grid gap-8 lg:grid-cols-3">
-            <ul className="grid gap-4 sm:grid-cols-2 lg:col-span-2">
-              {RESELLER_BENEFITS.map((b) => (
-                <li key={b.title} className="flex gap-4 rounded-2xl bg-brand-surface p-5">
-                  <IconBadge Icon={b.Icon} small />
-                  <div>
-                    <h3 className="font-bold text-zinc-900">{b.title}</h3>
-                    <p className="mt-1 text-sm leading-relaxed text-zinc-600">{b.desc}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <aside className="flex flex-col rounded-2xl bg-brand-primary p-6 text-white shadow-lg">
-              <h3 className="text-lg font-bold">Cocok untuk</h3>
-              <ul className="mt-4 space-y-3">
-                {RESELLER_FIT.map((f) => (
-                  <li key={f} className="flex items-start gap-2 text-sm">
-                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" aria-hidden />
-                    {f}
-                  </li>
-                ))}
-              </ul>
-              <a
-                href="#kontak"
-                className="mt-auto inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 pt-3 font-heading text-sm font-bold text-brand-primary transition hover:brightness-95 lg:mt-8"
-              >
-                Daftar Jadi Reseller
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </a>
-            </aside>
-          </div>
-        </div>
-      </section>
-
-      {/* === Cerita mitra === (menggantikan "Produk yang tersedia untuk mitra", 4 Des 2026) */}
-      <section className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-        <SectionHeading
-          eyebrow="Cerita Mitra"
-          title="Bersama mitra infarm di lapangan"
-          desc="Testimoni reseller dan dokumentasi pengiriman pesanan partai besar ke mitra kami."
-        />
-        <div className="mt-10">
-          <PartnerGallerySlider items={PARTNER_GALLERY} />
         </div>
       </section>
 
