@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
-import { ChevronLeft, ChevronRight, Play, Quote } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Play, Quote, Volume2, VolumeX } from 'lucide-react'
 import type { PartnerGalleryItem } from '@/lib/data/partner-gallery'
 
 // === Posisi coverflow ===
@@ -63,6 +63,11 @@ const WHEEL_MIN_GAP_MS = 280
 export default function PartnerGallerySlider({ items }: { items: PartnerGalleryItem[] }) {
   const [active, setActive] = useState(0)
   const [inView, setInView] = useState(false)
+  // Suara video. Selalu mulai BISU: browser memblokir autoplay bersuara, dan video yang tak bisu
+  // justru tak mau berputar. Pengunjung menyalakannya lewat tombol speaker (ketukan = izin browser);
+  // pilihannya berlaku untuk video berikutnya juga.
+  const [soundOn, setSoundOn] = useState(false)
+  const activeVideoRef = useRef<HTMLVideoElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const dragStartX = useRef<number | null>(null)
   const n = items.length
@@ -123,6 +128,20 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
     }
   }, [n])
 
+  // Prop `muted` React tak selalu diterapkan ulang ke elemen, jadi status bisu diatur langsung.
+  // Bila browser tetap menolak memutar bersuara (tanpa ketukan sebelumnya), kembali bisu agar
+  // video tetap jalan.
+  useEffect(() => {
+    const v = activeVideoRef.current
+    if (!v) return
+    v.muted = !soundOn
+    v.play().catch(() => {
+      v.muted = true
+      setSoundOn(false)
+      void v.play().catch(() => {})
+    })
+  }, [soundOn, active, inView])
+
   if (n === 0) return null
 
   return (
@@ -164,11 +183,12 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
             >
               {showVideo ? (
                 <video
+                  ref={activeVideoRef}
                   src={item.src}
                   poster={item.poster}
                   className="h-full w-full object-cover"
                   autoPlay
-                  muted
+                  muted={!soundOn}
                   loop
                   playsInline
                   preload="metadata"
@@ -191,6 +211,22 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
                   className="object-cover"
                   draggable={false}
                 />
+              )}
+
+              {/* Tombol suara pada video yang sedang diputar */}
+              {showVideo && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setSoundOn((on) => !on)
+                  }}
+                  className="absolute top-3 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70"
+                  aria-label={soundOn ? 'Matikan suara' : 'Nyalakan suara'}
+                  aria-pressed={soundOn}
+                >
+                  {soundOn ? <Volume2 className="h-5 w-5" aria-hidden /> : <VolumeX className="h-5 w-5" aria-hidden />}
+                </button>
               )}
 
               {/* Penanda video pada slide yang belum diputar */}
