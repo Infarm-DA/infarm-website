@@ -3,8 +3,8 @@
 // Server Component tipis: metadata + header; isinya OrdersView (client). Punya header hijau sendiri
 // (di luar route group store), seperti /checkout.
 //
-// ?tab=selesai membuka tab Selesai langsung — dipakai redirect dari /review lama dan tautan
-// "Beri Ulasan" di halaman sukses checkout. ?tab=ulas (menu "Ulas Pesanan" di sidebar) hanya
+// ?tab=selesai membuka tab Selesai langsung — dipakai redirect dari /review lama.
+// ?tab=ulas (menu "Ulas Pesanan" di sidebar) hanya
 // menampilkan pesanan yang siap diulas.
 
 import type { Metadata } from 'next'

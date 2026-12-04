@@ -29,6 +29,7 @@ import {
   isOrderCancelled,
   resolveStepIndex,
 } from '@/lib/tracking'
+import { ARRIVED_LABEL } from '@/lib/order-arrival'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
 import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import { toTitleCase } from '@/lib/mengantar'
@@ -149,10 +150,18 @@ async function TrackResult({ order }: { order: Order }) {
   // tanggalnya. `order_status` tidak disentuh sama sekali.
   if (isDeliveredByCourier(eventLabels)) await markOrderDelivered(order.orderId)
 
-  const currentStep = resolveStepIndex(order.status, eventLabels)
+  // delivered_at yang sudah tersimpan juga dihitung "sampai tujuan" — riwayat kurir bisa gagal
+  // dibaca (Mengantar down) sementara tanggal terimanya sudah terkunci sebelumnya.
+  const currentStep = cancelled
+    ? resolveStepIndex(order.status, eventLabels)
+    : Math.max(resolveStepIndex(order.status, eventLabels), order.deliveredAt ? DELIVERED_STEP : -1)
   // Badge memakai sumber yang SAMA dengan stepper, bukan `order.status` mentah — kalau tidak,
-  // keduanya bisa saling bertentangan di layar yang sama.
-  const badgeStatus = displayStatus(order.status, eventLabels)
+  // keduanya bisa saling bertentangan di layar yang sama. Paket sampai tapi admin belum menandai
+  // Selesai → "Tiba" (label tampilan saja, lihat lib/order-arrival.ts), bukan "Selesai".
+  const badgeStatus =
+    !cancelled && currentStep >= DELIVERED_STEP && order.status !== 'Selesai'
+      ? ARRIVED_LABEL
+      : displayStatus(order.status, eventLabels)
 
   // Estimasi tiba memakai rumus yang SAMA dengan halaman sukses (estimateArrivalForOrder). Hanya
   // untuk pesanan lunas yang paketnya belum sampai: sebelum lunas kurir belum dipesan (janji yang

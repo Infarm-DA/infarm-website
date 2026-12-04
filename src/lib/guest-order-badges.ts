@@ -11,7 +11,7 @@
 import { getGuestEmail } from '@/lib/guest-email'
 import { isValidEmail, normalizeEmail } from '@/lib/email'
 import { setActiveOrderCount } from '@/lib/guest-phone'
-import { needsReview, splitBuyerOrders } from '@/lib/buyer-orders'
+import { reviewQueue, splitBuyerOrders } from '@/lib/buyer-orders'
 import type { PublicTrackOrder } from '@/types/public-order'
 
 const REVIEW_PENDING_COOKIE_NAME = 'infarm_review_pending'
@@ -89,9 +89,9 @@ export async function refreshOrderBadges(): Promise<void> {
     if (!res.ok) return
     const data: { orders?: PublicTrackOrder[] } = await res.json()
     const orders = Array.isArray(data.orders) ? data.orders : []
-    const { active, finished } = splitBuyerOrders(orders)
-    setActiveOrderCount(active.length)
-    setReviewPendingCount(finished.filter(needsReview).length)
+    setActiveOrderCount(splitBuyerOrders(orders).active.length)
+    // Dari SEMUA pesanan: paket yang sudah diterima bisa masih berstatus Dikirim (aktif).
+    setReviewPendingCount(reviewQueue(orders).length)
   } catch {
     // jaringan putus — biarkan badge lama
   }

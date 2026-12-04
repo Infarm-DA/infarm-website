@@ -9,16 +9,19 @@ export type CategoryOption = {
   label: string
 }
 
-// Urutan kategori sesuai tampilan di beranda & kapsul filter
+// Urutan kategori sesuai tampilan di beranda & kapsul filter.
+// Label diganti tim sales 2026-12-03; slug SENGAJA tetap (tersimpan di products.category + CHECK
+// constraint DB, nama berkas banner, dan URL ?category= yang sudah dibagikan/terindeks).
+// Mengganti nama tampilan cukup di sini — jangan ikut mengganti slug.
 export const PRODUCT_CATEGORIES: CategoryOption[] = [
-  { slug: 'paket', label: 'Paket' },
+  { slug: 'paket', label: 'Paket Berkebun' },
   { slug: 'media-tanam', label: 'Media Tanam' },
-  { slug: 'fertilizer', label: 'Fertilizer' },
-  { slug: 'garden-tools', label: 'Garden Tools' },
+  { slug: 'fertilizer', label: 'Nutrisi' },
+  { slug: 'garden-tools', label: 'Alat Berkebun' },
   { slug: 'hidroponik', label: 'Hidroponik' },
-  { slug: 'bag', label: 'Bag' },
-  { slug: 'benih-bca', label: 'Benih BCA' },
-  { slug: 'pot', label: 'Pot' },
+  { slug: 'bag', label: 'Planter Bag' },
+  { slug: 'benih-bca', label: 'Benih Premium' },
+  { slug: 'pot', label: 'Pot Tanaman' },
 ]
 
 // Mencari label tampilan dari slug kategori (atau undefined bila slug tak dikenal)

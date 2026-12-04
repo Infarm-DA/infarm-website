@@ -47,6 +47,13 @@ export function needsReview(order: Pick<PublicTrackOrder, 'review'>): boolean {
   return order.review.eligible && order.review.pendingProductIds.length > 0
 }
 
+// Daftar "Ulas Pesanan" (/pesanan-saya?tab=ulas) dan angka badge-nya. Diambil dari SEMUA pesanan,
+// bukan hanya yang Selesai: pesanan Dikirim yang paketnya sudah diterima (delivered_at) juga boleh
+// diulas, dan dulu justru terlewat karena daftar ini menyaring tab Selesai saja (bug 3 Des 2026).
+export function reviewQueue<T extends Pick<PublicTrackOrder, 'review'>>(orders: T[]): T[] {
+  return orders.filter(needsReview)
+}
+
 // Semua produk di pesanan sudah diulas. Pesanan tanpa produk tak pernah "sudah diulas".
 export function fullyReviewed(order: Pick<PublicTrackOrder, 'review'>): boolean {
   return order.review.totalCount > 0 && order.review.pendingProductIds.length === 0
@@ -54,10 +61,10 @@ export function fullyReviewed(order: Pick<PublicTrackOrder, 'review'>): boolean 
 
 // Urutan daftar untuk pembeli. Tidak mengubah array masukan.
 //
-// Kunci pertama: menunggu ulasan (0) sebelum yang tidak (1). Pesanan aktif tak pernah menunggu
-// ulasan (belum diterima), jadi di tab Aktif kunci ini seragam dan urutannya murni tanggal. Di tab
-// Selesai, yang perlu diulas naik ke atas — itu satu-satunya pekerjaan yang masih menunggu pembeli
-// di sana. Kunci kedua: tanggal terbaru dulu, di dalam tiap kelompok.
+// Kunci pertama: menunggu ulasan (0) sebelum yang tidak (1) — di tab Aktif maupun Selesai. Pesanan
+// AKTIF pun bisa menunggu ulasan: sejak PR #149 paket yang sudah diterima tetap berstatus Dikirim
+// sampai admin menandainya Selesai, sementara hak ulas terbuka sejak `delivered_at` terisi.
+// Kunci kedua: tanggal terbaru dulu, di dalam tiap kelompok.
 export function sortBuyerOrders<T extends Pick<PublicTrackOrder, 'review' | 'date'>>(orders: T[]): T[] {
   return [...orders].sort((a, b) => {
     const ka = needsReview(a) ? 0 : 1

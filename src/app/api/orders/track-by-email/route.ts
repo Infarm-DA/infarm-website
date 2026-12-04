@@ -108,6 +108,7 @@ export async function POST(request: Request) {
     trackingNumber: o.trackingNumber ?? null,
     courier: o.logistics?.courier || null,
     date: o.date,
+    ...(o.deliveredAt ? { deliveredAt: o.deliveredAt } : {}),
     customerNameMasked: maskName(o.customerName),
     items: o.items.map((it) => ({
       productId: it.productId, // dibutuhkan form ulasan untuk menunjuk produk yang diulas
