@@ -6,6 +6,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   canCheckMengantarAwb,
+  canPayUnpaid,
+  payUnpaidBlockReason,
   canRebook,
   checkMengantarAwbBlockReason,
   canRecordManualShipment,
@@ -165,7 +167,9 @@ describe('saldo Mengantar kurang', () => {
 
   it('Booking ulang DIBLOKIR — pesanannya sudah ada di Mengantar (Belum Dibayar)', () => {
     expect(canRebook(saldoKurang())).toBe(false)
-    expect(rebookBlockReason(saldoKurang())).toMatch(/Bayar Pesanan/)
+    expect(rebookBlockReason(saldoKurang())).toMatch(/Bayar & terbitkan resi/)
+    // CS tak boleh diarahkan membuat pesanan baru di dashboard (sumber kirim ganda)
+    expect(rebookBlockReason(saldoKurang())).toMatch(/JANGAN buat pesanan baru/)
   })
 
   it('booking gagal karena hal lain tetap boleh Booking ulang', () => {
@@ -186,5 +190,34 @@ describe('saldo Mengantar kurang', () => {
 
   it('"Catat resi manual" tetap tersedia sebagai jalan keluar terakhir', () => {
     expect(canRecordManualShipment(saldoKurang())).toBe(true)
+  })
+})
+
+describe('Bayar & terbitkan resi (saldo kurang, lapis 1)', () => {
+  const siapBayar = (over: Partial<ShipmentActionInput> = {}) =>
+    pesanan({
+      shipmentError: 'unpaid-balance: pesanan Mengantar 261203ULTHTK1 Belum Dibayar',
+      mengantarOrderId: '261203ULTHTK1',
+      mengantarBatchId: '6af6000000000000000000b1',
+      ...over,
+    })
+
+  it('boleh untuk pesanan saldo kurang yang batch-nya tersimpan', () => {
+    expect(canPayUnpaid(siapBayar())).toBe(true)
+  })
+
+  it('tanpa batch_id → ditolak dengan arahan bayar di dashboard lalu Cek resi', () => {
+    expect(payUnpaidBlockReason(siapBayar({ mengantarBatchId: undefined }))).toMatch(/Cek resi/)
+  })
+
+  it('tetap boleh walau ORDER_ID tak tersimpan (batch cukup untuk membayar)', () => {
+    expect(canPayUnpaid(siapBayar({ mengantarOrderId: undefined }))).toBe(true)
+  })
+
+  it('ditolak untuk booking gagal biasa, belum lunas, batal, atau sudah ber-resi', () => {
+    expect(canPayUnpaid(siapBayar({ shipmentError: 'http-error: 400' }))).toBe(false)
+    expect(canPayUnpaid(siapBayar({ paymentStatus: 'Menunggu' }))).toBe(false)
+    expect(canPayUnpaid(siapBayar({ status: 'Dibatalkan' }))).toBe(false)
+    expect(canPayUnpaid(siapBayar({ trackingNumber: 'JO8611932987' }))).toBe(false)
   })
 })

@@ -4,24 +4,21 @@
 //
 // ── Kenapa endpoint ini ada ──
 // Saat saldo kurang, Mengantar tetap membuat pesanannya tapi berstatus Belum Dibayar, tanpa resi.
-// Setelah admin mengisi saldo dan menekan "Bayar Pesanan" di dashboard Mengantar, resinya terbit di
-// sana — tapi tak pernah sampai ke kita: webhook status mencari pesanan lewat RESI, yang belum kita
-// punya. Sebelumnya satu-satunya jalan adalah menyalin resi dari dashboard ("Catat resi manual"),
-// dan "Booking ulang" justru berbahaya (memutar ulang jawaban tanpa resi, atau membuat pesanan kedua).
+// Bila pesanan itu dibayar di luar OMS (dashboard Mengantar), resinya terbit di sana tapi tak
+// pernah sampai ke kita: webhook status mencari pesanan lewat RESI, yang belum kita punya.
+// Jalur utamanya kini "Bayar & terbitkan resi" (pay-unpaid/route.ts); tombol ini cadangannya.
 //
 // ── Biaya: NOL ──
-// Hanya GET /order?order_id= — operasi BACA, gratis, tanpa efek samping. Tak ada POST /order dan
-// tak ada pembayaran lewat API ("Pay unpaid" Mengantar SENGAJA tak dipakai: itu memotong saldo).
+// Hanya GET /order?order_id= — operasi BACA, gratis, tanpa efek samping.
 
 import { NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { requireAdminRole } from '@/lib/oms-guard'
 import { logAdminActivity } from '@/lib/admin-activity'
-import { getOrderByOrderId, recordManualShipment } from '@/lib/mock-db/orders'
+import { getOrderByOrderId } from '@/lib/mock-db/orders'
 import { normalizeInvoiceId } from '@/lib/invoice-id'
 import { checkMengantarAwbBlockReason } from '@/lib/shipment-actions'
-import { lookupMengantarOrder } from '@/lib/mengantar-order-lookup'
-import { courierDisplayName, courierIdFromLabel } from '@/lib/mengantar-estimate'
+import { lookupAndRecordAwb } from '@/lib/unpaid-shipment'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -50,69 +47,55 @@ export async function POST(request: Request) {
 
   // Aturan yang sama dengan tombol di OMS, dinilai ulang di server dari data terkini.
   const alasan = checkMengantarAwbBlockReason(order)
-  if (alasan || !order.mengantarOrderId) {
-    return NextResponse.json({ error: alasan ?? 'ORDER_ID Mengantar tak tersimpan.', code: 'CHECK_AWB_NOT_ALLOWED' }, { status: 409 })
+  if (alasan) {
+    return NextResponse.json({ error: alasan, code: 'CHECK_AWB_NOT_ALLOWED' }, { status: 409 })
   }
 
-  const hasil = await lookupMengantarOrder(order.mengantarOrderId)
-  if (!hasil.ok) {
-    const pesan =
-      hasil.reason === 'not-found'
-        ? `Pesanan ${order.mengantarOrderId} tidak ditemukan di Mengantar. Mungkin sudah dihapus — cek dashboard Mengantar.`
-        : hasil.reason === 'not-configured'
-          ? 'Kunci API Mengantar belum dipasang di server ini.'
-          : 'Gagal menghubungi Mengantar. Coba lagi sebentar lagi.'
-    return NextResponse.json({ error: pesan, code: 'CHECK_AWB_LOOKUP_FAILED' }, { status: 502 })
-  }
-
-  const doc = hasil.doc
-  if (!doc.trackingNumber) {
-    // Masih Belum Dibayar, atau sudah dibayar tapi resi belum terbit (kurir memprosesnya beberapa saat).
-    const pesan =
-      doc.isPaid === false
-        ? 'Pesanan di Mengantar masih Belum Dibayar. Isi saldo, klik Bayar Pesanan di dashboard Mengantar, lalu cek lagi.'
-        : 'Pesanan sudah dibayar di Mengantar tapi resinya belum terbit. Coba cek lagi beberapa menit lagi.'
-    await logAdminActivity({
-      action: 'shipment.check_awb',
-      entityType: 'order',
-      entityId: invoice,
-      entityLabel: invoice,
-      details: { hasil: 'belum-ada-resi', mengantarOrderId: order.mengantarOrderId, isPaid: doc.isPaid ?? null },
-    })
-    return NextResponse.json({ invoice, found: false, isPaid: doc.isPaid ?? null, message: pesan })
-  }
-
-  // Resi ditemukan → dicatat lewat jalur yang sama dengan "Catat resi manual" (compare-and-swap:
-  // hanya menimpa pesanan yang masih tanpa resi; status tetap Diproses sampai kurir memindai).
-  const courier = courierDisplayName(courierIdFromLabel(order.logistics?.courier))
-  const service = doc.serviceCode ?? 'REG'
-  const simpan = await recordManualShipment(invoice, {
-    courier,
-    service,
-    trackingNumber: doc.trackingNumber,
-    ...(doc.mengantarObjectId ? { mengantarObjectId: doc.mengantarObjectId } : {}),
-  })
-  if (simpan === 'TAKEN') {
-    return NextResponse.json(
-      { error: 'Pesanan ini baru saja mendapat resi atau berubah keadaan. Muat ulang halaman.', code: 'CHECK_AWB_TAKEN' },
-      { status: 409 },
-    )
-  }
-  if (simpan === 'ERROR') {
-    return NextResponse.json(
-      { error: `Resi ${doc.trackingNumber} ditemukan tapi gagal disimpan. Catat resinya manual.` },
-      { status: 500 },
-    )
-  }
+  const hasil = await lookupAndRecordAwb(order)
 
   await logAdminActivity({
     action: 'shipment.check_awb',
     entityType: 'order',
     entityId: invoice,
     entityLabel: invoice,
-    details: { hasil: 'resi-tercatat', resi: doc.trackingNumber, mengantarOrderId: order.mengantarOrderId },
+    details: {
+      hasil: hasil.status,
+      mengantarOrderId: order.mengantarOrderId ?? null,
+      ...('trackingNumber' in hasil ? { resi: hasil.trackingNumber } : {}),
+    },
   })
 
-  revalidatePath('/oms/dashboard/orders')
-  return NextResponse.json({ invoice, found: true, trackingNumber: doc.trackingNumber, courier, service })
+  switch (hasil.status) {
+    case 'RECORDED':
+      revalidatePath('/oms/dashboard/orders')
+      return NextResponse.json({
+        invoice,
+        found: true,
+        trackingNumber: hasil.trackingNumber,
+        courier: hasil.courier,
+        service: hasil.service,
+      })
+    case 'NO_AWB':
+      return NextResponse.json({
+        invoice,
+        found: false,
+        isPaid: hasil.isPaid,
+        message:
+          hasil.isPaid === false
+            ? 'Pesanan di Mengantar masih Belum Dibayar. Isi saldo, lalu tekan "Bayar & terbitkan resi".'
+            : 'Pesanan sudah dibayar di Mengantar tapi resinya belum terbit. Coba cek lagi beberapa menit lagi.',
+      })
+    case 'TAKEN':
+      return NextResponse.json(
+        { error: 'Pesanan ini baru saja mendapat resi atau berubah keadaan. Muat ulang halaman.', code: 'CHECK_AWB_TAKEN' },
+        { status: 409 },
+      )
+    case 'SAVE_ERROR':
+      return NextResponse.json(
+        { error: `Resi ${hasil.trackingNumber} ditemukan tapi gagal disimpan. Catat resinya manual.` },
+        { status: 500 },
+      )
+    case 'LOOKUP_FAILED':
+      return NextResponse.json({ error: hasil.message, code: 'CHECK_AWB_LOOKUP_FAILED' }, { status: 502 })
+  }
 }

@@ -685,10 +685,15 @@ Penanganan kegagalan (poin penting — uang pembeli sudah masuk):
   Dikenali sebagai alasan `unpaid-balance` (`lib/mengantar-order-doc.ts`), identitas Mengantar
   (`ORDER_ID`/`_id`/`batch_id`) TETAP disimpan, kunci idempotensi tak diganti, dan **Booking ulang
   diblokir**: kunci lama hanya memutar ulang jawaban tanpa resi, kunci baru membuat pesanan kedua.
-  OMS & lonceng menulis "Saldo Mengantar tidak cukup" + langkahnya: isi saldo → **Bayar Pesanan** di
-  dashboard Mengantar (top-up saja TIDAK membayar otomatis) → tombol **"Cek resi di Mengantar"**
-  (`POST /api/oms/shipments/check-awb` → `GET /order?order_id=`, BACA/gratis) yang mencatat resinya.
-  API "Pay unpaid" Mengantar sengaja tak dipakai (memotong saldo = panggilan berbayar).
+  OMS & lonceng menulis "Saldo Mengantar tidak cukup" + langkahnya: **isi saldo → tombol "Bayar &
+  terbitkan resi"** di OMS (`POST /api/oms/shipments/pay-unpaid` → Mengantar `POST /order/pay-unpaid`
+  dengan `batch_id` tersimpan; BERBAYAR, admin + konfirmasi, lewat `mengantarWriteHost()`). Top-up
+  saja TIDAK membayar otomatis. Dashboard Mengantar sengaja tak dipakai lagi: CS yang membuat pesanan
+  BARU di sana selagi pesanan Belum Dibayar masih ada = kirim/resi ganda (keputusan pemilik 4 Des 2026).
+  Pay unpaid tak pernah membuat pesanan baru dan melewati batch yang sudah lunas (tak ditagih dua
+  kali). Resi 1 → dicatat langsung; selain itu dibaca ulang lewat ORDER_ID. Cadangan: **"Cek resi di
+  Mengantar"** (`POST /api/oms/shipments/check-awb` → `GET /order?order_id=`, BACA/gratis) untuk
+  pesanan yang terlanjur dibayar di dashboard atau batch-nya tak tersimpan.
 - **Kegagalan booking TIDAK membuat webhook membalas non-2xx.** Pembayarannya sah dan sudah
   tercatat; mengulang callback tak memperbaiki alamat yang salah, hanya menumpuk percobaan booking.
 - `BOOKED_BUT_NOT_SAVED` = resi terbit di Mengantar tapi gagal tercatat. Paling berbahaya (tak ada

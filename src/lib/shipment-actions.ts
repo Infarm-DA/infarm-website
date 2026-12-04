@@ -18,6 +18,7 @@ export type ShipmentActionInput = Pick<
   | 'shipmentBookingStartedAt'
   | 'shipmentError'
   | 'mengantarOrderId'
+  | 'mengantarBatchId'
 >
 
 // === Masa berlaku kunci booking (audit U5) ===
@@ -129,6 +130,26 @@ export function checkMengantarAwbBlockReason(order: ShipmentActionInput): string
 
 export function canCheckMengantarAwb(order: ShipmentActionInput): boolean {
   return checkMengantarAwbBlockReason(order) === null
+}
+
+// === Bayar & terbitkan resi (saldo kurang, lapis 1) ===
+//
+// Membayar pesanan Belum Dibayar yang SUDAH ada di Mengantar lewat POST /order/pay-unpaid, sehingga
+// admin tak perlu membuka dashboard Mengantar. Tak pernah membuat pesanan baru, dan batch yang sudah
+// lunas dilewati Mengantar (tak ditagih dua kali). Butuh batch_id dari jawaban booking.
+
+// Alasan "Bayar & terbitkan resi" TIDAK boleh dipakai, atau null bila boleh.
+export function payUnpaidBlockReason(order: ShipmentActionInput): string | null {
+  const dasar = checkMengantarAwbBlockReason(order)
+  if (dasar && !dasar.startsWith('Nomor pesanan Mengantar')) return dasar
+  if (!order.mengantarBatchId?.trim()) {
+    return 'Batch Mengantar tidak tersimpan, jadi tak bisa dibayar dari OMS. Bayar di dashboard Mengantar (Riwayat Pesanan → Bayar Pesanan), lalu Cek resi.'
+  }
+  return null
+}
+
+export function canPayUnpaid(order: ShipmentActionInput): boolean {
+  return payUnpaidBlockReason(order) === null
 }
 
 // === Catat resi manual ===

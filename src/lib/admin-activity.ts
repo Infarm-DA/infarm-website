@@ -35,6 +35,7 @@ export type AdminActivityAction =
   | 'shipment.cancel'
   | 'shipment.rebook'
   | 'shipment.manual'
+  | 'shipment.pay_unpaid' // "Bayar & terbitkan resi" — POST /order/pay-unpaid (BERBAYAR)
   | 'shipment.check_awb' // "Cek resi di Mengantar" — saldo kurang (MGT-91), GET saja
   | 'refund.create'
   | 'refund.xendit'

@@ -78,5 +78,7 @@ export function isUnpaidBalanceError(shipmentError: string | null | undefined): 
 
 // Teks yang dilihat admin. Satu sumber untuk OMS, lonceng, dan pesan route.
 export const UNPAID_BALANCE_LABEL = 'Saldo Mengantar tidak cukup'
+// Jalur utamanya 2 langkah tanpa membuka dashboard Mengantar (lapis 1, 4 Des 2026): membuat pesanan
+// BARU di dashboard justru sumber kirim ganda, karena pesanan Belum Dibayar yang lama masih ada.
 export const UNPAID_BALANCE_STEPS =
-  'Pesanan sudah dibuat di Mengantar tapi Belum Dibayar. 1) Isi saldo Mengantar. 2) Di dashboard Mengantar → Riwayat Pesanan, klik Bayar Pesanan. 3) Tekan "Cek resi di Mengantar" di OMS. Jangan Booking ulang — pesanannya sudah ada.'
+  'Pesanan sudah dibuat di Mengantar tapi Belum Dibayar. 1) Isi saldo Mengantar. 2) Tekan "Bayar & terbitkan resi" di OMS. JANGAN buat pesanan baru di dashboard Mengantar dan jangan Booking ulang — pesanannya sudah ada.'

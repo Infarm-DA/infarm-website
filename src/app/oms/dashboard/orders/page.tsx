@@ -20,6 +20,7 @@ import { ORDER_ITEM_EXPORT_HEADERS, orderExportFileName, orderItemExportRows } f
 import { ORDER_ISSUE_META, isOrderIssueKind } from '@/lib/order-issues'
 import {
   canCheckMengantarAwb,
+  canPayUnpaid,
   canRebook,
   canRecordManualShipment,
   type ManualShipmentInput,
@@ -376,25 +377,65 @@ function OrdersContent() {
         setToast(data.message ?? 'Resi belum terbit di Mengantar.')
         return
       }
-      const resi = data.trackingNumber
-      setOrders((prev) =>
-        prev.map((x) =>
-          x.orderId === target.orderId
-            ? {
-                ...x,
-                trackingNumber: resi,
-                shipmentStatus: 'BOOKED',
-                shipmentError: undefined,
-                logistics: { courier: data.courier ?? x.logistics?.courier ?? '', service: data.service ?? x.logistics?.service ?? '' },
-              }
-            : x,
-        ),
-      )
-      setToast(`Resi ${resi} tercatat untuk ${target.orderId}.`)
+      catatResiDiBaris(target, data.trackingNumber, data.courier, data.service)
     } catch {
       setToast('Gagal menghubungi server. Coba lagi.')
     } finally {
       setMengecekResi('')
+    }
+  }
+
+  // Baris pesanan diperbarui di tempat setelah resi tercatat (Cek resi / Bayar & terbitkan resi).
+  function catatResiDiBaris(target: Order, resi: string, courier?: string, service?: string) {
+    setOrders((prev) =>
+      prev.map((x) =>
+        x.orderId === target.orderId
+          ? {
+              ...x,
+              trackingNumber: resi,
+              shipmentStatus: 'BOOKED',
+              shipmentError: undefined,
+              logistics: { courier: courier ?? x.logistics?.courier ?? '', service: service ?? x.logistics?.service ?? '' },
+            }
+          : x,
+      ),
+    )
+    setToast(`Resi ${resi} tercatat untuk ${target.orderId}.`)
+  }
+
+  // "Bayar & terbitkan resi" — membayar pesanan Belum Dibayar yang SUDAH ada di Mengantar (saldo
+  // kurang saat booking, MGT-91) tanpa membuka dashboard Mengantar. Konfirmasi wajib: memotong saldo.
+  const [membayarMengantar, setMembayarMengantar] = useState('')
+  async function bayarTerbitkanResi(target: Order) {
+    if (membayarMengantar) return
+    const yakin = window.confirm(
+      `Bayar pengiriman ${target.orderId} di Mengantar?\n\n` +
+        'Saldo Mengantar dipotong sebesar ongkir pesanan ini, lalu resi terbit. ' +
+        'Pastikan saldo sudah diisi. Tidak membuat pesanan baru dan tidak akan ditagih dua kali.',
+    )
+    if (!yakin) return
+    setMembayarMengantar(target.orderId)
+    try {
+      const res = await fetch('/api/oms/shipments/pay-unpaid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ invoice: target.orderId }),
+      })
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string
+        trackingNumber?: string
+        courier?: string
+        service?: string
+      }
+      if (!res.ok || !data.trackingNumber) {
+        setToast(data.error ?? 'Pembayaran ke Mengantar gagal diproses.')
+        return
+      }
+      catatResiDiBaris(target, data.trackingNumber, data.courier, data.service)
+    } catch {
+      setToast('Gagal menghubungi server. Coba lagi.')
+    } finally {
+      setMembayarMengantar('')
     }
   }
 
@@ -1095,14 +1136,29 @@ function OrdersContent() {
                           canCheckMengantarAwb(order) ||
                           (order.shipmentStatus && canRecordManualShipment(order))) && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            {/* Saldo kurang: pengganti Booking ulang (yang diblokir untuk kasus ini) */}
+                            {/* Saldo kurang: pengganti Booking ulang (yang diblokir untuk kasus ini).
+                                Jalur utama = bayar dari OMS; Cek resi = cadangan bila dibayar di
+                                dashboard Mengantar atau batch-nya tak tersimpan. */}
+                            {canPayUnpaid(order) && (
+                              <button
+                                type="button"
+                                onClick={() => bayarTerbitkanResi(order)}
+                                disabled={Boolean(membayarMengantar)}
+                                title={UNPAID_BALANCE_STEPS}
+                                className="whitespace-nowrap rounded-full bg-amber-500 px-2 py-1 font-sans text-[11px] font-semibold text-white transition hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                              >
+                                {membayarMengantar === order.orderId ? 'Membayar…' : 'Bayar & terbitkan resi'}
+                              </button>
+                            )}
                             {canCheckMengantarAwb(order) && (
                               <button
                                 type="button"
                                 onClick={() => cekResiMengantar(order)}
                                 disabled={Boolean(mengecekResi)}
-                                title={UNPAID_BALANCE_STEPS}
-                                className="whitespace-nowrap rounded-full border border-amber-400 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50"
+                                title="Membaca pesanan di Mengantar (gratis). Pakai bila pesanan sudah dibayar di dashboard Mengantar."
+                                className={canPayUnpaid(order)
+                                  ? 'whitespace-nowrap rounded-full px-2 py-1 font-sans text-[11px] font-medium text-gray-500 underline decoration-dotted underline-offset-2 transition hover:text-gray-700 disabled:cursor-not-allowed disabled:opacity-50'
+                                  : 'whitespace-nowrap rounded-full border border-amber-400 px-2 py-1 font-sans text-[11px] font-semibold text-amber-800 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-50'}
                               >
                                 {mengecekResi === order.orderId ? 'Mengecek…' : 'Cek resi di Mengantar'}
                               </button>
