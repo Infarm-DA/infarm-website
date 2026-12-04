@@ -2,6 +2,7 @@
 // Slider "Cerita Mitra" model coverflow (slide tengah besar, kiri-kanan miring & meredup) untuk
 // halaman Business & Partnership. Mendukung foto dan video pendek.
 //
+// Geser: panah, titik, klik slide samping, swipe jari/mouse, usapan dua jari touchpad, tombol ←/→.
 // Hemat data: video HANYA dirender (dan diunduh) untuk slide aktif saat section terlihat di layar;
 // slide lain cukup menampilkan poster. Jadi membuka halaman tak mengunduh video sama sekali.
 
@@ -43,10 +44,15 @@ function slideStyle(d: number): React.CSSProperties {
   return { transform: `translateX(calc(-50% + ${sign * 130}%)) scale(0.5)`, zIndex: 0, opacity: 0 }
 }
 
-// Gambar yang mewakili slide (poster untuk video) — dipakai juga sebagai latar buram
-function coverOf(item: PartnerGalleryItem): string {
-  return item.type === 'video' ? item.poster : item.src
+// Gambar yang mewakili slide: foto, atau poster video (null bila video tanpa poster)
+function coverOf(item: PartnerGalleryItem): string | null {
+  return item.type === 'video' ? (item.poster ?? null) : item.src
 }
+
+// Usapan dua jari touchpad (wheel horizontal): jarak minimum untuk pindah slide, dan jeda tanpa
+// event yang dianggap akhir satu usapan. Satu usapan (termasuk ekor inersianya) = satu slide.
+const WHEEL_THRESHOLD = 40
+const WHEEL_GESTURE_END_MS = 220
 
 // === Komponen ===
 
@@ -69,13 +75,44 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
     return () => io.disconnect()
   }, [])
 
+  // Geser dua jari di touchpad. Listener native (passive: false) karena preventDefault diperlukan
+  // agar usapan horizontal tak memicu "kembali ke halaman sebelumnya" di browser; onWheel React
+  // terpasang pasif. Usapan yang dominan vertikal dibiarkan — halaman tetap bisa di-scroll.
+  useEffect(() => {
+    const el = rootRef.current
+    if (!el) return
+    let accum = 0
+    let fired = false
+    let endTimer: ReturnType<typeof setTimeout> | undefined
+    const onWheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
+      e.preventDefault()
+      clearTimeout(endTimer)
+      endTimer = setTimeout(() => {
+        accum = 0
+        fired = false
+      }, WHEEL_GESTURE_END_MS)
+      if (fired) return
+      accum += e.deltaX
+      if (Math.abs(accum) >= WHEEL_THRESHOLD) {
+        fired = true
+        const step = accum > 0 ? 1 : -1
+        setActive((a) => (((a + step) % n) + n) % n)
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      clearTimeout(endTimer)
+    }
+  }, [n])
+
   if (n === 0) return null
-  const current = items[active]
 
   return (
     <div
       ref={rootRef}
-      className="relative isolate overflow-hidden rounded-3xl bg-brand-dark px-2 py-10 sm:py-14"
+      className="relative isolate overflow-hidden px-2 py-4 [overscroll-behavior-x:contain] outline-none"
       onKeyDown={(e) => {
         if (e.key === 'ArrowLeft') go(active - 1)
         if (e.key === 'ArrowRight') go(active + 1)
@@ -95,19 +132,6 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
       aria-label="Cerita mitra infarm"
       tabIndex={0}
     >
-      {/* Latar: foto slide aktif diburamkan */}
-      <div aria-hidden className="absolute inset-0 -z-10">
-        <Image
-          key={coverOf(current)}
-          src={coverOf(current)}
-          alt=""
-          fill
-          sizes="100vw"
-          className="scale-110 object-cover opacity-40 blur-2xl"
-        />
-        <div className="absolute inset-0 bg-black/40" />
-      </div>
-
       {/* Panggung coverflow */}
       <div className="relative mx-auto h-[380px] max-w-5xl select-none [perspective:1200px] sm:h-[460px]">
         {items.map((item, i) => {
@@ -117,7 +141,7 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
           return (
             <div
               key={`${item.src}-${i}`}
-              className="absolute top-0 left-1/2 aspect-[3/4] h-full overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/10 transition-all duration-500 ease-out motion-reduce:transition-none"
+              className="absolute top-0 left-1/2 aspect-[3/4] h-full overflow-hidden rounded-2xl bg-zinc-200 shadow-xl ring-1 ring-black/5 transition-all duration-500 ease-out motion-reduce:transition-none"
               style={slideStyle(d)}
               aria-hidden={!isActive}
               onClick={() => !isActive && go(i)}
@@ -133,9 +157,18 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
                   playsInline
                   preload="metadata"
                 />
+              ) : coverOf(item) === null ? (
+                // Video CONTOH tanpa poster: tampilkan bingkai awal (unduh sebagian kecil video)
+                <video
+                  src={`${item.src}#t=0.1`}
+                  className="h-full w-full object-cover"
+                  muted
+                  playsInline
+                  preload="metadata"
+                />
               ) : (
                 <Image
-                  src={coverOf(item)}
+                  src={coverOf(item) as string}
                   alt={isActive ? item.title : ''}
                   fill
                   sizes="(min-width: 640px) 345px, 285px"
@@ -177,7 +210,7 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
         <button
           type="button"
           onClick={() => go(active - 1)}
-          className="absolute top-1/2 left-1 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/30 sm:left-4"
+          className="absolute top-1/2 left-1 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white text-brand-primary shadow-md ring-1 ring-brand-light/60 transition hover:bg-brand-surface sm:left-4"
           aria-label="Slide sebelumnya"
         >
           <ChevronLeft className="h-6 w-6" aria-hidden />
@@ -185,7 +218,7 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
         <button
           type="button"
           onClick={() => go(active + 1)}
-          className="absolute top-1/2 right-1 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur transition hover:bg-white/30 sm:right-4"
+          className="absolute top-1/2 right-1 z-40 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white text-brand-primary shadow-md ring-1 ring-brand-light/60 transition hover:bg-brand-surface sm:right-4"
           aria-label="Slide berikutnya"
         >
           <ChevronRight className="h-6 w-6" aria-hidden />
@@ -199,7 +232,7 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
             key={`dot-${i}`}
             type="button"
             onClick={() => go(i)}
-            className={`h-2 rounded-full transition-all ${i === active ? 'w-6 bg-white' : 'w-2 bg-white/40 hover:bg-white/70'}`}
+            className={`h-2 rounded-full transition-all ${i === active ? 'w-6 bg-brand-primary' : 'w-2 bg-brand-light hover:bg-brand-primary/60'}`}
             aria-label={`Slide ${i + 1}: ${item.title}`}
             aria-current={i === active}
           />

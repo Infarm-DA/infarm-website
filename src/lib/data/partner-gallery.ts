@@ -9,7 +9,11 @@
 // - Foto  : public/images/mitra/<nama>.webp, lebar ±1200px, ±100–200 KB.
 // - Video : public/videos/mitra/<nama>.mp4, H.264 720p, TANPA suara, ±15 dtk, ±2–3 MB,
 //           WAJIB punya `poster` (.webp) — slide yang tak aktif hanya menampilkan poster,
-//           videonya baru diunduh saat slidenya aktif & terlihat di layar.
+//           videonya baru diunduh saat slidenya aktif & terlihat di layar. Tanpa poster, slide
+//           tak aktif memuat potongan awal video sebagai gambar (lebih boros) — hanya untuk contoh.
+//
+// Menambah video: taruh berkas di public/videos/mitra/, lalu tambahkan entri
+//   { type: 'video', src: '/videos/mitra/<nama>.mp4', title: '…', subtitle: '…' }
 // Jangan unggah video mentah dari HP (30–80 MB per 15 dtk) — kompres dulu.
 
 export type PartnerGalleryItem =
@@ -23,7 +27,7 @@ export type PartnerGalleryItem =
   | {
       type: 'video'
       src: string
-      poster: string
+      poster?: string // sampul .webp — WAJIB untuk video asli; boleh kosong untuk video CONTOH
       title: string
       subtitle?: string
       quote?: string
