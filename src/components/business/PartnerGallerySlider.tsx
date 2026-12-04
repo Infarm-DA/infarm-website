@@ -52,7 +52,10 @@ function coverOf(item: PartnerGalleryItem): string | null {
 // Usapan dua jari touchpad (wheel horizontal): jarak minimum untuk pindah slide, dan jeda tanpa
 // event yang dianggap akhir satu usapan. Satu usapan (termasuk ekor inersianya) = satu slide.
 const WHEEL_THRESHOLD = 40
-const WHEEL_GESTURE_END_MS = 220
+const WHEEL_GESTURE_END_MS = 150
+// Jeda minimum antar-pindah lewat touchpad (≈ durasi transisi slide) — usapan berikutnya
+// sebelum jeda ini dianggap bagian dari usapan yang sama
+const WHEEL_MIN_GAP_MS = 280
 
 // === Komponen ===
 
@@ -83,19 +86,32 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
     if (!el) return
     let accum = 0
     let fired = false
+    let firedAt = 0
+    let lastAbs = 0
     let endTimer: ReturnType<typeof setTimeout> | undefined
+    const reset = () => {
+      accum = 0
+      fired = false
+    }
     const onWheel = (e: WheelEvent) => {
       if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
       e.preventDefault()
+      const abs = Math.abs(e.deltaX)
+      // Usapan baru bisa datang SEBELUM ekor inersia usapan sebelumnya habis (event tak pernah
+      // berhenti 220 ms, jadi usapan kedua dulu tertelan — terasa "tersendat"). Inersia selalu
+      // MELEMAH; delta yang tiba-tiba menguat lagi = jari menyapu lagi → mulai usapan baru.
+      // Jeda minimum setelah pindah mencegah satu usapan panjang terhitung dua kali.
+      if (fired && performance.now() - firedAt > WHEEL_MIN_GAP_MS && abs > lastAbs * 1.5 && abs > 6) {
+        reset()
+      }
+      lastAbs = abs
       clearTimeout(endTimer)
-      endTimer = setTimeout(() => {
-        accum = 0
-        fired = false
-      }, WHEEL_GESTURE_END_MS)
+      endTimer = setTimeout(reset, WHEEL_GESTURE_END_MS)
       if (fired) return
       accum += e.deltaX
       if (Math.abs(accum) >= WHEEL_THRESHOLD) {
         fired = true
+        firedAt = performance.now()
         const step = accum > 0 ? 1 : -1
         setActive((a) => (((a + step) % n) + n) % n)
       }
