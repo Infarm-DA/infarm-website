@@ -273,10 +273,12 @@ mengambang. Jangan menambah lapis baru tanpa memperbarui tabel ini.
 
 - Dibuka dari footer beranda ("Jelajahi Pilihan" → Business & Partnership, menggantikan "Reseller"
   yang dulu tak bisa diklik, 30 Nov 2026). Server Component statis di `(store)/business-partnership/`,
-  tanpa baca DB; footer ikut dipasang di bawahnya.
-- Isi: hero + kolase foto kategori, tiga jalur (Reseller, Corporate, Pembelian Partai Besar),
-  keuntungan reseller, rincian corporate & partai besar, kategori produk (tautan ke katalog),
-  empat langkah bermitra, dan **Hubungi Tim Kami** (`#kontak`).
+  tanpa baca DB; footer ikut dipasang di bawahnya TANPA blok Our Achievements & Bersertifikat
+  (`<Footer showAchievements={false} />`, 4 Des 2026 — beranda tetap menampilkannya).
+- Isi (urut, sejak 4 Des 2026): hero + kolase foto kategori, tiga jalur (Reseller, Corporate,
+  Pembelian Partai Besar), **Hubungi Tim Kami** (`#kontak`, latar hijau muda), keuntungan reseller,
+  dan kategori produk (tautan ke katalog). Kartu Corporate & Partai Besar menuju `#kontak`; rincian
+  keduanya dan "empat langkah bermitra" dihapus atas permintaan pemilik.
 - Kontak tim sales di **`src/lib/data/business-contact.ts`** (`SALES_PHONES` dua nomor format
   `08…`, `SALES_EMAIL`). Nomor/email kosong atau tak valid → kartu "Segera tersedia" tanpa tombol;
   selama semua nomor kosong, tombol hero menuju `#kontak` dan muncul tautan WhatsApp CS. Jangan
