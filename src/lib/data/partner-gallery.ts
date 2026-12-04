@@ -12,9 +12,20 @@
 //           videonya baru diunduh saat slidenya aktif & terlihat di layar. Tanpa poster, slide
 //           tak aktif memuat potongan awal video sebagai gambar (lebih boros) — hanya untuk contoh.
 //
-// Menambah video: taruh berkas di public/videos/mitra/, lalu tambahkan entri
-//   { type: 'video', src: '/videos/mitra/<nama>.mp4', title: '…', subtitle: '…' }
+// LOKASI VIDEO (uji 4 Des 2026): Supabase Storage, bucket publik 'product-images', folder mitra/.
+// URL disusun dari NEXT_PUBLIC_SUPABASE_URL lewat mitraMediaUrl(), jadi tiap lingkungan membaca
+// Storage-nya SENDIRI: localhost & preview → project preview; production → project production.
+// ⚠️ Berkas yang diunggah ke preview TIDAK otomatis ada di production — unggah ulang ke sana
+// sebelum merge, atau video production akan 404. Lokasi final (Storage vs public/) belum diputuskan.
+//
+// Menambah video: unggah ke product-images/mitra/<nama>.mp4 (nama tanpa spasi), lalu entri
+//   { type: 'video', src: mitraMediaUrl('<nama>.mp4'), title: '…', subtitle: '…' }
 // Jangan unggah video mentah dari HP (30–80 MB per 15 dtk) — kompres dulu.
+
+// URL publik berkas di Storage folder mitra/ untuk lingkungan yang sedang berjalan
+export function mitraMediaUrl(file: string): string {
+  return `${process.env.NEXT_PUBLIC_SUPABASE_URL}/storage/v1/object/public/product-images/mitra/${file}`
+}
 
 export type PartnerGalleryItem =
   | {
@@ -33,6 +44,8 @@ export type PartnerGalleryItem =
       quote?: string
     }
 
+// Video vidio-testing-1..3.mp4 = CONTOH dari pemilik (4 Des 2026, 1,5–1,8 MB, tanpa poster), baru
+// diunggah ke Storage PREVIEW. Video ke-4 (±9 MB) sengaja tak dipakai.
 export const PARTNER_GALLERY: PartnerGalleryItem[] = [
   {
     type: 'image',
@@ -42,8 +55,8 @@ export const PARTNER_GALLERY: PartnerGalleryItem[] = [
     quote: 'Contoh testimoni reseller — ganti dengan kutipan asli dari tim sales.',
   },
   {
-    type: 'image',
-    src: '/images/categories/media-tanam.webp',
+    type: 'video',
+    src: mitraMediaUrl('vidio-testing-1.mp4'),
     title: 'Bongkar Muat Gudang',
     subtitle: 'Pembelian partai besar · Contoh',
   },
@@ -55,8 +68,8 @@ export const PARTNER_GALLERY: PartnerGalleryItem[] = [
     quote: 'Contoh testimoni kedua — produk cepat laku, pengiriman tepat waktu.',
   },
   {
-    type: 'image',
-    src: '/images/categories/paket.webp',
+    type: 'video',
+    src: mitraMediaUrl('vidio-testing-2.mp4'),
     title: 'Pengiriman Corporate',
     subtitle: 'Corporate · Contoh',
   },
@@ -68,8 +81,8 @@ export const PARTNER_GALLERY: PartnerGalleryItem[] = [
     quote: 'Contoh testimoni ketiga.',
   },
   {
-    type: 'image',
-    src: '/images/categories/bag.webp',
+    type: 'video',
+    src: mitraMediaUrl('vidio-testing-3.mp4'),
     title: 'Muat Truk Partai Besar',
     subtitle: 'Pembelian partai besar · Contoh',
   },
