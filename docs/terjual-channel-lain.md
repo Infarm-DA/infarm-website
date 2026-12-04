@@ -23,6 +23,15 @@ yang sama di channel lain (marketplace, toko mitra). Ditambahkan 2026-10-22 atas
 > Angka wajib dari **laporan penjualan nyata**. Angka karangan = informasi menyesatkan bagi konsumen
 > (UU 8/1999 Pasal 9–10) dan melanggar kebijakan iklan Meta.
 
+## Riwayat isi data
+
+| Diperbarui | SKU | Sumber & sifat angka |
+|---|---|---|
+| 2026-12-04 | 351 (semua SKU **aktif**) | **Batas bawah** penjualan marketplace per SKU, ditetapkan per kategori: Benih BCA 100, Fertilizer 200, Garden Tools & Hidroponik 150, Media Tanam/Pot/Paket 50, Bag 500. Pemilik menyatakan setiap SKU aktif terjual **minimal** sebanyak itu di marketplace (Shopee Infarm menampilkan 1RB+–10RB+ per listing). Toko menulisnya dengan `formatSold` sebagai "100+", "500+" = "paling sedikit". SKU arsip & khusus isi paket sengaja tak diisi. Sumber file: `READY TO UPLOAD DATABASE - Terjual.csv` dari pemilik. |
+
+Bila produk baru ditayangkan dan BELUM pernah terjual di marketplace, JANGAN ikut diberi angka
+kategori — batas bawah itu hanya benar untuk produk yang memang sudah laku di sana.
+
 ## Perintah
 
 ```bash
