@@ -1,6 +1,6 @@
 # Terjual di channel lain ("N terjual" gabungan)
 
-Angka **"N terjual"** di kartu produk dan halaman detail bisa ditambah penjualan **nyata** produk
+Angka **"N terjual"** di kartu beranda, kartu katalog `/products`, dan halaman detail bisa ditambah penjualan **nyata** produk
 yang sama di channel lain (marketplace, toko mitra). Ditambahkan 2026-10-22 atas permintaan pemilik.
 
 **Tidak ada apa pun di database atau OMS.** Data dan saklarnya ada di satu file kode:

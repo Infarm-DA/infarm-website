@@ -43,6 +43,15 @@ describe('toCatalogItems', () => {
     expect(items[1]).not.toHaveProperty('description')
     expect(items[1]).not.toHaveProperty('images')
   })
+
+  it('menyertakan jumlah terjual hanya bila ada', () => {
+    const items = toCatalogItems(
+      [prod('a', '2026-10-02T00:00:00Z'), prod('b', '2026-10-01T00:00:00Z')],
+      { a: 150, b: 0 },
+    )
+    expect(items[0].soldCount).toBe(150)
+    expect(items[1]).not.toHaveProperty('soldCount')
+  })
 })
 
 describe('catalogPriorityImages', () => {

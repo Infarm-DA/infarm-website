@@ -5,7 +5,7 @@
 import { Suspense } from 'react'
 import { preload } from 'react-dom'
 import ProductCatalog from '@/components/product/ProductCatalog'
-import { getCachedProducts } from '@/lib/mock-db/cached-reads'
+import { getCachedDisplaySoldCounts, getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { catalogPriorityImages, toCatalogItems } from '@/lib/catalog-items'
 import type { Metadata } from 'next'
 
@@ -22,7 +22,8 @@ export const metadata: Metadata = {
 export const revalidate = 3600
 
 export default async function ProductsPage() {
-  const items = toCatalogItems(await getCachedProducts())
+  const [products, soldCounts] = await Promise.all([getCachedProducts(), getCachedDisplaySoldCounts()])
+  const items = toCatalogItems(products, soldCounts)
 
   // Foto kartu teratas diunduh bersamaan dengan JavaScript, bukan menunggu kartu dirender.
   for (const href of catalogPriorityImages(items)) {
