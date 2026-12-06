@@ -8,6 +8,7 @@
 import { NextResponse } from 'next/server'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { tampilDiToko } from '@/lib/khusus-paket'
+import { getCategoryLabel } from '@/lib/data/categories'
 import type { Product } from '@/types/product'
 import { publicCacheHeaders } from '@/lib/cdn-cache'
 
@@ -34,12 +35,16 @@ export async function GET(request: Request) {
       badge: p.badge,
     }))
 
-  // Cocokkan nama atau kategori (termasuk kategori tanpa tanda hubung: "garden-tools" → "garden tools")
+  // Cocokkan nama, slug kategori ("garden-tools" → "garden tools"), DAN nama tampilan kategori
+  // ("Alat Berkebun") — slug tak lagi sama dengan nama yang dilihat pembeli sejak 2026-12-03.
   const products = pool
     .filter((p) => {
       const name = p.name.toLowerCase()
       const cat = p.category.toLowerCase()
-      return name.includes(q) || cat.includes(q) || cat.replace(/-/g, ' ').includes(q)
+      const label = (getCategoryLabel(p.category) ?? '').toLowerCase()
+      return (
+        name.includes(q) || cat.includes(q) || cat.replace(/-/g, ' ').includes(q) || label.includes(q)
+      )
     })
     .slice(0, MAX_RESULTS)
 

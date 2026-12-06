@@ -27,6 +27,7 @@ import type {
   RefundStatus,
 } from '@/types/order'
 import { formatDateTime, formatRupiah } from '@/lib/format'
+import { ARRIVED_LABEL, isArrived } from '@/lib/order-arrival'
 import {
   applyStatusSnapshots,
   shouldRefreshOnFocus,
@@ -1116,6 +1117,13 @@ function OrdersContent() {
                           <StatusBadge status={order.status} />
                         ) : (
                           <span className="text-gray-300">—</span>
+                        )}
+                        {/* Paket sudah diterima pembeli, tinggal ditandai Selesai. Label tampilan
+                            saja — status DB tetap Dikirim (lib/order-arrival.ts). */}
+                        {isArrived(order) && (
+                          <span className="mt-1 block w-fit whitespace-nowrap rounded-full bg-emerald-50 px-2 py-0.5 font-sans text-[11px] font-semibold text-emerald-700">
+                            {ARRIVED_LABEL}
+                          </span>
                         )}
                         {/* Stok pesanan batal yang gagal kembali ke gudang (audit U4). Tanpa tanda
                             ini stoknya hilang diam-diam: tak terjual dan tak tersedia di toko. */}
