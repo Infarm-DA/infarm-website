@@ -115,6 +115,8 @@ export async function bookShipmentForPaidOrder(
     await updateShipment(invoice, {
       booked: false,
       error: `${result.reason}: ${result.detail}`,
+      ...(result.pickupDate ? { pickupDate: result.pickupDate } : {}),
+      ...(result.pickupTimeId ? { pickupTimeId: result.pickupTimeId } : {}),
       ...(result.mengantarObjectId ? { mengantarObjectId: result.mengantarObjectId } : {}),
       ...(result.mengantarOrderId ? { mengantarOrderId: result.mengantarOrderId } : {}),
       ...(result.mengantarBatchId ? { mengantarBatchId: result.mengantarBatchId } : {}),

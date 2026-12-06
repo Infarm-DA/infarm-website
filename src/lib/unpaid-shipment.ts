@@ -33,6 +33,7 @@ export async function recordAwb(
     courier,
     service,
     trackingNumber,
+    keepPickup: true,
     ...(mengantarObjectId ? { mengantarObjectId } : {}),
   })
   if (simpan === 'TAKEN') return { status: 'TAKEN' }

@@ -79,6 +79,8 @@ describe('bookShipmentForPaidOrder — kunci BOOKING', () => {
       detail: 'pesanan Mengantar 261203ULTHTK1 Belum Dibayar',
       mengantarObjectId: '6af6000000000000000000a1',
       mengantarOrderId: '261203ULTHTK1',
+      pickupDate: '2026-12-07',
+      pickupTimeId: 'slot-1',
     })
 
     const hasil = await bookShipmentForPaidOrder(order, '[uji]')
@@ -89,6 +91,9 @@ describe('bookShipmentForPaidOrder — kunci BOOKING', () => {
       error: 'unpaid-balance: pesanan Mengantar 261203ULTHTK1 Belum Dibayar',
       mengantarObjectId: '6af6000000000000000000a1',
       mengantarOrderId: '261203ULTHTK1',
+      // Slot jemput ikut disimpan: tanpa ini paket hilang dari kartu Penjemputan setelah dibayar
+      pickupDate: '2026-12-07',
+      pickupTimeId: 'slot-1',
     })
     // Pesanannya PASTI ada di Mengantar — kunci baru justru membuat pesanan kedua
     expect(setShipmentAttempt).not.toHaveBeenCalled()

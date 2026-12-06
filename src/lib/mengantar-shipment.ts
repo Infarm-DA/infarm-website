@@ -107,6 +107,9 @@ export type ShipmentResult =
       mengantarObjectId?: string
       mengantarOrderId?: string
       mengantarBatchId?: string
+      // Slot jemput yang sudah dipesan bersama pesanan itu — berlaku begitu ongkirnya dibayar.
+      pickupDate?: string
+      pickupTimeId?: string
     }
 
 export type ShipmentFailureReason =
@@ -406,10 +409,12 @@ export async function createShipmentOrder(
       return {
         ok: false,
         reason: 'unpaid-balance',
-        detail: `pesanan Mengantar ${doc?.mengantarOrderId ?? '(tanpa ORDER_ID)'} Belum Dibayar — isi saldo, Bayar Pesanan di dashboard Mengantar, lalu Cek resi`,
+        detail: `pesanan Mengantar ${doc?.mengantarOrderId ?? '(tanpa ORDER_ID)'} Belum Dibayar — isi saldo, lalu tekan Bayar & terbitkan resi di OMS`,
         ...(doc?.mengantarObjectId ? { mengantarObjectId: doc.mengantarObjectId } : {}),
         ...(doc?.mengantarOrderId ? { mengantarOrderId: doc.mengantarOrderId } : {}),
         ...(doc?.mengantarBatchId ? { mengantarBatchId: doc.mengantarBatchId } : {}),
+        pickupDate: pickup.date,
+        pickupTimeId: pickup.timeId,
       }
     }
 
