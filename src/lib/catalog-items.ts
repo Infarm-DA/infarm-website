@@ -8,18 +8,22 @@
 //
 // Fungsi di sini MURNI agar bisa dipakai di server component dan unit test.
 
-import type { Product, StoredProduct } from '@/types/product'
+import type { CatalogCardProduct, StoredProduct } from '@/types/product'
 import { thumbUrl } from '@/lib/product-thumb'
 import { tampilDiToko } from '@/lib/khusus-paket'
 
-/** Produk katalog: field kartu (Product) + createdAt untuk urutan "Terbaru". */
-export type CatalogItem = Product & { createdAt: string }
+/** Produk katalog: field kartu (termasuk jumlah terjual) + createdAt untuk urutan "Terbaru". */
+export type CatalogItem = CatalogCardProduct & { createdAt: string }
 
 /** Jumlah kartu teratas yang fotonya dimuat paling awal (2 baris di HP). */
 export const CATALOG_PRIORITY_COUNT = 4
 
-/** Produk tampil (tidak diarsipkan, bukan khusus isi paket), dipangkas ke field katalog, urut terbaru dulu. */
-export function toCatalogItems(products: readonly StoredProduct[]): CatalogItem[] {
+/** Produk tampil (tidak diarsipkan, bukan khusus isi paket), dipangkas ke field katalog, urut terbaru dulu.
+ * `soldCounts` = angka "N terjual" per product id (getCachedDisplaySoldCounts); 0/kosong tak dikirim. */
+export function toCatalogItems(
+  products: readonly StoredProduct[],
+  soldCounts: Readonly<Record<string, number>> = {},
+): CatalogItem[] {
   return products
     .filter(tampilDiToko)
     .map((p) => ({
@@ -30,6 +34,7 @@ export function toCatalogItems(products: readonly StoredProduct[]): CatalogItem[
       imageUrl: p.imageUrl,
       category: p.category,
       ...(p.badge ? { badge: p.badge } : {}),
+      ...(soldCounts[p.id] > 0 ? { soldCount: soldCounts[p.id] } : {}),
       createdAt: p.createdAt,
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))

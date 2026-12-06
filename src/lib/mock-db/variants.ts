@@ -80,6 +80,20 @@ export async function readAllVariants(): Promise<ProductVariant[]> {
   return ((data as VariantRow[]) ?? []).map(rowToVariant)
 }
 
+// Pasangan (produk induk, SKU varian) seluruh varian — dipakai angka "terjual channel lain" untuk
+// menjumlahkan SKU varian ke produk induknya. Sengaja hanya dua kolom: dibaca storefront (ber-cache).
+export async function readVariantSkus(): Promise<{ productId: string; sku: string }[]> {
+  const supabase = createAdminClient()
+  const { data, error } = await supabase.from('product_variants').select('product_id, sku')
+  if (error) {
+    console.error('Gagal membaca SKU varian dari Supabase:', error.message)
+    return []
+  }
+  return ((data as { product_id: string; sku: string | null }[]) ?? [])
+    .filter((r) => r.sku)
+    .map((r) => ({ productId: r.product_id, sku: r.sku as string }))
+}
+
 // Menyelaraskan kolom lama product_variants.stok dengan total stok varian di semua gudang.
 // Dipanggil setelah menulis stok varian per gudang. Kolom lama tetap diisi sebagai jaring
 // pengaman untuk jalur baca yang belum memakai overlay stok gudang.

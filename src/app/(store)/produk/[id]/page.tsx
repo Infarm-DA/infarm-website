@@ -26,7 +26,7 @@ import {
   getCachedCombos,
   getCachedReviewsByProduct,
   getCachedRatingSummary,
-  getCachedSalesCountByProduct,
+  getCachedDisplaySoldCounts,
   getCachedVariantsByProduct,
   getCachedVariantsByIds,
 } from '@/lib/mock-db/cached-reads'
@@ -147,7 +147,7 @@ export default async function ProductDetailPage({
   const [allCombos, allProducts, salesCounts, variants, paketVariants] = await Promise.all([
     getCachedCombos(),
     getCachedProducts(),
-    getCachedSalesCountByProduct(),
+    getCachedDisplaySoldCounts(),
     getCachedVariantsByProduct(product.id),
     getCachedVariantsByIds(paketVariantIds),
   ])
