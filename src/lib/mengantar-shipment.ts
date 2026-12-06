@@ -63,6 +63,7 @@ import { readProducts } from '@/lib/mock-db/products'
 import { shippingWeightKg } from '@/lib/shipping-weight'
 import { getPickupAddressIdForWarehouse } from '@/lib/warehouse'
 import type { Order } from '@/types/order'
+import { isUnpaidBalanceDoc, readMengantarOrderDoc } from '@/lib/mengantar-order-doc'
 
 const LOG = '[mengantar-shipment]'
 
@@ -97,7 +98,19 @@ export type ShipmentResult =
       mengantarOrderId?: string // ORDER_ID — alternatif DELETE /order (`orderIds`)
       mengantarBatchId?: string // batch_id — dipakai DELETE /batch
     }
-  | { ok: false; reason: ShipmentFailureReason; detail: string }
+  | {
+      ok: false
+      reason: ShipmentFailureReason
+      detail: string
+      // Identitas pesanan yang SUDAH terbentuk di Mengantar walau gagal (hanya unpaid-balance).
+      // Disimpan supaya resi yang terbit setelah admin membayar bisa diambil lewat ORDER_ID.
+      mengantarObjectId?: string
+      mengantarOrderId?: string
+      mengantarBatchId?: string
+      // Slot jemput yang sudah dipesan bersama pesanan itu — berlaku begitu ongkirnya dibayar.
+      pickupDate?: string
+      pickupTimeId?: string
+    }
 
 export type ShipmentFailureReason =
   | 'not-configured' // env belum lengkap
@@ -110,6 +123,7 @@ export type ShipmentFailureReason =
   | 'partial-error' // success:true tapi ada entri di `errors`/`ordersClosedDestination`
   | 'courier-rejected' // success:true tapi item berstatus error — kurir menolak rute/kiriman
   | 'no-awb' // respons tanpa cnote_no
+  | 'unpaid-balance' // pesanan DIBUAT tapi Belum Dibayar (isPaid:false) — saldo Mengantar kurang (MGT-91)
   | 'network' // timeout / jaringan
 
 // === Penyusunan payload ===
@@ -386,6 +400,23 @@ export async function createShipmentOrder(
     // utuh, bukan terpotong di cabang no-awb di bawah (lihat lib/mengantar-booking-response.ts).
     const rejection = describeCourierRejection(parsed)
     if (rejection) return { ok: false, reason: 'courier-rejected', detail: rejection }
+
+    // Saldo Mengantar kurang: pesanan sudah ada di Mengantar berstatus Belum Dibayar, tanpa resi.
+    // Dipisah dari no-awb supaya admin diberi tahu penyebabnya, ORDER_ID-nya tersimpan, dan
+    // Booking ulang diblokir (lib/shipment-actions.ts) — lihat lib/mengantar-order-doc.ts.
+    const doc = readMengantarOrderDoc(parsed)
+    if (isUnpaidBalanceDoc(doc)) {
+      return {
+        ok: false,
+        reason: 'unpaid-balance',
+        detail: `pesanan Mengantar ${doc?.mengantarOrderId ?? '(tanpa ORDER_ID)'} Belum Dibayar — isi saldo, lalu tekan Bayar & terbitkan resi di OMS`,
+        ...(doc?.mengantarObjectId ? { mengantarObjectId: doc.mengantarObjectId } : {}),
+        ...(doc?.mengantarOrderId ? { mengantarOrderId: doc.mengantarOrderId } : {}),
+        ...(doc?.mengantarBatchId ? { mengantarBatchId: doc.mengantarBatchId } : {}),
+        pickupDate: pickup.date,
+        pickupTimeId: pickup.timeId,
+      }
+    }
 
     const shipment = extractShipment(parsed)
     if (!shipment) {

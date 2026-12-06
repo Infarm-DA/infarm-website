@@ -5,12 +5,20 @@
 // (menolak/tidak), dan bisa diuji tanpa database.
 
 import type { Order } from '@/types/order'
+import { isUnpaidBalanceError, UNPAID_BALANCE_STEPS } from '@/lib/mengantar-order-doc'
 
 // Kolom pesanan yang dibutuhkan penilaian. Bentuk Order apa adanya, supaya baris tabel OMS bisa
 // langsung dinilai tanpa dipetakan dulu.
 export type ShipmentActionInput = Pick<
   Order,
-  'status' | 'paymentStatus' | 'trackingNumber' | 'shipmentStatus' | 'shipmentBookingStartedAt'
+  | 'status'
+  | 'paymentStatus'
+  | 'trackingNumber'
+  | 'shipmentStatus'
+  | 'shipmentBookingStartedAt'
+  | 'shipmentError'
+  | 'mengantarOrderId'
+  | 'mengantarBatchId'
 >
 
 // === Masa berlaku kunci booking (audit U5) ===
@@ -71,6 +79,13 @@ export function rebookBlockReason(order: ShipmentActionInput, nowMs: number = Da
   if (order.trackingNumber?.trim()) return 'Pesanan sudah punya resi.'
   // Dikirim/Selesai tanpa resi = pesanan lama yang ditangani di luar sistem; jangan dibooking lagi.
   if (order.status !== 'Diproses') return 'Hanya pesanan berstatus Diproses yang bisa dibooking.'
+  // Saldo Mengantar kurang (MGT-91): pesanannya SUDAH ada di Mengantar berstatus Belum Dibayar.
+  // Booking ulang memakai kunci idempotensi yang sama → Mengantar hanya memutar ulang jawaban tanpa
+  // resi itu (24 jam), dan dengan kunci baru justru membuat pesanan KEDUA. Jalan keluarnya membayar
+  // di dashboard lalu "Cek resi di Mengantar".
+  if (order.shipmentStatus === 'FAILED' && isUnpaidBalanceError(order.shipmentError)) {
+    return UNPAID_BALANCE_STEPS
+  }
   if (order.shipmentStatus === 'DEFERRED') {
     return 'Booking ditunda sampai tanggal jemput masuk jendela Mengantar; resi terbit otomatis lewat cron pagi.'
   }
@@ -88,6 +103,53 @@ export function rebookBlockReason(order: ShipmentActionInput, nowMs: number = Da
 // Tombol "Booking ulang" ditampilkan bila aturan di atas mengizinkan.
 export function canRebook(order: ShipmentActionInput): boolean {
   return rebookBlockReason(order) === null
+}
+
+// === Cek resi di Mengantar (saldo kurang, MGT-91) ===
+//
+// Untuk pesanan yang booking-nya berakhir "Belum Dibayar" di Mengantar karena saldo kurang. Setelah
+// admin mengisi saldo dan menekan Bayar Pesanan di dashboard Mengantar, resinya terbit DI SANA —
+// tapi tak pernah sampai ke kita: webhook status mencari pesanan lewat resi, sedangkan kita belum
+// punya resinya. Tombol ini membaca pesanan itu lewat ORDER_ID (GET /order?order_id=, operasi BACA:
+// gratis, tanpa efek samping) lalu mencatat resinya.
+
+// Alasan "Cek resi di Mengantar" TIDAK boleh dipakai, atau null bila boleh.
+export function checkMengantarAwbBlockReason(order: ShipmentActionInput): string | null {
+  if (order.paymentStatus !== 'Lunas') return 'Pesanan belum lunas.'
+  if (order.status === 'Dibatalkan') return 'Pesanan sudah dibatalkan.'
+  if (order.status !== 'Diproses') return 'Hanya pesanan berstatus Diproses yang bisa dicek resinya.'
+  if (order.trackingNumber?.trim()) return 'Pesanan sudah punya resi.'
+  if (order.shipmentStatus !== 'FAILED' || !isUnpaidBalanceError(order.shipmentError)) {
+    return 'Hanya untuk pesanan yang tertahan karena saldo Mengantar tidak cukup.'
+  }
+  if (!order.mengantarOrderId?.trim()) {
+    return 'Nomor pesanan Mengantar (ORDER_ID) tidak tersimpan. Cek di dashboard Mengantar, lalu Catat resi manual.'
+  }
+  return null
+}
+
+export function canCheckMengantarAwb(order: ShipmentActionInput): boolean {
+  return checkMengantarAwbBlockReason(order) === null
+}
+
+// === Bayar & terbitkan resi (saldo kurang, lapis 1) ===
+//
+// Membayar pesanan Belum Dibayar yang SUDAH ada di Mengantar lewat POST /order/pay-unpaid, sehingga
+// admin tak perlu membuka dashboard Mengantar. Tak pernah membuat pesanan baru, dan batch yang sudah
+// lunas dilewati Mengantar (tak ditagih dua kali). Butuh batch_id dari jawaban booking.
+
+// Alasan "Bayar & terbitkan resi" TIDAK boleh dipakai, atau null bila boleh.
+export function payUnpaidBlockReason(order: ShipmentActionInput): string | null {
+  const dasar = checkMengantarAwbBlockReason(order)
+  if (dasar && !dasar.startsWith('Nomor pesanan Mengantar')) return dasar
+  if (!order.mengantarBatchId?.trim()) {
+    return 'Batch Mengantar tidak tersimpan, jadi tak bisa dibayar dari OMS. Bayar di dashboard Mengantar (Riwayat Pesanan → Bayar Pesanan), lalu Cek resi.'
+  }
+  return null
+}
+
+export function canPayUnpaid(order: ShipmentActionInput): boolean {
+  return payUnpaidBlockReason(order) === null
 }
 
 // === Catat resi manual ===

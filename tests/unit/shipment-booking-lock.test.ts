@@ -71,6 +71,34 @@ describe('bookShipmentForPaidOrder — kunci BOOKING', () => {
     expect(setShipmentAttempt).not.toHaveBeenCalled()
   })
 
+  it('saldo Mengantar kurang → FAILED + ORDER_ID tersimpan, kunci DIPERTAHANKAN (MGT-91)', async () => {
+    const { bookShipmentForPaidOrder } = await import('@/lib/shipment-booking')
+    createShipmentOrder.mockResolvedValue({
+      ok: false,
+      reason: 'unpaid-balance',
+      detail: 'pesanan Mengantar 261203ULTHTK1 Belum Dibayar',
+      mengantarObjectId: '6af6000000000000000000a1',
+      mengantarOrderId: '261203ULTHTK1',
+      pickupDate: '2026-12-07',
+      pickupTimeId: 'slot-1',
+    })
+
+    const hasil = await bookShipmentForPaidOrder(order, '[uji]')
+
+    expect(hasil).toMatchObject({ status: 'FAILED', reason: 'unpaid-balance' })
+    expect(updateShipment).toHaveBeenCalledWith(order.orderId, {
+      booked: false,
+      error: 'unpaid-balance: pesanan Mengantar 261203ULTHTK1 Belum Dibayar',
+      mengantarObjectId: '6af6000000000000000000a1',
+      mengantarOrderId: '261203ULTHTK1',
+      // Slot jemput ikut disimpan: tanpa ini paket hilang dari kartu Penjemputan setelah dibayar
+      pickupDate: '2026-12-07',
+      pickupTimeId: 'slot-1',
+    })
+    // Pesanannya PASTI ada di Mengantar — kunci baru justru membuat pesanan kedua
+    expect(setShipmentAttempt).not.toHaveBeenCalled()
+  })
+
   it('kurir menolak (penolakan pasti) → percobaan berikutnya memakai kunci baru', async () => {
     const { bookShipmentForPaidOrder } = await import('@/lib/shipment-booking')
     percobaan.nilai = 1

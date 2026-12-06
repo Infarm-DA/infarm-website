@@ -45,7 +45,17 @@ export type ShipmentUpdate =
       pickupDate?: string // YYYY-MM-DD (WIB) — jadwal kurir datang ke gudang
       pickupTimeId?: string // slot Mengantar yang dipakai
     }
-  | { booked: false; error: string }
+  | {
+      booked: false
+      error: string
+      // Hanya untuk unpaid-balance: pesanan sudah ada di Mengantar walau tanpa resi. Disimpan
+      // supaya "Cek resi di Mengantar" bisa mencarinya lewat ORDER_ID (GET /order?order_id=).
+      mengantarObjectId?: string
+      mengantarOrderId?: string
+      mengantarBatchId?: string
+      pickupDate?: string // slot jemput pesanan itu; dipakai lagi saat resinya terbit
+      pickupTimeId?: string
+    }
 
 export async function updateShipment(
   orderId: string,
@@ -73,6 +83,11 @@ export async function updateShipment(
     patch.shipment_status = 'FAILED'
     // Dipotong agar satu respons pihak ketiga yang panjang tak membengkakkan baris pesanan.
     patch.shipment_error = update.error.slice(0, 500)
+    if (update.pickupDate) patch.pickup_date = update.pickupDate
+    if (update.pickupTimeId) patch.pickup_time_id = update.pickupTimeId
+    if (update.mengantarObjectId) patch.mengantar_order_object_id = update.mengantarObjectId
+    if (update.mengantarOrderId) patch.mengantar_order_id = update.mengantarOrderId
+    if (update.mengantarBatchId) patch.mengantar_batch_id = update.mengantarBatchId
   }
 
   let { data, error } = await supabase
@@ -137,6 +152,8 @@ export type ManualShipmentSave = 'SAVED' | 'TAKEN' | 'ERROR'
 //
 // pickup_date selalu ditulis (null bila tak diisi): pesanan DEFERRED membawa tanggal tunda yang
 // tak berlaku lagi setelah dibooking manual, dan tanggal basi memicu alarm jemput terlewat palsu.
+// Kecuali `keepPickup`: pesanan saldo kurang (MGT-91) dibayar, bukan dibooking ulang, jadi slot
+// jemput dari booking awalnya tetap berlaku. Menghapusnya membuat paket hilang dari kartu Penjemputan.
 export async function recordManualShipment(
   orderId: string,
   input: {
@@ -145,6 +162,7 @@ export async function recordManualShipment(
     trackingNumber: string
     pickupDate?: string
     mengantarObjectId?: string
+    keepPickup?: boolean
   },
 ): Promise<ManualShipmentSave> {
   const supabase = createAdminClient()
@@ -155,8 +173,7 @@ export async function recordManualShipment(
     no_tracking: input.trackingNumber,
     nama_ekspedisi: input.courier,
     jenis_layanan: input.service,
-    pickup_date: input.pickupDate ?? null,
-    pickup_time_id: null,
+    ...(input.keepPickup ? {} : { pickup_date: input.pickupDate ?? null, pickup_time_id: null }),
   }
   if (input.mengantarObjectId) patch.mengantar_order_object_id = input.mengantarObjectId
 
