@@ -65,14 +65,15 @@ export default function TrackingDetail({
           <p className="leading-relaxed">{FAILURE_MESSAGES[visibleFailure]}</p>
         </div>
       ) : events.length === 0 ? (
-        <div className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600">
-          <PackageSearch className="mt-0.5 h-4 w-4 flex-none text-zinc-400" />
-          <p className="leading-relaxed">
-            {trackingNumber
-              ? 'Riwayat perjalanan paket dilacak langsung di situs kurir. Gunakan nomor resi di bawah.'
-              : 'Belum ada update perjalanan. Detail pelacakan akan muncul setelah paket diserahkan ke kurir.'}
-          </p>
-        </div>
+        // Sudah ada resi → kotak resi di bawah sudah cukup menjelaskan, pesan ini tak ditampilkan.
+        !trackingNumber && (
+          <div className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600">
+            <PackageSearch className="mt-0.5 h-4 w-4 flex-none text-zinc-400" />
+            <p className="leading-relaxed">
+              Belum ada update perjalanan. Detail pelacakan akan muncul setelah paket diserahkan ke kurir.
+            </p>
+          </div>
+        )
       ) : (
         <ol className="space-y-0">
           {events.map((event, i) => {
