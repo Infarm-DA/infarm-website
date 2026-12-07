@@ -14,7 +14,7 @@ import { headers } from 'next/headers'
 import { RATE_LIMITS, RATE_LIMIT_MESSAGE, getClientIp, isOverLimit, recordAttempt } from '@/lib/rate-limit'
 import Link from 'next/link'
 import Image from 'next/image'
-import { Phone, MapPin, Package, Clock } from 'lucide-react'
+import { Phone, MapPin, Package, Clock, ExternalLink } from 'lucide-react'
 import TrackSearchForm from '@/components/track/TrackSearchForm'
 import PayNowButton from '@/components/payment/PayNowButton'
 import ShippingStepper from '@/components/track/ShippingStepper'
@@ -30,6 +30,7 @@ import {
   resolveStepIndex,
 } from '@/lib/tracking'
 import { ARRIVED_LABEL } from '@/lib/order-arrival'
+import { courierAsksPhoneDigits, courierTrackingUrl } from '@/lib/courier-tracking-url'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
 import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import { toTitleCase } from '@/lib/mengantar'
@@ -114,6 +115,10 @@ async function TrackResult({ order }: { order: Order }) {
   // Pesanan — jalan yang paling wajar — tak ada satu pun tombol bayar di layar, padahal pesanannya
   // akan batal sendiri dalam 24 jam.
   const awaitingPayment = !cancelled && order.paymentStatus !== 'Lunas'
+
+  // Tautan "Cek Resi" ke situs kurir dengan resi sudah terisi. Pesanan batal dilewati: penjemputannya
+  // dihapus di Mengantar, jadi resinya mati dan situs kurir hanya menjawab "tidak ditemukan".
+  const courierUrl = cancelled ? null : courierTrackingUrl(order.logistics?.courier, order.trackingNumber)
 
   // === Detail pelacakan dari kurir ===
   //
@@ -239,16 +244,26 @@ async function TrackResult({ order }: { order: Order }) {
               </p>
             </div>
           </div>
-          {/* Placeholder: kontak kurir belum terintegrasi */}
-          <button
-            type="button"
-            disabled
-            title="Fitur akan segera hadir"
-            className="cursor-not-allowed rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-400"
-          >
-            Hubungi
-          </button>
+          {/* Tanpa resi / kurir tak dikenal → tombol tak ditampilkan, bukan dimatikan. */}
+          {courierUrl && (
+            <a
+              href={courierUrl}
+              target="_blank"
+              // noreferrer: URL halaman ini memuat nomor invoice, situs kurir tak perlu mengetahuinya.
+              rel="noopener noreferrer"
+              aria-label={`Cek resi di situs ${order.logistics?.courier} (buka tab baru)`}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand-primary px-3.5 py-2.5 text-xs font-semibold text-white transition hover:brightness-90 active:scale-95"
+            >
+              Cek Resi
+              <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
         </div>
+        {courierUrl && courierAsksPhoneDigits(order.logistics?.courier) && (
+          <p className="mt-3 text-xs leading-relaxed text-gray-500">
+            J&amp;T akan meminta 4 digit terakhir nomor HP penerima.
+          </p>
+        )}
       </section>
 
       {/* 5b — Pembayaran (hanya bila belum lunas) —— ringkas, satu blok kecil.

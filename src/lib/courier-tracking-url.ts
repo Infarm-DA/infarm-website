@@ -18,11 +18,20 @@ import { normalizeCourierKey } from '@/lib/courier-logo'
 // Kunci = kode kurir yang SUDAH dinormalkan (lihat lib/courier-logo.ts), jadi 'JT' dari
 // `courier.id` dan 'J&T' dari `orders.nama_ekspedisi` sama-sama cocok.
 //
-// ⚠️ Pola J&T BELUM diverifikasi otomatis: situs mereka memblokir permintaan non-browser (HTTP 418),
-// jadi ia tak bisa diuji dari server. Bila ternyata tak memuat nomor resi otomatis, pembeli masih
-// bisa menempelkannya — komponen pemakainya SELALU menampilkan resi beserta tombol salin.
+// Diuji di browser 7 Des 2026 dengan resi production (tak bisa diuji dari server: J&T membalas 418):
+//   J&T — `?bills=` mengisi resi lalu langsung meminta 4 digit terakhir no. HP penerima/pengirim.
+//         Pola lama `/track/{awb}` terbuka tapi kolomnya KOSONG — jangan dikembalikan.
+//   SPX — `/track?{awb}` (tanpa nama parameter) langsung menampilkan perjalanan paket.
+// 'SHOPEEEXPRESS' = label tampilan yang tersimpan di orders.nama_ekspedisi.
 const TRACKING_URLS: Record<string, string> = {
-  JT: 'https://jet.co.id/track/{awb}',
+  JT: 'https://jet.co.id/track?bills={awb}',
+  SPX: 'https://spx.co.id/track?{awb}',
+  SHOPEEEXPRESS: 'https://spx.co.id/track?{awb}',
+}
+
+// true bila situs kurir meminta 4 digit terakhir no. HP sebelum menampilkan perjalanan paket.
+export function courierAsksPhoneDigits(courier: string | null | undefined): boolean {
+  return Boolean(courier) && normalizeCourierKey(courier as string) === 'JT'
 }
 
 // URL pelacakan publik untuk sebuah resi, atau null bila kurirnya belum punya pola.

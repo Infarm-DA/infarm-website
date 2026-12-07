@@ -525,7 +525,7 @@ Daftar putih ada di **`src/lib/mengantar-estimate.ts`** (`ALLOWED_COURIER_IDS` =
 - **SPX menurut docs sandbox.mengantar.com:** `dropOff` hanya bila SPX Drop Off aktif (kita pakai
   `scheduledPickup`); `time_id` divalidasi ke slot penjemputan SPX hari itu; sandbox SPX hanya
   menerima origin Jakarta. **Booking & pembatalan SPX BELUM diuji** — catat di Testing Mengantar.
-- Logo SPX belum ada (ikon truk), tautan lacak SPX belum dipetakan (`courier-tracking-url.ts`).
+- Tautan cek resi J&T & SPX (resi terisi otomatis): `courier-tracking-url.ts`, dipakai tombol Cek Resi di `/track`.
 
 Menambah kurir lain = tambah satu entri di `ALLOWED_COURIER_IDS` + `COURIER_DISPLAY_NAMES`, lalu uji
 booking & pembatalannya.
