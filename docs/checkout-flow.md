@@ -1022,7 +1022,7 @@ bisa di bawah minimum payment gateway):
 "kurang Rp X lagi" sama persis di keranjang, checkout, dan penolakan server.
 
 - **UI**: label "Min. beli N pcs" di `CartItemRow` & `StickyBuyBar`; tombol `−` disabled di batas;
-  `addToCart` menambah sebanyak `minOrderQty` (bukan 1); bilah keranjang & checkout mengunci tombol
+  klik "+ Keranjang" pertama mengisi sampai `minOrderQty`, berikutnya +1 (`quantityToAdd`); bilah keranjang & checkout mengunci tombol
   + menampilkan kekurangannya.
 - **Server (WAJIB, jangan andalkan client)**: `POST /api/orders/create` re-fetch produk fresh
   (`readProducts`, bukan cache) lalu tolak `422` dengan `code: 'MIN_ORDER_QTY'` /

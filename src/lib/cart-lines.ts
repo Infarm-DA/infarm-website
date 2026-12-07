@@ -54,6 +54,18 @@ export function addLooseItem(cart: CartItem[], item: CartItem): CartItem[] {
   return next
 }
 
+// Berapa pcs yang ditambahkan satu klik "+ Keranjang": klik pertama mengisi sampai minimal pembelian,
+// berikutnya +1. Minimal pembelian bukan kelipatan — pembeli min. 2 pcs tetap boleh membeli 3.
+export function quantityToAdd(
+  cart: CartItem[],
+  line: Pick<CartItem, 'productId' | 'variantId'>,
+  minOrderQty: number,
+): number {
+  const inCart =
+    cart.find((c) => sameLine(c, { productId: line.productId, variantId: line.variantId }))?.quantity ?? 0
+  return Math.max(1, minOrderQty - inCart)
+}
+
 // Memasukkan SATU paket (N = 1). Baris lama paket yang sama diganti utuh — memasukkan paket yang
 // sama dua kali lewat checkbox tak boleh menghasilkan anggota yang separuh ×1 separuh ×2. Baris
 // satuan produk yang sama TIDAK disentuh.

@@ -126,7 +126,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | ID | Kebutuhan | Status |
 |---|---|---|
 | KRJ-01 | Keranjang tersimpan di cookie browser tanpa akun, hanya berisi ID produk, jumlah, harga, dan ID combo | ✅ |
-| KRJ-02 | Menambah produk minimal sejumlah `min_order_qty`; tombol kurangi berhenti di batas itu | ✅ |
+| KRJ-02 | Klik "+ Keranjang" pertama mengisi sampai `min_order_qty`, klik berikutnya +1 (bukan kelipatan); tombol kurangi berhenti di batas itu | ✅ |
 | KRJ-03 | Mini cart di desktop dan halaman `/keranjang` selalu menampilkan isi yang sama | ✅ |
 | KRJ-04 | Keranjang menampilkan progres promo aktif dan rekomendasi combo yang relevan | ✅ |
 | KRJ-05 | Tombol checkout terkunci bila subtotal barang di bawah minimum belanja, dengan pesan kekurangannya | ✅ |
