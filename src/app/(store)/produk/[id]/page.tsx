@@ -48,6 +48,7 @@ import CartToast from '@/components/product/CartToast'
 import TrackProductView from '@/components/product/TrackProductView'
 import ProductAnalytics from '@/components/product/ProductAnalytics'
 import { tampilDiToko } from '@/lib/khusus-paket'
+import { productPath } from '@/lib/product-url'
 
 // Membangun ProductDetail dari produk Supabase (StoredProduct) + ulasan & rating real.
 // Galeri memakai kolom images (maks MAX_PRODUCT_IMAGES); fallback ke foto utama bila galeri kosong.
@@ -95,12 +96,12 @@ export async function generateMetadata({
     description,
     ...(live
       ? {
-          alternates: { canonical: `/produk/${id}` },
+          alternates: { canonical: productPath(live.id, live.name) },
           openGraph: {
             type: 'website',
             title: name,
             description,
-            url: `/produk/${id}`,
+            url: productPath(live.id, live.name),
             siteName: 'infarm',
             locale: 'id_ID',
             ...(image ? { images: [{ url: absoluteUrl(image) }] } : {}),

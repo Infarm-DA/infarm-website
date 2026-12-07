@@ -118,6 +118,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | KAT-08 | Produk tanpa foto tampil dengan logo Infarm | ✅ |
 | KAT-09 | Riwayat "Dilihat Sebelumnya" maksimal 10 produk di browser pembeli, tampil di keranjang maksimal 6 | ✅ |
 | KAT-10 | Sitemap, robots, dan metadata SEO tersedia | ✅ |
+| KAT-10a | Alamat produk berbentuk `/produk/<nama>-<id>`; produk dicari dari id, alamat lama `/produk/<id>` dialihkan 301 dengan query string tetap terbawa | 🟡 belum merge |
 | KAT-11 | Angka "terjual" di kartu beranda, kartu katalog `/products`, dan detail produk = penjualan website + penjualan nyata channel lain per SKU dari `src/data/terjual-channel-lain.json` (diisi dari CSV tim sales lewat `scripts/impor-terjual.mjs`), hanya bila saklar `tampilkan` nyala. SKU varian dijumlahkan ke produk induknya. Urutan Katalog Terlaris dan laporan OMS tetap angka website saja (panduan: docs/terjual-channel-lain.md) | 🟡 belum merge (PR #107) |
 
 ### 3.2 Keranjang

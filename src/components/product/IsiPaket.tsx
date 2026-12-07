@@ -8,6 +8,7 @@
 import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { formatRupiah } from '@/lib/format'
+import { productPath } from '@/lib/product-url'
 import { hitungHematPaket, type IsiPaketTampil } from '@/lib/paket'
 
 export default function IsiPaket({ isi, paketPrice }: { isi: IsiPaketTampil[]; paketPrice: number }) {
@@ -38,7 +39,7 @@ export default function IsiPaket({ isi, paketPrice }: { isi: IsiPaketTampil[]; p
             <li key={item.key}>
               {item.linkable ? (
                 <Link
-                  href={`/produk/${item.productId}`}
+                  href={productPath(item.productId, item.name)}
                   className="flex items-center gap-3 py-2 transition hover:bg-brand-surface"
                 >
                   {isiBaris}
