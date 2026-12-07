@@ -13,7 +13,7 @@
 import { AlertTriangle, Check, PackageSearch } from 'lucide-react'
 import type { TrackingEvent, TrackingFailureReason } from '@/lib/mengantar-tracking'
 import { isPickupFailedText, mapCourierEvent } from '@/lib/tracking'
-import { courierTrackingUrl } from '@/lib/courier-tracking-url'
+import { courierAsksPhoneDigits, courierTrackingUrl } from '@/lib/courier-tracking-url'
 import CourierTrackingLink from '@/components/track/CourierTrackingLink'
 
 // Kegagalan yang TIDAK layak ditampilkan sebagai peringatan ke pembeli.
@@ -54,11 +54,6 @@ export default function TrackingDetail({
   // Kegagalan "senyap" diperlakukan seperti belum ada peristiwa — lihat SILENT_FAILURES.
   const visibleFailure =
     failureReason && !SILENT_FAILURES.includes(failureReason) ? failureReason : undefined
-
-  // Ajakan ke situs kurir ditampilkan selama kita BELUM punya peristiwanya sendiri. Begitu riwayat
-  // bisa ditarik (Mengantar membuka endpoint tracking), blok ini otomatis hilang — pembeli tak perlu
-  // lagi meninggalkan situs.
-  const showCourierLink = events.length === 0 && Boolean(trackingNumber)
 
   return (
     <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
@@ -129,11 +124,14 @@ export default function TrackingDetail({
         </ol>
       )}
 
-      {showCourierLink && trackingNumber && (
+      {/* SELALU tampil selama ada resi, juga setelah riwayat masuk: satu-satunya tempat pembeli melihat
+          nomor resinya di halaman ini. */}
+      {trackingNumber && (
         <CourierTrackingLink
           trackingNumber={trackingNumber}
           courierName={courierName || 'kurir'}
           trackingUrl={courierTrackingUrl(courierName, trackingNumber)}
+          asksPhoneDigits={courierAsksPhoneDigits(courierName)}
         />
       )}
     </section>

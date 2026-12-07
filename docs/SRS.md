@@ -186,7 +186,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | PSN-01 | `/pesanan-saya`: cari dengan email, tab Aktif dan Selesai, cookie email mengisi pencarian otomatis | ✅ |
 | PSN-02 | Pesanan tanpa email hanya bisa dicari dengan nomor invoice di `/track` | ✅ |
 | PSN-03 | `/track?order=`: status, produk, tahapan pengiriman, riwayat kurir, alamat; nama, telepon, dan jalan wajib disamarkan karena halaman ini tanpa verifikasi kepemilikan | ✅ |
-| PSN-14 | Tombol **Cek Resi** di kartu kurir `/track` membuka situs J&T atau SPX di tab baru dengan nomor resi sudah terisi (J&T meminta 4 digit terakhir no. HP). Tak tampil bila belum ada resi, pesanan dibatalkan, atau kurir tak dikenal | 🟡 belum merge |
+| PSN-14 | Kotak nomor resi di Detail Pelacakan `/track` (juga setelah riwayat kurir masuk) dengan tombol Salin dan **Cek Resi di <kurir>**, yang membuka situs J&T atau SPX di tab baru dengan nomor resi sudah terisi (J&T meminta 4 digit terakhir no. HP). Kotak tak tampil bila belum ada resi atau pesanan dibatalkan; tombol Cek Resi tak tampil bila kurir tak dikenal | 🟡 belum merge |
 | PSN-04 | Estimasi tiba tampil di halaman sukses dan `/track` dengan satu rumus: tanggal jemput 17.00 WIB + estimasi Mengantar. Di `/track` hanya untuk pesanan Lunas yang belum sampai; tanggal yang sudah lewat tetap ditampilkan (keputusan pemilik 6 Nov 2026) | ✅ |
 | PSN-05 | Tombol bayar tampil di `/track` selama pesanan belum lunas dan belum batal | ✅ |
 | PSN-06 | Pembatalan mandiri mengikuti tabel di bawah, satu aturan untuk semua jalur | ✅ |

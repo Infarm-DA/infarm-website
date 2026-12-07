@@ -14,7 +14,7 @@ import { headers } from 'next/headers'
 import { RATE_LIMITS, RATE_LIMIT_MESSAGE, getClientIp, isOverLimit, recordAttempt } from '@/lib/rate-limit'
 import Link from 'next/link'
 import Image from 'next/image'
-import { Phone, MapPin, Package, Clock, ExternalLink } from 'lucide-react'
+import { Phone, MapPin, Clock } from 'lucide-react'
 import TrackSearchForm from '@/components/track/TrackSearchForm'
 import PayNowButton from '@/components/payment/PayNowButton'
 import ShippingStepper from '@/components/track/ShippingStepper'
@@ -30,7 +30,6 @@ import {
   resolveStepIndex,
 } from '@/lib/tracking'
 import { ARRIVED_LABEL } from '@/lib/order-arrival'
-import { courierAsksPhoneDigits, courierTrackingUrl } from '@/lib/courier-tracking-url'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
 import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
 import { toTitleCase } from '@/lib/mengantar'
@@ -115,10 +114,6 @@ async function TrackResult({ order }: { order: Order }) {
   // Pesanan — jalan yang paling wajar — tak ada satu pun tombol bayar di layar, padahal pesanannya
   // akan batal sendiri dalam 24 jam.
   const awaitingPayment = !cancelled && order.paymentStatus !== 'Lunas'
-
-  // Tautan "Cek Resi" ke situs kurir dengan resi sudah terisi. Pesanan batal dilewati: penjemputannya
-  // dihapus di Mengantar, jadi resinya mati dan situs kurir hanya menjawab "tidak ditemukan".
-  const courierUrl = cancelled ? null : courierTrackingUrl(order.logistics?.courier, order.trackingNumber)
 
   // === Detail pelacakan dari kurir ===
   //
@@ -223,48 +218,16 @@ async function TrackResult({ order }: { order: Order }) {
       {/* 4 — Detail pelacakan (peristiwa REAL dari kurir, terbaru di atas).
               Menggantikan "Riwayat Perjalanan" yang isinya dikarang dari order_status +
               created_at — lihat catatan di lib/tracking.ts. */}
-      <TrackingDetail
-        events={trackingEvents}
-        failureReason={trackingFailure}
-        {...(order.trackingNumber ? { trackingNumber: order.trackingNumber } : {})}
-        {...(order.logistics?.courier ? { courierName: order.logistics.courier } : {})}
-      />
-
-      {/* 5 — Info kurir */}
-      <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand-primary">
-              <Package className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">{order.logistics?.courier || 'Kurir belum ditentukan'}</p>
-              <p className="text-xs text-gray-500">
-                {order.trackingNumber ? `No. Resi: ${order.trackingNumber}` : 'No. resi belum tersedia'}
-              </p>
-            </div>
-          </div>
-          {/* Tanpa resi / kurir tak dikenal → tombol tak ditampilkan, bukan dimatikan. */}
-          {courierUrl && (
-            <a
-              href={courierUrl}
-              target="_blank"
-              // noreferrer: URL halaman ini memuat nomor invoice, situs kurir tak perlu mengetahuinya.
-              rel="noopener noreferrer"
-              aria-label={`Cek resi di situs ${order.logistics?.courier} (buka tab baru)`}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-brand-primary px-3.5 py-2.5 text-xs font-semibold text-white transition hover:brightness-90 active:scale-95"
-            >
-              Cek Resi
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
-        </div>
-        {courierUrl && courierAsksPhoneDigits(order.logistics?.courier) && (
-          <p className="mt-3 text-xs leading-relaxed text-gray-500">
-            J&amp;T akan meminta 4 digit terakhir nomor HP penerima.
-          </p>
-        )}
-      </section>
+      {/* Kotak nomor resi + tombol Cek Resi ada DI DALAM komponen ini (kartu kurir terpisah dihapus
+          7 Des 2026 karena dobel). Pesanan batal dilewati: resinya sudah mati di kurir. */}
+      {!cancelled && (
+        <TrackingDetail
+          events={trackingEvents}
+          failureReason={trackingFailure}
+          {...(order.trackingNumber ? { trackingNumber: order.trackingNumber } : {})}
+          {...(order.logistics?.courier ? { courierName: order.logistics.courier } : {})}
+        />
+      )}
 
       {/* 5b — Pembayaran (hanya bila belum lunas) —— ringkas, satu blok kecil.
           Letaknya sengaja setelah info kurir/resi dan sebelum alamat: pembeli yang membuka halaman
