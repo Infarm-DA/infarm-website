@@ -2,9 +2,6 @@
 // Isi slider "Cerita Mitra" di halaman Business & Partnership: testimoni reseller dan dokumentasi
 // (bongkar muat, pengiriman partai besar). Satu sumber — mengganti foto/video cukup di sini.
 //
-// ⚠️ ISI SEKARANG = CONTOH SEMENTARA (foto kategori) untuk menilai model slide. Ganti dengan foto
-// & video asli dari tim sales sebelum halaman di-merge.
-//
 // Aturan berkas (dijaga demi kecepatan halaman):
 // - Foto  : public/images/mitra/<nama>.webp, lebar ±1200px, ±100–200 KB.
 // - Video : public/videos/mitra/<nama>.mp4, H.264 720p, TANPA suara, ±15 dtk, ±2–3 MB,
@@ -44,52 +41,28 @@ export type PartnerGalleryItem =
       quote?: string
     }
 
-// Video vidio-testing-1..3.mp4 = CONTOH dari pemilik (4 Des 2026, 1,5–1,8 MB, tanpa poster), baru
-// diunggah ke Storage PREVIEW. Video ke-4 (±9 MB) sengaja tak dipakai.
+// Foto & video asli; urutan ditentukan pemilik (7 Des 2026). Video di Storage folder mitra/.
 export const PARTNER_GALLERY: PartnerGalleryItem[] = [
   {
     type: 'image',
-    src: '/images/categories/fertilizer.webp',
-    title: 'Toko Tani Makmur',
-    subtitle: 'Reseller · Contoh',
-    quote: 'Contoh testimoni reseller — ganti dengan kutipan asli dari tim sales.',
-  },
-  {
-    type: 'video',
-    src: mitraMediaUrl('vidio-testing-1.mp4'),
-    title: 'Bongkar Muat Gudang',
-    subtitle: 'Pembelian partai besar · Contoh',
+    src: '/images/mitra/mitra-06-v2.webp',
+    title: 'Pengiriman media tanam dengan packing jumbo bag',
   },
   {
     type: 'image',
-    src: '/images/categories/benih-bca.webp',
-    title: 'Kios Benih Sejahtera',
-    subtitle: 'Reseller · Contoh',
-    quote: 'Contoh testimoni kedua — produk cepat laku, pengiriman tepat waktu.',
+    src: '/images/mitra/mitra-04.webp',
+    title: 'Pengiriman media tanam dengan packing jumbo bag',
   },
   {
     type: 'video',
-    src: mitraMediaUrl('vidio-testing-2.mp4'),
-    title: 'Pengiriman Corporate',
-    subtitle: 'Corporate · Contoh',
-  },
-  {
-    type: 'image',
-    src: '/images/categories/hidroponik.webp',
-    title: 'Komunitas Hidroponik',
-    subtitle: 'Reseller · Contoh',
-    quote: 'Contoh testimoni ketiga.',
+    src: mitraMediaUrl('mitra-03-potong.mp4'),
+    poster: '/images/mitra/mitra-03-potong-poster.webp',
+    title: 'Menyediakan media tanam dan kohe',
   },
   {
     type: 'video',
-    src: mitraMediaUrl('vidio-testing-3.mp4'),
-    title: 'Muat Truk Partai Besar',
-    subtitle: 'Pembelian partai besar · Contoh',
-  },
-  {
-    type: 'image',
-    src: '/images/categories/pot.webp',
-    title: 'Garden Center Mitra',
-    subtitle: 'Reseller · Contoh',
+    src: mitraMediaUrl('mitra-07-bisu.mp4'),
+    poster: '/images/mitra/mitra-07-bisu-poster.webp',
+    title: 'Proses bongkar muat di pelabuhan',
   },
 ]

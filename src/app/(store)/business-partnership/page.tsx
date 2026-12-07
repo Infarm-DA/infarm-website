@@ -58,21 +58,21 @@ const SEGMENTS: {
     Icon: Store,
     title: 'Reseller',
     desc: 'Jual kembali produk infarm di toko, kios, atau toko online Anda dengan harga khusus mitra.',
-    points: ['Harga khusus reseller', 'Materi promosi siap pakai', 'Pendampingan tim sales'],
+    points: ['Harga khusus reseller', 'Materi promosi siap pakai', 'Pendampingan tim ahli'],
   },
   {
     anchor: 'kontak',
     Icon: Building2,
     title: 'Corporate',
-    desc: 'Solusi berkebun untuk perusahaan, instansi, sekolah, dan program CSR — dari pengadaan hingga hampers.',
-    points: ['Program CSR & kebun kantor', 'Hampers & corporate gift', 'Dokumen pengadaan lengkap'],
+    desc: 'Kebutuhan berkebun untuk perusahaan, instansi, sekolah, dan program CSR.',
+    points: ['Program CSR dan kebun kantor', 'Hampers dan corporate gift', 'Dokumen pengadaan lengkap'],
   },
   {
     anchor: 'kontak',
     Icon: Truck,
-    title: 'Pembelian Partai Besar',
-    desc: 'Untuk kelompok tani, kebun, dan proyek lanskap yang membutuhkan produk dalam jumlah besar.',
-    points: ['Penawaran harga sesuai volume', 'Stok dari gudang infarm', 'Pengiriman terjadwal'],
+    title: 'Pembelian partai besar',
+    desc: 'Pasokan media tanam dan produk berkebun untuk revitalisasi lahan, kelompok tani, kebun, dan proyek lanskap.',
+    points: ['Harga sesuai jumlah pembelian', 'Packing jumbo bag untuk media tanam', 'Pengiriman terjadwal'],
   },
 ]
 
@@ -157,7 +157,7 @@ export default function BusinessPartnershipPage() {
             <p className="mt-4 max-w-xl text-base leading-relaxed text-white/90 sm:text-lg">
               Kami melayani <strong>reseller</strong>, <strong>corporate</strong>, dan{' '}
               <strong>pembelian dalam jumlah besar</strong> dengan produk berkebun bersertifikat,
-              harga khusus mitra, dan pendampingan langsung dari tim sales.
+              harga khusus mitra, dan pendampingan langsung dari tim ahli.
             </p>
             <div className="mt-7 flex flex-wrap gap-3">
               <a
@@ -166,7 +166,7 @@ export default function BusinessPartnershipPage() {
                 rel={primaryWa ? 'noopener noreferrer' : undefined}
                 className="inline-flex items-center gap-2 rounded-full bg-white px-6 py-3 font-heading text-sm font-bold text-brand-primary shadow-lg transition hover:brightness-95 active:scale-[0.98]"
               >
-                Hubungi Tim Sales
+                Hubungi kami
                 <ArrowRight className="h-4 w-4" aria-hidden />
               </a>
               <Link
@@ -206,7 +206,7 @@ export default function BusinessPartnershipPage() {
         <SectionHeading
           eyebrow="Siapa yang kami layani"
           title="Satu mitra untuk berbagai kebutuhan bisnis"
-          desc="Pilih jalur kemitraan yang paling sesuai. Tim kami akan menyesuaikan penawaran dengan kebutuhan Anda."
+          desc="Pilih jenis kemitraan yang sesuai, lalu kami siapkan penawarannya."
         />
         <ul className="mt-10 grid gap-5 md:grid-cols-3">
           {SEGMENTS.map((s) => (
@@ -283,7 +283,7 @@ export default function BusinessPartnershipPage() {
         <SectionHeading
           eyebrow="Cerita Mitra"
           title="Bersama mitra infarm di lapangan"
-          desc="Testimoni reseller dan dokumentasi pengiriman pesanan partai besar ke mitra kami."
+          desc="Dokumentasi pengiriman pesanan partai besar ke mitra kami."
         />
         <div className="mt-10">
           <PartnerGallerySlider items={PARTNER_GALLERY} />
@@ -309,24 +309,15 @@ export default function BusinessPartnershipPage() {
                 {p.links ? (
                   <>
                     <p className="mt-1 font-mono text-xl font-bold">{p.links.tampil}</p>
-                    <div className="mt-5 flex gap-2">
-                      <a
-                        href={p.links.wa}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-brand-primary px-4 py-2.5 text-sm font-bold text-white transition hover:brightness-90"
-                      >
-                        <MessageCircle className="h-4 w-4" aria-hidden />
-                        WhatsApp
-                      </a>
-                      <a
-                        href={p.links.tel}
-                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full border border-brand-primary px-4 py-2.5 text-sm font-bold text-brand-primary transition hover:bg-brand-surface"
-                      >
-                        <Phone className="h-4 w-4" aria-hidden />
-                        Telepon
-                      </a>
-                    </div>
+                    <a
+                      href={p.links.wa}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-5 inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-primary px-4 py-2.5 text-sm font-bold text-white transition hover:brightness-90"
+                    >
+                      <MessageCircle className="h-4 w-4" aria-hidden />
+                      WhatsApp
+                    </a>
                   </>
                 ) : (
                   <p className="mt-1 text-lg font-semibold text-zinc-400">Segera tersedia</p>

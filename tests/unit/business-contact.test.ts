@@ -6,11 +6,10 @@ import { describe, expect, it } from 'vitest'
 import { salesEmailLink, salesPhoneLinks } from '@/lib/data/business-contact'
 
 describe('salesPhoneLinks', () => {
-  it('menyusun tampilan, tel, dan wa.me dari nomor lokal bertanda hubung', () => {
+  it('menyusun tampilan tanpa strip dan wa.me dari nomor lokal bertanda hubung', () => {
     const l = salesPhoneLinks('0812-3456-7890')
     expect(l).not.toBeNull()
-    expect(l!.tampil).toBe('0812-3456-7890')
-    expect(l!.tel).toBe('tel:+6281234567890')
+    expect(l!.tampil).toBe('081234567890')
     expect(l!.wa.startsWith('https://wa.me/6281234567890?text=')).toBe(true)
   })
 

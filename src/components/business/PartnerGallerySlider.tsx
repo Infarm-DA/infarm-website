@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Image from 'next/image'
-import { ChevronLeft, ChevronRight, Play, Quote, Volume2, VolumeX } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Play, Quote } from 'lucide-react'
 import type { PartnerGalleryItem } from '@/lib/data/partner-gallery'
 
 // === Posisi coverflow ===
@@ -71,10 +71,6 @@ const DRAG_THRESHOLD = 50
 export default function PartnerGallerySlider({ items }: { items: PartnerGalleryItem[] }) {
   const [active, setActive] = useState(0)
   const [inView, setInView] = useState(false)
-  // Suara video. Selalu mulai BISU: browser memblokir autoplay bersuara, dan video yang tak bisu
-  // justru tak mau berputar. Pengunjung menyalakannya lewat tombol speaker (ketukan = izin browser);
-  // pilihannya berlaku untuk video berikutnya juga.
-  const [soundOn, setSoundOn] = useState(false)
   const activeVideoRef = useRef<HTMLVideoElement>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   // Geser dengan jari/mouse: slide mengikuti jari selama disentuh (dragX, piksel), lalu saat
@@ -141,19 +137,14 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
     }
   }, [n])
 
-  // Prop `muted` React tak selalu diterapkan ulang ke elemen, jadi status bisu diatur langsung.
-  // Bila browser tetap menolak memutar bersuara (tanpa ketukan sebelumnya), kembali bisu agar
-  // video tetap jalan.
+  // Video SELALU bisu (permintaan pemilik 7 Des 2026). Prop `muted` React tak selalu diterapkan ke
+  // elemen, jadi diatur langsung; tanpa bisu, browser memblokir autoplay.
   useEffect(() => {
     const v = activeVideoRef.current
     if (!v) return
-    v.muted = !soundOn
-    v.play().catch(() => {
-      v.muted = true
-      setSoundOn(false)
-      void v.play().catch(() => {})
-    })
-  }, [soundOn, active, inView])
+    v.muted = true
+    void v.play().catch(() => {})
+  }, [active, inView])
 
   if (n === 0) return null
 
@@ -242,7 +233,7 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
                   poster={item.poster}
                   className="h-full w-full object-cover"
                   autoPlay
-                  muted={!soundOn}
+                  muted
                   loop
                   playsInline
                   preload="metadata"
@@ -267,21 +258,24 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
                 />
               )}
 
-              {/* Tombol suara pada video yang sedang diputar */}
-              {showVideo && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setSoundOn((on) => !on)
-                  }}
-                  className="absolute top-3 right-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white backdrop-blur transition hover:bg-black/70"
-                  aria-label={soundOn ? 'Matikan suara' : 'Nyalakan suara'}
-                  aria-pressed={soundOn}
-                >
-                  {soundOn ? <Volume2 className="h-5 w-5" aria-hidden /> : <VolumeX className="h-5 w-5" aria-hidden />}
-                </button>
-              )}
+              {/* Watermark: lapisan di atas foto & video, posisi sama di semua slide. Tak menyatu dengan
+                  berkasnya — berkas yang diunduh langsung tetap tanpa watermark. */}
+              <svg
+                viewBox="0 0 72 72"
+                className="pointer-events-none absolute top-[62%] left-2 z-10 h-[72px] w-[72px] -translate-y-1/2 select-none sm:top-[56%]"
+                aria-hidden
+              >
+                {/* Huruf putih di atas hijau transparan: terbaca di foto terang maupun gelap, tanpa glow */}
+                <circle cx="36" cy="36" r="36" className="fill-brand-primary" fillOpacity={0.75} />
+                <g fill="white" fillOpacity={0.95} textAnchor="middle" className="font-heading text-[9.5px] font-bold">
+                  <text x="36" y="34">
+                    Dokumentasi
+                  </text>
+                  <text x="36" y="45">
+                    infarm
+                  </text>
+                </g>
+              </svg>
 
               {/* Penanda video pada slide yang belum diputar */}
               {item.type === 'video' && !showVideo && (
