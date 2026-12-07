@@ -28,7 +28,8 @@
 // (docs/security/audit-2026-07-24.md).
 
 import { NextResponse } from 'next/server'
-import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { createReview, DuplicateReviewError } from '@/lib/mock-db/reviews'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
 import { normalizePhone, isValidPhone } from '@/lib/phone'
@@ -125,7 +126,7 @@ export async function POST(request: Request) {
 
   try {
     const id = await createReview({ productId, authorName, rating, comment, orderInvoice })
-    revalidatePath(`/produk/${productId}`)
+    revalidateProductPage(productId)
     revalidateTag('reviews', 'max')
     return NextResponse.json({ success: true, id }, { status: 201 })
   } catch (err) {

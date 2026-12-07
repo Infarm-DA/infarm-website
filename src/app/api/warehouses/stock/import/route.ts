@@ -15,6 +15,7 @@
 
 import { NextResponse } from 'next/server'
 import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { requireStockEditor } from '@/lib/oms-guard'
 import { adjustWarehouseStock, readStockRows, setWarehouseStock } from '@/lib/mock-db/warehouses'
 import { syncVariantLegacyStock } from '@/lib/mock-db/variants'
@@ -118,7 +119,7 @@ export async function POST(request: Request) {
   if (audit.length > 0) {
     revalidatePath('/')
     revalidatePath('/products')
-    for (const productId of productIds) revalidatePath(`/produk/${productId}`)
+    for (const productId of productIds) revalidateProductPage(productId)
     revalidateTag('products', 'max')
     // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
     revalidateTag('variants', 'max')

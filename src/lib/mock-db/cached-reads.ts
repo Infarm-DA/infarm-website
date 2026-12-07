@@ -20,6 +20,7 @@
 
 import 'server-only'
 import { unstable_cache } from 'next/cache'
+import { productPageTag } from '@/lib/product-page-cache'
 import { readProducts, getProductById } from './products'
 import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct } from './reviews'
 import { readActiveCombosPublic } from './combos'
@@ -108,7 +109,7 @@ export const getCachedRatingSummaryByProduct = unstable_cache(
 export function getCachedProductById(id: string) {
   return unstable_cache(() => getProductById(id), ['storefront-product', id], {
     revalidate: PRODUCTS_REVALIDATE,
-    tags: ['products'],
+    tags: ['products', productPageTag(id)],
   })()
 }
 
@@ -117,7 +118,7 @@ export function getCachedProductById(id: string) {
 export function getCachedVariantsByProduct(id: string) {
   return unstable_cache(() => getVariantsByProduct(id), ['storefront-variants', id], {
     revalidate: REVALIDATE,
-    tags: ['variants'],
+    tags: ['variants', productPageTag(id)],
   })()
 }
 
@@ -138,7 +139,7 @@ export function getCachedVariantsByIds(ids: string[]) {
 export function getCachedReviewsByProduct(id: string) {
   return unstable_cache(() => getReviewsByProduct(id), ['storefront-reviews', id], {
     revalidate: REVALIDATE,
-    tags: ['reviews'],
+    tags: ['reviews', productPageTag(id)],
   })()
 }
 
@@ -146,7 +147,7 @@ export function getCachedReviewsByProduct(id: string) {
 export function getCachedRatingSummary(id: string) {
   return unstable_cache(() => getProductRatingSummary(id), ['storefront-rating', id], {
     revalidate: REVALIDATE,
-    tags: ['reviews'],
+    tags: ['reviews', productPageTag(id)],
   })()
 }
 

@@ -13,6 +13,7 @@
 import 'server-only'
 
 import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { markRefundNeeded } from '@/lib/mock-db/orders'
 import { releasePromoQuota } from '@/lib/mock-db/promotions'
 import { expireInvoiceForCancelledOrder, type InvoiceExpiryReport } from '@/lib/order-invoice-expiry'
@@ -61,7 +62,7 @@ export async function applyCancellationEffects(order: Order): Promise<Cancellati
 export function revalidateAfterCancellation(productIds: string[]): void {
   revalidatePath('/')
   revalidatePath('/products')
-  for (const id of new Set(productIds)) revalidatePath(`/produk/${id}`)
+  for (const id of new Set(productIds)) revalidateProductPage(id)
   revalidateTag('products', 'max')
   // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.
   revalidateTag('variants', 'max')

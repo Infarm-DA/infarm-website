@@ -3,7 +3,8 @@
 
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
-import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { createVariant, isVariantSkuTaken } from '@/lib/mock-db/variants'
 import { isUsedAsPlainComponent, readPaketItems } from '@/lib/mock-db/paket'
 import { validateName, validateSkuFormat, validatePrice, validateStock } from '@/lib/product-validation'
@@ -60,7 +61,7 @@ export async function POST(request: Request) {
       details: { productId, sku, price, stock, isDefault },
     })
     revalidateTag('variants', 'max')
-    revalidatePath(`/produk/${productId}`)
+    revalidateProductPage(productId)
     return NextResponse.json({ success: true, variant }, { status: 201 })
   } catch (e) {
     if (e instanceof Error && e.message === 'SKU_DUPLICATE') {

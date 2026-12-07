@@ -8,6 +8,7 @@
 import { NextResponse } from 'next/server'
 import { RATE_LIMITS, enforceRateLimit, getClientIp } from '@/lib/rate-limit'
 import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import {
   saveOrder,
   OrderStockError,
@@ -940,7 +941,7 @@ export async function POST(request: Request) {
     // Revalidasi halaman detail tiap produk yang dipesan + beranda + katalog.
     revalidatePath('/')
     revalidatePath('/products')
-    for (const it of pricedItems) revalidatePath(`/produk/${it.productId}`)
+    for (const it of pricedItems) revalidateProductPage(it.productId)
     // Invalidasi cache baca storefront: stok (products) & jumlah terjual (sales) berubah
     revalidateTag('products', 'max')
     // Stok varian dibaca dari cache bertanda 'variants' (cached-reads.ts) — ikut disegarkan.

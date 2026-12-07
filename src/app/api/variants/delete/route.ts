@@ -3,7 +3,8 @@
 
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
-import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { deleteVariant, getVariantsByIds } from '@/lib/mock-db/variants'
 import { isVariantUsedInPaket } from '@/lib/mock-db/paket'
 import { logAdminActivity } from '@/lib/admin-activity'
@@ -48,6 +49,6 @@ export async function POST(request: Request) {
   })
 
   revalidateTag('variants', 'max')
-  if (productId) revalidatePath(`/produk/${productId}`)
+  if (productId) revalidateProductPage(productId)
   return NextResponse.json({ success: true })
 }

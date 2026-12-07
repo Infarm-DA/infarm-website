@@ -74,17 +74,6 @@ const nextConfig: NextConfig = {
   // aksi di dalam kartu pesanan. Tautan lama masih beredar (bookmark, email, chat CS), jadi
   // diarahkan ke halaman baru — /review ke tab Selesai, tempat tombol ulasan berada.
   // `permanent: false` (307): tautan lama tak perlu di-cache browser sebagai pindah selamanya.
-  // Alamat produk ber-nama (/produk/<nama>-<id>, lib/product-url.ts) dilayani route /produk/[id].
-  // Rewrite, bukan mengurai nama di halaman: satu produk tetap satu entri cache apa pun namanya,
-  // dan revalidatePath(`/produk/${id}`) di API tulis tetap mengenai halaman yang benar.
-  async rewrites() {
-    return [
-      {
-        source: '/produk/:nama([^/]+)-:id([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})',
-        destination: '/produk/:id',
-      },
-    ]
-  },
   async redirects() {
     return [
       { source: '/track-order', destination: '/pesanan-saya', permanent: false },
