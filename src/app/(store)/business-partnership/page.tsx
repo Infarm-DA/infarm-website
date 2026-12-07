@@ -13,7 +13,6 @@ import {
   Building2,
   Handshake,
   Headset,
-  Mail,
   Megaphone,
   MessageCircle,
   Package,
@@ -28,9 +27,7 @@ import { CATEGORY_IMAGES } from '@/lib/home-images'
 import { PARTNER_GALLERY } from '@/lib/data/partner-gallery'
 import PartnerGallerySlider from '@/components/business/PartnerGallerySlider'
 import {
-  SALES_EMAIL,
   SALES_PHONES,
-  salesEmailLink,
   salesPhoneLinks,
 } from '@/lib/data/business-contact'
 import { WHATSAPP_CS_LINK } from '@/lib/data/contact'
@@ -90,7 +87,7 @@ const RESELLER_BENEFITS: { Icon: LucideIcon; title: string; desc: string }[] = [
   },
   {
     Icon: Headset,
-    title: 'Pendampingan tim sales',
+    title: 'Pendampingan tim ahli',
     desc: 'Tim kami membantu pemilihan produk, pengaturan stok, hingga tips penjualan.',
   },
   {
@@ -124,7 +121,6 @@ const HERO_COLLAGE: { slug: keyof typeof CATEGORY_IMAGES; label: string }[] = [
 // Menampilkan landing page Business & Partnership.
 export default function BusinessPartnershipPage() {
   const phones = SALES_PHONES.map((p) => ({ label: p.label, links: salesPhoneLinks(p.nomor) }))
-  const emailHref = salesEmailLink(SALES_EMAIL)
   // CTA utama menuju WhatsApp sales pertama yang terisi; belum ada → ke bagian kontak.
   const primaryWa = phones.find((p) => p.links)?.links?.wa ?? null
 
@@ -285,13 +281,13 @@ export default function BusinessPartnershipPage() {
             <p className="text-sm font-semibold uppercase tracking-wider text-brand-primary">Hubungi Tim Kami</p>
             <h2 className="mt-2 text-3xl font-extrabold text-zinc-900 sm:text-4xl">Siap bermitra dengan infarm?</h2>
             <p className="mx-auto mt-3 max-w-2xl text-zinc-600">
-              Tim sales kami siap membantu menyusun penawaran terbaik untuk usaha Anda.
+              Tim kami siap membantu menyusun penawaran terbaik untuk usaha Anda.
             </p>
           </div>
 
-          <ul className="mt-10 grid gap-5 md:grid-cols-3">
-            {phones.map((p) => (
-              <li key={p.label} className="flex flex-col rounded-2xl bg-white p-6 text-zinc-900 shadow-sm ring-1 ring-brand-light/60">
+          <ul className="mx-auto mt-10 grid max-w-3xl gap-5 md:grid-cols-2">
+            {phones.map((p, i) => (
+              <li key={i} className="flex flex-col rounded-2xl bg-white p-6 text-zinc-900 shadow-sm ring-1 ring-brand-light/60">
                 <IconBadge Icon={Phone} />
                 <p className="mt-4 text-sm font-semibold text-zinc-500">{p.label}</p>
                 {p.links ? (
@@ -312,25 +308,6 @@ export default function BusinessPartnershipPage() {
                 )}
               </li>
             ))}
-
-            <li className="flex flex-col rounded-2xl bg-white p-6 text-zinc-900 shadow-sm ring-1 ring-brand-light/60">
-              <IconBadge Icon={Mail} />
-              <p className="mt-4 text-sm font-semibold text-zinc-500">Email Tim Sales</p>
-              {emailHref ? (
-                <>
-                  <p className="mt-1 break-all text-lg font-bold">{SALES_EMAIL}</p>
-                  <a
-                    href={emailHref}
-                    className="mt-5 inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-primary px-4 py-2.5 text-sm font-bold text-white transition hover:brightness-90"
-                  >
-                    <Mail className="h-4 w-4" aria-hidden />
-                    Kirim Email
-                  </a>
-                </>
-              ) : (
-                <p className="mt-1 text-lg font-semibold text-zinc-400">Segera tersedia</p>
-              )}
-            </li>
           </ul>
 
           {/* Selama nomor sales belum diisi, calon mitra tetap punya jalan: WhatsApp CS. */}

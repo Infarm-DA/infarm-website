@@ -118,7 +118,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | KAT-08 | Produk tanpa foto tampil dengan logo Infarm | ✅ |
 | KAT-09 | Riwayat "Dilihat Sebelumnya" maksimal 10 produk di browser pembeli, tampil di keranjang maksimal 6 | ✅ |
 | KAT-10 | Sitemap, robots, dan metadata SEO tersedia | ✅ |
-| KAT-11 | Halaman `/business-partnership` (dari footer "Business & Partnership") menjelaskan program Reseller, Corporate, dan Pembelian Partai Besar, ditutup kontak tim sales (2 nomor + email dari `lib/data/business-contact.ts`; nomor kosong tampil "Segera tersedia"; nomor tertulis tanpa strip agar mudah disalin + tombol WhatsApp). Slider Cerita Mitra memuat foto dan video tanpa suara, ber-watermark "Dokumentasi infarm" | 🟡 belum merge |
+| KAT-11 | Halaman `/business-partnership` (dari footer "Business & Partnership") menjelaskan program Reseller, Corporate, dan Pembelian Partai Besar, ditutup kontak kemitraan (2 nomor dari `lib/data/business-contact.ts`; nomor kosong tampil "Segera tersedia"; nomor tertulis tanpa strip agar mudah disalin + tombol WhatsApp). Slider Cerita Mitra memuat foto dan video tanpa suara, ber-watermark "Dokumentasi infarm" | 🟡 belum merge |
 
 ### 3.2 Keranjang
 
