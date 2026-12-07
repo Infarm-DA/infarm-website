@@ -12,7 +12,8 @@
 // ulasan internal menyamar jadi ulasan pembeli secara permanen.
 
 import { NextResponse } from 'next/server'
-import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { requireAdminRole } from '@/lib/oms-guard'
 import { createManualReview } from '@/lib/mock-db/reviews'
 import {
@@ -99,7 +100,7 @@ export async function POST(request: Request) {
     })
 
     revalidateTag('reviews', 'max')
-    revalidatePath(`/produk/${productId}`)
+    revalidateProductPage(productId)
 
     return NextResponse.json({ id }, { status: 201 })
   } catch (err) {

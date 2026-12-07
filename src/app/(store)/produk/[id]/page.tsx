@@ -4,7 +4,7 @@
 // Server Component — produk OMS dibaca dari Supabase; produk dummy lama dipakai sebagai fallback.
 
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
+import { notFound, permanentRedirect } from 'next/navigation'
 
 // Halaman detail di-cache (ISR) dengan cadangan 1 jam. Baca data lewat wrapper BER-CACHE
 // (cached-reads) agar query Supabase tak memaksa halaman jadi dynamic. Update produk/ulasan/
@@ -48,6 +48,7 @@ import CartToast from '@/components/product/CartToast'
 import TrackProductView from '@/components/product/TrackProductView'
 import ProductAnalytics from '@/components/product/ProductAnalytics'
 import { tampilDiToko } from '@/lib/khusus-paket'
+import { productIdFromSegment, productPath } from '@/lib/product-url'
 
 // Membangun ProductDetail dari produk Supabase (StoredProduct) + ulasan & rating real.
 // Galeri memakai kolom images (maks MAX_PRODUCT_IMAGES); fallback ke foto utama bila galeri kosong.
@@ -81,7 +82,7 @@ export async function generateMetadata({
 }: {
   params: Promise<{ id: string }>
 }): Promise<Metadata> {
-  const { id } = await params
+  const id = productIdFromSegment((await params).id)
   const stored = await getCachedProductById(id)
   const name = stored && tampilDiToko(stored) ? stored.name : getProductDetail(id)?.name
   if (!name) return { title: 'Produk — infarm.id' }
@@ -95,12 +96,12 @@ export async function generateMetadata({
     description,
     ...(live
       ? {
-          alternates: { canonical: `/produk/${id}` },
+          alternates: { canonical: productPath(live.id, live.name) },
           openGraph: {
             type: 'website',
             title: name,
             description,
-            url: `/produk/${id}`,
+            url: productPath(live.id, live.name),
             siteName: 'infarm',
             locale: 'id_ID',
             ...(image ? { images: [{ url: absoluteUrl(image) }] } : {}),
@@ -110,20 +111,25 @@ export async function generateMetadata({
   }
 }
 
-// Halaman detail satu produk berdasarkan id pada URL (/produk/[id]).
+// Halaman detail satu produk. Segmen URL = nama + id (lib/product-url.ts); hanya id yang dipakai mencari.
 // Di Next.js 16, `params` berupa Promise sehingga perlu di-await.
 export default async function ProductDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>
 }) {
-  const { id } = await params
+  const segment = (await params).id
+  const id = productIdFromSegment(segment)
 
   // Sumber utama: produk OMS dari Supabase (sembunyikan yang diarsipkan dari storefront).
   // Fallback: produk dummy lama agar halaman contoh tetap bisa dibuka.
   const stored = await getCachedProductById(id)
   let product: ProductDetail | null
   if (stored && tampilDiToko(stored)) {
+    // Nama di URL keliru atau sudah berganti → satu alamat resmi. Query string tak ikut (halaman ISR
+    // tak melihatnya); alamat lama berisi id saja sudah dialihkan proxy.ts beserta query-nya.
+    const resmi = productPath(stored.id, stored.name)
+    if (`/produk/${segment}` !== resmi) permanentRedirect(resmi)
     // Ambil ulasan tampil & rating agregat untuk produk ini
     const [reviews, summary] = await Promise.all([
       getCachedReviewsByProduct(stored.id),

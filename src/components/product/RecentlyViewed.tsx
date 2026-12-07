@@ -15,6 +15,7 @@ import Link from 'next/link'
 import type { Product, StoredProduct } from '@/types/product'
 import { getRecentlyViewedIds } from '@/lib/recently-viewed'
 import { formatRupiah } from '@/lib/format'
+import { productPath } from '@/lib/product-url'
 import { isProductOnSale } from '@/types/product'
 
 // Diminta lebih dari 4 supaya tetap ada 4 kartu bila sebagian riwayat sudah diarsipkan/dihapus.
@@ -74,7 +75,7 @@ function RecentCard({ product }: { product: Product }) {
 
   return (
     <Link
-      href={`/produk/${id}`}
+      href={productPath(id, name)}
       className="group flex h-full flex-col overflow-hidden rounded-xl border border-zinc-100 bg-white shadow-sm transition hover:shadow-md"
     >
       <div className="relative aspect-square w-full bg-zinc-50">

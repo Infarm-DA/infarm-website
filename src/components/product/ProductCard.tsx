@@ -8,6 +8,7 @@ import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { type CatalogCardProduct, isProductOnSale } from '@/types/product'
 import { formatRupiah, formatSold } from '@/lib/format'
+import { productPath } from '@/lib/product-url'
 
 // Menampilkan satu kartu produk yang menautkan ke halaman detail produk.
 // priority: kartu teratas (terlihat tanpa scroll) — fotonya dimuat langsung, prioritas tinggi.
@@ -26,7 +27,7 @@ export default function ProductCard({
 
   return (
     <Link
-      href={`/produk/${id}`}
+      href={productPath(id, name)}
       className="group flex h-full flex-col overflow-hidden rounded-xl border border-zinc-100 bg-white shadow-sm transition hover:shadow-md"
     >
       {/* Foto produk dengan rasio 1:1 */}

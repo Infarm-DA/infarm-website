@@ -5,7 +5,8 @@
 
 import { NextResponse } from 'next/server'
 import { RATE_LIMITS, enforceRateLimit, getClientIp } from '@/lib/rate-limit'
-import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { createReview, DuplicateReviewError } from '@/lib/mock-db/reviews'
 import type { CreateReviewInput } from '@/lib/mock-db/reviews'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
@@ -122,7 +123,7 @@ export async function POST(request: Request) {
       orderInvoice: invoice,
     })
     // Segarkan halaman detail produk agar ulasan baru langsung tampil
-    revalidatePath(`/produk/${body.productId}`)
+    revalidateProductPage(body.productId)
     revalidateTag('reviews', 'max')
     return NextResponse.json({ success: true, id }, { status: 201 })
   } catch (err) {

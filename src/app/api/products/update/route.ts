@@ -17,6 +17,7 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { getProductById, updateProduct } from '@/lib/mock-db/products'
 import {
   paketItemLabels,
@@ -308,7 +309,7 @@ export async function PATCH(request: Request) {
 
   revalidatePath('/')
   revalidatePath('/products')
-  revalidatePath(`/produk/${body.id}`)
+  revalidateProductPage(body.id)
   // Status khusus isi paket berubah → halaman paket yang memuatnya (tautan isi) & sitemap ikut berubah.
   if (patch.khususPaket !== undefined && patch.khususPaket !== Boolean(before?.khususPaket)) {
     revalidatePath('/produk/[id]', 'page')

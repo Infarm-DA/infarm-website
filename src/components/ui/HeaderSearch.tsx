@@ -14,6 +14,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowLeft, Loader2, Search, X } from 'lucide-react'
 import type { Product } from '@/types/product'
 import { formatRupiah } from '@/lib/format'
+import { productPath } from '@/lib/product-url'
 import { useDebounce } from '@/hooks/use-debounce'
 import { trackSearch } from '@/lib/analytics'
 
@@ -117,13 +118,13 @@ export default function HeaderSearch() {
 
   // Arahkan ke detail produk lalu tutup dropdown & overlay.
   // Jalur 2 pelaporan: memilih saran = kata kunci saat itu sudah final, tak perlu menunggu timer.
-  function goToProduct(id: string) {
+  function goToProduct(product: Product) {
     // Kata yang dilaporkan = kata yang saran-sarannya sedang tampil, BUKAN isi input saat ini:
     // keduanya bisa berbeda bila pembeli menekan Enter sebelum saran kata terbaru tiba.
     reportSearch(suggestionsTerm.current, suggestions)
     setOpen(false)
     setExpanded(false)
-    router.push(`/produk/${id}`)
+    router.push(productPath(product.id, product.name))
   }
 
   // Tutup overlay mobile (reset dropdown)
@@ -157,7 +158,7 @@ export default function HeaderSearch() {
       const chosen = suggestions[activeIndex] ?? suggestions[0]
       if (chosen) {
         event.preventDefault()
-        goToProduct(chosen.id)
+        goToProduct(chosen)
       }
     }
   }
@@ -183,7 +184,7 @@ export default function HeaderSearch() {
 
   // Trigger pencarian dari ikon kanan (desktop): buka/pilih saran teratas bila ada.
   function triggerSearch() {
-    if (suggestions[0]) goToProduct(suggestions[0].id)
+    if (suggestions[0]) goToProduct(suggestions[0])
     else setOpen(true)
   }
 
@@ -234,7 +235,7 @@ export default function HeaderSearch() {
             {suggestions.map((product, index) => (
               <li key={product.id} role="option" aria-selected={index === activeIndex}>
                 <Link
-                  href={`/produk/${product.id}`}
+                  href={productPath(product.id, product.name)}
                   onClick={() => {
                     // Klik saran = kata kunci final (jalur 2), sama seperti Enter/ikon cari
                     reportSearch(suggestionsTerm.current, suggestions)

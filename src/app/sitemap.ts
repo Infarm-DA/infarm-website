@@ -9,6 +9,7 @@
 import type { MetadataRoute } from 'next'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { siteUrl } from '@/lib/seo'
+import { productPath } from '@/lib/product-url'
 import { tampilDiToko } from '@/lib/khusus-paket'
 
 // Dibangun ulang paling lama tiap jam; Google membacanya jauh lebih jarang dari itu.
@@ -22,7 +23,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/`, changeFrequency: 'daily', priority: 1 },
     { url: `${base}/products`, changeFrequency: 'daily', priority: 0.9 },
     ...products.map((p) => ({
-      url: `${base}/produk/${p.id}`,
+      url: `${base}${productPath(p.id, p.name)}`,
       changeFrequency: 'weekly' as const,
       priority: 0.8,
     })),
