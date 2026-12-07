@@ -44,31 +44,26 @@ export const metadata: Metadata = {
 
 // === Konten ===
 
-// Tiga jalur kemitraan. `anchor` = id section tujuan di halaman ini: Reseller punya rincian sendiri,
-// Corporate & Partai Besar langsung ke kontak (rinciannya dihapus 4 Des 2026).
+// Tiga jalur kemitraan (kartu informasi, tanpa tautan — permintaan 7 Des 2026)
 const SEGMENTS: {
-  anchor: string
   Icon: LucideIcon
   title: string
   desc: string
   points: string[]
 }[] = [
   {
-    anchor: 'reseller',
     Icon: Store,
     title: 'Reseller',
     desc: 'Jual kembali produk infarm di toko, kios, atau toko online Anda dengan harga khusus mitra.',
     points: ['Harga khusus reseller', 'Materi promosi siap pakai', 'Pendampingan tim ahli'],
   },
   {
-    anchor: 'kontak',
     Icon: Building2,
     title: 'Corporate',
     desc: 'Kebutuhan berkebun untuk perusahaan, instansi, sekolah, dan program CSR.',
     points: ['Program CSR dan kebun kantor', 'Hampers dan corporate gift', 'Dokumen pengadaan lengkap'],
   },
   {
-    anchor: 'kontak',
     Icon: Truck,
     title: 'Pembelian partai besar',
     desc: 'Pasokan media tanam dan produk berkebun untuk revitalisasi lahan, kelompok tani, kebun, dan proyek lanskap.',
@@ -211,10 +206,7 @@ export default function BusinessPartnershipPage() {
         <ul className="mt-10 grid gap-5 md:grid-cols-3">
           {SEGMENTS.map((s) => (
             <li key={s.title}>
-              <a
-                href={`#${s.anchor}`}
-                className="group flex h-full flex-col rounded-2xl border border-brand-light/60 bg-white p-6 shadow-sm transition hover:-translate-y-1 hover:shadow-lg"
-              >
+              <div className="flex h-full flex-col rounded-2xl border border-brand-light/60 bg-white p-6 shadow-sm">
                 <IconBadge Icon={s.Icon} />
                 <h3 className="mt-4 text-xl font-bold text-zinc-900">{s.title}</h3>
                 <p className="mt-2 text-sm leading-relaxed text-zinc-600">{s.desc}</p>
@@ -226,11 +218,7 @@ export default function BusinessPartnershipPage() {
                     </li>
                   ))}
                 </ul>
-                <span className="mt-auto inline-flex items-center gap-1 pt-5 text-sm font-bold text-brand-primary">
-                  Selengkapnya
-                  <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" aria-hidden />
-                </span>
-              </a>
+              </div>
             </li>
           ))}
         </ul>
