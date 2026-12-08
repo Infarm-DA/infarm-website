@@ -32,7 +32,7 @@ import {
   removeComboFromCart,
   setComboCountInCart,
 } from '@/lib/cart-client'
-import { cartLineKey, comboMultiplier } from '@/lib/cart-lines'
+import { cartLineKey, comboMultiplier, findStockShortage } from '@/lib/cart-lines'
 import PromoQuotaBadge from '@/components/cart/PromoQuotaBadge'
 import { formatRupiah } from '@/lib/format'
 import {
@@ -272,6 +272,38 @@ export default function MiniCart({ open, onClose }: { open: boolean; onClose: ()
     return `${bagian.join(' + ')} di keranjang`
   }, [entries])
 
+  // Minimum total belanja (pengaturan toko). Gagal fetch → 0 = tanpa batas; server tetap memeriksa.
+  const [minOrderAmount, setMinOrderAmount] = useState(0)
+  useEffect(() => {
+    if (!open || !adaIsi) return
+    const controller = new AbortController()
+    fetch('/api/settings/min-order', { signal: controller.signal })
+      .then((res) => res.json())
+      .then((data: { minOrderAmount?: number }) => {
+        if (typeof data.minOrderAmount === 'number') setMinOrderAmount(data.minOrderAmount)
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [open, adaIsi])
+
+  // Alasan Checkout dikunci — tiga syarat yang SAMA dengan halaman /keranjang. Tanpa ini pembeli
+  // baru tahu stoknya kurang setelah mengisi alamat dan menekan bayar.
+  const checkoutBlock = useMemo((): string | null => {
+    const kurang = findStockShortage(lines)
+    if (kurang) {
+      return kurang.stock && kurang.stock > 0
+        ? `Stok ${kurang.name} tersisa ${kurang.stock}, kurangi jumlahnya.`
+        : `Stok ${kurang.name} habis, hapus dari keranjang.`
+    }
+    if (entries.some((e) => e.kind === 'combo' && e.combo.count === null)) {
+      return 'Ada paket yang sudah berubah. Buka Lihat Keranjang untuk memperbaikinya.'
+    }
+    if (subtotal < minOrderAmount) {
+      return `Minimal belanja ${formatRupiah(minOrderAmount)}, tambah ${formatRupiah(minOrderAmount - subtotal)} lagi untuk checkout.`
+    }
+    return null
+  }, [lines, entries, subtotal, minOrderAmount])
+
   // Ubah jumlah paket (isi per paket dari definisi DB). Turun dari 1 lewat tombol hapus, bukan "−".
   function setComboCount(comboId: string, next: number) {
     const def = combos?.find((c) => c.id === comboId)
@@ -305,6 +337,7 @@ export default function MiniCart({ open, onClose }: { open: boolean; onClose: ()
   // Checkout dari mini cart WAJIB menulis cookie `infarm_checkout` dulu — halaman /checkout
   // membaca cookie itu, bukan `infarm_cart` (lihat aturan sinkronisasi di CLAUDE.md).
   function handleCheckout() {
+    if (checkoutBlock) return
     setCheckoutItems(cart)
     onClose()
     router.push('/checkout')
@@ -392,6 +425,12 @@ export default function MiniCart({ open, onClose }: { open: boolean; onClose: ()
               </span>
             </div>
 
+            {checkoutBlock && (
+              <p role="status" className="mb-2 line-clamp-3 px-1 text-xs leading-snug text-orange-700">
+                {checkoutBlock}
+              </p>
+            )}
+
             <div className="flex gap-2">
               <Link
                 href="/keranjang"
@@ -403,7 +442,8 @@ export default function MiniCart({ open, onClose }: { open: boolean; onClose: ()
               <button
                 type="button"
                 onClick={handleCheckout}
-                className="flex-1 rounded-xl bg-brand-primary py-2 font-heading text-sm font-bold text-white transition hover:brightness-90 active:scale-[0.99]"
+                disabled={checkoutBlock !== null}
+                className="flex-1 rounded-xl bg-brand-primary py-2 font-heading text-sm font-bold text-white transition hover:brightness-90 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-zinc-300 disabled:text-zinc-500"
               >
                 Checkout
               </button>

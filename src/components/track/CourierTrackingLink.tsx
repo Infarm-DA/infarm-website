@@ -1,9 +1,8 @@
 'use client'
 
 // src/components/track/CourierTrackingLink.tsx
-// Ajakan melacak di situs kurir: nomor resi + tombol salin + tautan keluar.
-//
-// Ditampilkan selama riwayat scan belum bisa kita tarik sendiri (lihat lib/courier-tracking-url.ts).
+// Nomor resi + tombol salin + tombol "Cek Resi di <kurir>" (resi sudah terisi di situs kurir,
+// lihat lib/courier-tracking-url.ts).
 //
 // 'use client' HANYA karena tombol salin butuh `navigator.clipboard`. Nomor resi tetap dirender di
 // server sebagai teks, jadi pembeli bisa menyalinnya manual walau JavaScript gagal dimuat.
@@ -15,12 +14,15 @@ export default function CourierTrackingLink({
   trackingNumber,
   courierName,
   trackingUrl,
+  asksPhoneDigits = false,
 }: {
   trackingNumber: string
   // Nama kurir untuk teks tombol, mis. 'J&T'
   courierName: string
   // null → hanya nomor resi + tombol salin, tanpa tautan (kurir belum punya pola URL)
   trackingUrl: string | null
+  // true → situs kurir meminta 4 digit terakhir no. HP; pembeli diberi tahu sebelum mengekliknya
+  asksPhoneDigits?: boolean
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -73,9 +75,14 @@ export default function CourierTrackingLink({
           rel="noopener noreferrer"
           className="mt-3 flex items-center justify-center gap-1.5 rounded-lg bg-brand-primary py-2.5 text-sm font-semibold text-white transition hover:brightness-90 active:scale-[0.99]"
         >
-          Lacak di {courierName}
+          Cek Resi di {courierName}
           <ExternalLink className="h-3.5 w-3.5" />
         </a>
+      )}
+      {trackingUrl && asksPhoneDigits && (
+        <p className="mt-2 text-center text-xs leading-relaxed text-zinc-500">
+          {courierName} akan meminta 4 digit terakhir nomor HP penerima.
+        </p>
       )}
     </div>
   )

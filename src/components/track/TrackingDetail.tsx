@@ -13,7 +13,7 @@
 import { AlertTriangle, Check, PackageSearch } from 'lucide-react'
 import type { TrackingEvent, TrackingFailureReason } from '@/lib/mengantar-tracking'
 import { isPickupFailedText, mapCourierEvent } from '@/lib/tracking'
-import { courierTrackingUrl } from '@/lib/courier-tracking-url'
+import { courierAsksPhoneDigits, courierTrackingUrl } from '@/lib/courier-tracking-url'
 import CourierTrackingLink from '@/components/track/CourierTrackingLink'
 
 // Kegagalan yang TIDAK layak ditampilkan sebagai peringatan ke pembeli.
@@ -55,11 +55,6 @@ export default function TrackingDetail({
   const visibleFailure =
     failureReason && !SILENT_FAILURES.includes(failureReason) ? failureReason : undefined
 
-  // Ajakan ke situs kurir ditampilkan selama kita BELUM punya peristiwanya sendiri. Begitu riwayat
-  // bisa ditarik (Mengantar membuka endpoint tracking), blok ini otomatis hilang — pembeli tak perlu
-  // lagi meninggalkan situs.
-  const showCourierLink = events.length === 0 && Boolean(trackingNumber)
-
   return (
     <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
       <h2 className="mb-4 text-sm font-bold text-gray-900">Detail Pelacakan</h2>
@@ -70,14 +65,15 @@ export default function TrackingDetail({
           <p className="leading-relaxed">{FAILURE_MESSAGES[visibleFailure]}</p>
         </div>
       ) : events.length === 0 ? (
-        <div className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600">
-          <PackageSearch className="mt-0.5 h-4 w-4 flex-none text-zinc-400" />
-          <p className="leading-relaxed">
-            {trackingNumber
-              ? 'Riwayat perjalanan paket dilacak langsung di situs kurir. Gunakan nomor resi di bawah.'
-              : 'Belum ada update perjalanan. Detail pelacakan akan muncul setelah paket diserahkan ke kurir.'}
-          </p>
-        </div>
+        // Sudah ada resi → kotak resi di bawah sudah cukup menjelaskan, pesan ini tak ditampilkan.
+        !trackingNumber && (
+          <div className="flex items-start gap-2 rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-3 text-sm text-zinc-600">
+            <PackageSearch className="mt-0.5 h-4 w-4 flex-none text-zinc-400" />
+            <p className="leading-relaxed">
+              Belum ada update perjalanan. Detail pelacakan akan muncul setelah paket diserahkan ke kurir.
+            </p>
+          </div>
+        )
       ) : (
         <ol className="space-y-0">
           {events.map((event, i) => {
@@ -129,11 +125,14 @@ export default function TrackingDetail({
         </ol>
       )}
 
-      {showCourierLink && trackingNumber && (
+      {/* SELALU tampil selama ada resi, juga setelah riwayat masuk: satu-satunya tempat pembeli melihat
+          nomor resinya di halaman ini. */}
+      {trackingNumber && (
         <CourierTrackingLink
           trackingNumber={trackingNumber}
           courierName={courierName || 'kurir'}
           trackingUrl={courierTrackingUrl(courierName, trackingNumber)}
+          asksPhoneDigits={courierAsksPhoneDigits(courierName)}
         />
       )}
     </section>
