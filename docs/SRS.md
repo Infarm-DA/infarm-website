@@ -113,12 +113,12 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | KAT-03 | Katalog menampilkan 20 kartu per "Muat lebih banyak" | ✅ |
 | KAT-04 | Pencarian dengan saran di header, maksimal 8 hasil | ✅ |
 | KAT-05 | Kategori (nama tampilan sejak 3 Des 2026): Paket Berkebun, Media Tanam, Nutrisi, Alat Berkebun, Hidroponik, Planter Bag, Benih Premium, Pot Tanaman. Slug di DB & URL tetap (`paket`, `media-tanam`, `fertilizer`, `garden-tools`, `hidroponik`, `bag`, `benih-bca`, `pot`); pencarian header juga mencocokkan nama tampilan | ✅ |
-| KAT-06 | Detail produk: galeri foto dengan panah di desktop dan geser di layar sentuh, harga coret bila harga asli lebih tinggi, deskripsi terlipat 5 baris, rating, jumlah terjual | ✅ |
+| KAT-06 | Detail produk: galeri foto dengan panah di desktop dan geser di layar sentuh, harga coret bila harga asli lebih tinggi, deskripsi terlipat 5 baris, rating ("Belum ada ulasan" bila kosong), jumlah terjual | ✅ |
 | KAT-07 | Produk diarsipkan atau khusus isi paket wajib tidak tampil di toko, sitemap, dan data terstruktur; halamannya membalas 404 | ✅ |
 | KAT-08 | Produk tanpa foto tampil dengan logo Infarm | ✅ |
 | KAT-09 | Riwayat "Dilihat Sebelumnya" maksimal 10 produk di browser pembeli, tampil di keranjang maksimal 6 | ✅ |
 | KAT-10 | Sitemap, robots, dan metadata SEO tersedia | ✅ |
-| KAT-10a | Alamat produk berbentuk `/produk/<nama>-<id>`; produk dicari dari id, alamat lama `/produk/<id>` dialihkan 301 dengan query string tetap terbawa, dan nama yang keliru dialihkan 308 ke alamat resmi | 🟡 belum merge |
+| KAT-10a | Alamat produk berbentuk `/produk/<nama>-<id>`; produk dicari dari id, alamat lama `/produk/<id>` dialihkan 301 dengan query string tetap terbawa, dan nama yang keliru dialihkan 308 ke alamat resmi | ✅ |
 | KAT-11 | Angka "terjual" di kartu beranda, kartu katalog `/products`, dan detail produk = penjualan website + penjualan nyata channel lain per SKU dari `src/data/terjual-channel-lain.json` (diisi dari CSV tim sales lewat `scripts/impor-terjual.mjs`), hanya bila saklar `tampilkan` nyala. SKU varian dijumlahkan ke produk induknya. Urutan Katalog Terlaris dan laporan OMS tetap angka website saja (panduan: docs/terjual-channel-lain.md) | 🟡 belum merge (PR #107) |
 
 ### 3.2 Keranjang
@@ -187,7 +187,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | PSN-02 | Pesanan tanpa email hanya bisa dicari dengan nomor invoice di `/track` | ✅ |
 | PSN-03 | `/track?order=`: status, produk, tahapan pengiriman, riwayat kurir, alamat; nama, telepon, dan jalan wajib disamarkan karena halaman ini tanpa verifikasi kepemilikan | ✅ |
 | PSN-14 | Kotak nomor resi di Detail Pelacakan `/track` (juga setelah riwayat kurir masuk) dengan tombol Salin dan **Cek Resi di <kurir>**, yang membuka situs J&T atau SPX di tab baru dengan nomor resi sudah terisi (J&T meminta 4 digit terakhir no. HP). Kotak tak tampil bila belum ada resi atau pesanan dibatalkan; tombol Cek Resi tak tampil bila kurir tak dikenal | 🟡 belum merge |
-| PSN-04 | Estimasi tiba tampil di halaman sukses dan `/track` dengan satu rumus: tanggal jemput 17.00 WIB + estimasi Mengantar. Di `/track` hanya untuk pesanan Lunas yang belum sampai; tanggal yang sudah lewat tetap ditampilkan (keputusan pemilik 6 Nov 2026) | ✅ |
+| PSN-04 | Estimasi tiba tampil di halaman sukses dan `/track` dengan satu rumus: tanggal jemput 17.00 WIB + estimasi Mengantar. Di `/track` hanya untuk pesanan Lunas yang belum sampai; bila hari terakhirnya sudah lewat (WIB), tanggal diganti "Pengiriman lebih lama dari perkiraan" (keputusan pemilik 8 Des 2026, menggantikan 6 Nov) | ✅ |
 | PSN-05 | Tombol bayar tampil di `/track` selama pesanan belum lunas dan belum batal | ✅ |
 | PSN-06 | Pembatalan mandiri mengikuti tabel di bawah, satu aturan untuk semua jalur | ✅ |
 | PSN-07 | Pembatalan di `/track` wajib memasukkan email dan telepon pesanan; telepon tak pernah terisi otomatis, dan server memverifikasi ulang | ✅ |
