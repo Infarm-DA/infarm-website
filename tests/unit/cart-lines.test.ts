@@ -8,6 +8,7 @@ import {
   addCombo,
   addLooseItem,
   comboMultiplier,
+  findStockShortage,
   quantityToAdd,
   removeLooseLine,
   setComboCount,
@@ -225,5 +226,27 @@ describe('quantityToAdd — minimal pembelian bukan kelipatan', () => {
     const paket = addCombo([], PAKET, [{ productId: 'A', quantity: 3, price: 25000 }])
     expect(quantityToAdd(paket, { productId: 'A' }, 2)).toBe(2)
     expect(quantityToAdd([{ ...A_SATUAN, variantId: 'v1', quantity: 2 }], { productId: 'A', variantId: 'v2' }, 2)).toBe(2)
+  })
+})
+
+describe('findStockShortage', () => {
+  it('cukup → null; tepat sama dengan stok masih cukup', () => {
+    expect(findStockShortage([{ productId: 'a', quantity: 3, stock: 3 }])).toBeNull()
+  })
+
+  it('melebihi stok → baris itu', () => {
+    expect(findStockShortage([{ productId: 'a', quantity: 4, stock: 3 }])?.productId).toBe('a')
+  })
+
+  it('satuan + anggota paket produk yang sama dijumlahkan', () => {
+    const lines = [
+      { productId: 'a', quantity: 2, stock: 3 },
+      { productId: 'a', quantity: 2, stock: 3, comboId: 'p' },
+    ]
+    expect(findStockShortage(lines)).not.toBeNull()
+  })
+
+  it('stok belum diketahui → dilewati', () => {
+    expect(findStockShortage([{ productId: 'a', quantity: 99 }])).toBeNull()
   })
 })

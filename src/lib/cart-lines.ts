@@ -66,6 +66,18 @@ export function quantityToAdd(
   return Math.max(1, minOrderQty - inCart)
 }
 
+// Baris pertama yang jumlahnya melebihi stok, atau null bila semua cukup. Jumlah dihitung per produk +
+// varian LINTAS baris: A di dalam paket dan A satuan mengambil dari stok yang sama. Baris tanpa
+// `stock` (produk belum termuat) dilewati — server tetap memeriksa saat pesanan dibuat.
+export function findStockShortage<
+  T extends { productId: string; variantId?: string; quantity: number; stock?: number },
+>(lines: T[]): T | null {
+  const key = (l: T) => `${l.productId}::${l.variantId ?? ''}`
+  const total = new Map<string, number>()
+  for (const l of lines) total.set(key(l), (total.get(key(l)) ?? 0) + l.quantity)
+  return lines.find((l) => l.stock !== undefined && (total.get(key(l)) ?? 0) > l.stock) ?? null
+}
+
 // Memasukkan SATU paket (N = 1). Baris lama paket yang sama diganti utuh — memasukkan paket yang
 // sama dua kali lewat checkbox tak boleh menghasilkan anggota yang separuh ×1 separuh ×2. Baris
 // satuan produk yang sama TIDAK disentuh.

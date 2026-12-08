@@ -129,7 +129,7 @@ jadi melanjutkan pembelian WAJIB lewat pesanan baru dengan nomor invoice baru (k
 | KRJ-02 | Klik "+ Keranjang" pertama mengisi sampai `min_order_qty`, klik berikutnya +1 (bukan kelipatan); tombol kurangi berhenti di batas itu | ✅ |
 | KRJ-03 | Mini cart di desktop dan halaman `/keranjang` selalu menampilkan isi yang sama | ✅ |
 | KRJ-04 | Keranjang menampilkan progres promo aktif dan rekomendasi combo yang relevan | ✅ |
-| KRJ-05 | Tombol checkout terkunci bila subtotal barang di bawah minimum belanja, dengan pesan kekurangannya | ✅ |
+| KRJ-05 | Tombol checkout di `/keranjang` dan mini cart terkunci bila subtotal barang di bawah minimum belanja, stok kurang, atau isi paket sudah berubah, dengan pesan alasannya | ✅ |
 | KRJ-06 | Setiap aksi menuju checkout wajib menyimpan item terpilih ke cookie `infarm_checkout` | ✅ |
 
 ### 3.3 Checkout — rincian: [checkout-flow.md](checkout-flow.md)
