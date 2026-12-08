@@ -54,6 +54,16 @@ export default function ProductReviews({
     })
   }, [reviews, selectedRating, mediaFilter])
 
+  // Tanpa ulasan: skor "0.0" dan tombol filternya hanya menyesatkan
+  if (reviewCount === 0 && reviews.length === 0) {
+    return (
+      <section className="bg-white px-4 py-4">
+        <h2 className="mb-3 text-sm font-bold text-zinc-800">Ulasan Pembeli</h2>
+        <p className="py-4 text-center text-sm text-zinc-400">Belum ada ulasan untuk produk ini.</p>
+      </section>
+    )
+  }
+
   return (
     <section className="bg-white px-4 py-4">
       <h2 className="mb-3 text-sm font-bold text-zinc-800">Ulasan Pembeli</h2>
