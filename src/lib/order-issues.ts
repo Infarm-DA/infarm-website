@@ -24,6 +24,7 @@
 
 export type OrderIssueKind =
   | 'penjemputan_belum_dihapus' // shipment_status CANCEL_FAILED — kurir tetap datang, saldo tertahan
+  | 'saldo_mengantar_kurang' // FAILED karena saldo kurang — pesanan Belum Dibayar di Mengantar (MGT-91)
   | 'booking_gagal' // shipment_status FAILED — sudah dibayar, kurir belum dibooking
   | 'gagal_pickup' // kurir melaporkan penjemputan gagal, paket masih di gudang (pickup_failed_at)
   | 'lunas_tanpa_resi' // lunas, tak ada resi, tak ada tanda FAILED — webhook/booking macet diam-diam
@@ -62,6 +63,7 @@ export type OrderIssueInput = {
   status_pembayaran: string | null
   no_tracking: string | null
   shipment_status?: string | null
+  shipment_error?: string | null // awalan alasan kegagalan booking (mis. unpaid-balance:)
   shipment_booked_at?: string | null
   pickup_date?: string | null // YYYY-MM-DD (WIB) — jadwal kurir datang; null untuk pesanan lama
   pickup_failed_at?: string | null // kurir melaporkan penjemputan gagal (migration 20261202120000)
@@ -73,6 +75,7 @@ export type OrderIssueInput = {
 }
 
 import { wibDateString } from '@/lib/pickup-schedule'
+import { isUnpaidBalanceError, UNPAID_BALANCE_LABEL, UNPAID_BALANCE_STEPS } from '@/lib/mengantar-order-doc'
 import { parseStockRestorePending } from '@/lib/stock-restore'
 
 const MENIT_MS = 60_000
@@ -101,7 +104,11 @@ export function classifyOrderIssue(row: OrderIssueInput, nowMs: number): OrderIs
 
   // 2. Sudah dibayar, booking kurir gagal dan tercatat. Pesanan tersangkut sampai dibooking ulang.
   //    Hanya untuk pesanan yang masih berjalan — yang sudah batal tak butuh kurir lagi.
-  if (row.shipment_status === 'FAILED' && !dibatalkan) return 'booking_gagal'
+  //    Saldo Mengantar kurang dipisah: tindakannya berbeda (bayar di dashboard Mengantar, BUKAN
+  //    Booking ulang), dan admin perlu tahu penyebabnya dari lonceng tanpa membuka galatnya.
+  if (row.shipment_status === 'FAILED' && !dibatalkan) {
+    return isUnpaidBalanceError(row.shipment_error) ? 'saldo_mengantar_kurang' : 'booking_gagal'
+  }
 
   // 2b. Kurir melaporkan penjemputan GAGAL dan paket masih di gudang (Diproses). Ditulis seketika
   //     oleh webhook/sinkron (lib/courier-status-sync.ts), tak menunggu tanggal jemput lewat seperti
@@ -176,6 +183,13 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
     tindakan: 'Tekan "Coba hapus lagi" di kolom No. Resi; bila Mengantar menolak, hapus manual di dashboard Mengantar lalu tandai.',
     href: '/oms/dashboard/orders?masalah=penjemputan_belum_dihapus',
   },
+  saldo_mengantar_kurang: {
+    kind: 'saldo_mengantar_kurang',
+    label: UNPAID_BALANCE_LABEL,
+    labelJamak: (n) => `${n} pesanan tertahan karena saldo Mengantar tidak cukup`,
+    tindakan: UNPAID_BALANCE_STEPS,
+    href: '/oms/dashboard/orders?masalah=saldo_mengantar_kurang',
+  },
   booking_gagal: {
     kind: 'booking_gagal',
     label: 'Booking kurir gagal',
@@ -241,6 +255,7 @@ export const ORDER_ISSUE_META: Record<OrderIssueKind, OrderIssueMeta> = {
 // Urutan tampil: menurut uang & kurir, sama dengan urutan di classifyOrderIssue.
 export const ORDER_ISSUE_ORDER: OrderIssueKind[] = [
   'penjemputan_belum_dihapus',
+  'saldo_mengantar_kurang',
   'booking_gagal',
   'lunas_tanpa_resi',
   'gagal_pickup',

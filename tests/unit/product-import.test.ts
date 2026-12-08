@@ -64,6 +64,19 @@ describe('resolveCategory', () => {
     expect(resolveCategory('POT')).toBe('pot')
     expect(resolveCategory('Bibit')).toBeNull()
   })
+
+  it('menerima nama tampilan baru (3 Des 2026) DAN nama sebelumnya dari spreadsheet lama', () => {
+    expect(resolveCategory('Paket Berkebun')).toBe('paket')
+    expect(resolveCategory('Nutrisi')).toBe('fertilizer')
+    expect(resolveCategory('Alat Berkebun')).toBe('garden-tools')
+    expect(resolveCategory('Planter Bag')).toBe('bag')
+    expect(resolveCategory('Pot Tanaman')).toBe('pot')
+    // Nama sebelum 3 Des tetap dikenali lewat slug-nya
+    expect(resolveCategory('Fertilizer')).toBe('fertilizer')
+    expect(resolveCategory('Bag')).toBe('bag')
+    expect(resolveCategory('Paket')).toBe('paket')
+    expect(resolveCategory('Benih BCA')).toBe('benih-bca')
+  })
 })
 
 describe('buildPlan', () => {

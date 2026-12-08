@@ -21,6 +21,7 @@ import Link from 'next/link'
 import { CheckCircle2, Package, Star } from 'lucide-react'
 import type { PublicTrackOrder } from '@/types/public-order'
 import { fullyReviewed, needsReview } from '@/lib/buyer-orders'
+import { ARRIVED_LABEL, isArrived } from '@/lib/order-arrival'
 
 export default function OrderCard({
   order,
@@ -33,6 +34,8 @@ export default function OrderCard({
   const itemSummary = order.items.map((i) => `${i.name} ×${i.quantity}`).join(', ')
   const reviewPending = needsReview(order)
   const reviewed = fullyReviewed(order)
+  // Paket sudah diterima tapi admin belum menandai Selesai → tampil "Tiba", bukan "Dikirim".
+  const arrived = isArrived(order)
 
   return (
     <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
@@ -50,7 +53,7 @@ export default function OrderCard({
               cancelled ? 'bg-rose-50 text-rose-600' : 'bg-brand-light/40 text-brand-primary'
             }`}
           >
-            {order.status}
+            {arrived ? ARRIVED_LABEL : order.status}
           </span>
           {/* Badge ajakan, sejajar badge status supaya terlihat tanpa scroll di dalam kartu */}
           {reviewPending && (
@@ -75,6 +78,11 @@ export default function OrderCard({
         <span>{order.courier || 'Kurir belum ditentukan'}</span>
         {order.trackingNumber && <span className="font-mono text-gray-700">· {order.trackingNumber}</span>}
       </div>
+      {arrived && order.deliveredAt && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-brand-primary">
+          <CheckCircle2 className="h-4 w-4" /> Paket sudah tiba · {formatShortDate(order.deliveredAt)}
+        </p>
+      )}
 
       {/* === Keadaan ulasan (pesanan yang sudah final) === */}
       {reviewPending && (

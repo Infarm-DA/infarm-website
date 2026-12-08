@@ -134,8 +134,9 @@ function normalizeLabel(s: string): string {
   return s.trim().toLowerCase().replace(/[\s_]+/g, '-')
 }
 
-// Kategori lama (sebelum PR #111) → kategori baru, sama dengan pemetaan migration
-// 20261023120000_kategori_produk_baru. Spreadsheet lama tim sales masih memakai label lama.
+// Kategori era sebelum PR #111 → slug sekarang, sama dengan pemetaan migration
+// 20261023120000_kategori_produk_baru. Sebagian (Benih Premium, Paket Berkebun) kini juga nama tampilan
+// lagi sejak 3 Des 2026 — tetap dibiarkan, tak bentrok karena label dicocokkan lebih dulu.
 const LEGACY_CATEGORY: Record<string, ProductCategory> = {
   'benih-premium': 'benih-bca',
   'pupuk-nutrisi': 'fertilizer',

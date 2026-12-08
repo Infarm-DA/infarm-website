@@ -6,6 +6,8 @@
 // jalan bagi Google menemukan halaman produk (tanpa sitemap, tanpa link dari situs lain), jadi
 // berkas ini dipakai bersama src/app/sitemap.ts & src/app/robots.ts.
 
+import { productPath } from '@/lib/product-url'
+
 // Kode verifikasi Google Search Console (properti Awalan URL https://shop.infarm.co.id, metode
 // Tag HTML). Bukan rahasia — memang tampil di <head> setiap halaman. Kosong = tag tak dipasang.
 export const GOOGLE_SITE_VERIFICATION = 'Bg3ALpK3iVganrfTTPdCrY-mykRJdM04b1Kr9y9fOWw'
@@ -55,7 +57,7 @@ export type ProductSeoInput = {
 // free listings Google Merchant Center. Rating hanya dikirim bila ada ulasan — Google menolak
 // AggregateRating dengan reviewCount 0.
 export function productJsonLd(p: ProductSeoInput, base: string = siteUrl()): Record<string, unknown> {
-  const url = `${base}/produk/${p.id}`
+  const url = `${base}${productPath(p.id, p.name)}`
   const data: Record<string, unknown> = {
     '@context': 'https://schema.org',
     '@type': 'Product',

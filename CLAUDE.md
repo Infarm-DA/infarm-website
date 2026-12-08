@@ -1162,6 +1162,7 @@ Yang termasuk **panggilan TULIS berbayar**:
 |---|---|
 | `POST {host}/api/public/{KEY}/order` | Memotong saldo Mengantar + menerbitkan resi nyata |
 | `POST {host}/api/public/{KEY}/time` | Membuat slot penjemputan di akun Mengantar |
+| `POST {host}/api/public/{KEY}/order/pay-unpaid` | Membayar pesanan Belum Dibayar (saldo kurang saat booking) = memotong saldo + menerbitkan resi. Dipakai tombol admin OMS "Bayar & terbitkan resi" (sejak 4 Des 2026); tak pernah membuat pesanan baru, batch lunas dilewati |
 | `DELETE {host}/api/public/{KEY}/order` | Menghapus pengiriman di Mengantar. Tak menagih, tapi **permanen** dan resinya ikut mati |
 | `DELETE {host}/api/public/{KEY}/batch` | Sama, untuk satu batch sekaligus |
 | `POST /api/dev/simulate-payment` | Menandai LUNAS lalu **memicu booking kurir** — sama mahalnya dengan pembayaran sungguhan |

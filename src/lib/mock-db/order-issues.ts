@@ -50,7 +50,7 @@ type IssueRow = OrderIssueInput & {
 // kriteria yang bergantung waktu (15 menit, 2 hari) tak praktis ditulis sebagai filter PostgREST.
 const ISSUE_COLUMNS =
   'nomor_invoice, nama_customer, jumlah_total, order_status, status_pembayaran, no_tracking, ' +
-  'shipment_status, shipment_booked_at, refund_status, invoice_expire_error, invoice_expired_at, created_at'
+  'shipment_status, shipment_error, shipment_booked_at, refund_status, invoice_expire_error, invoice_expired_at, created_at'
 
 export async function readOrderIssues(nowMs: number = Date.now()): Promise<OrderIssue[]> {
   const supabase = createAdminClient()

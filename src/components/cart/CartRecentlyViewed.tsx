@@ -6,6 +6,7 @@ import ThumbImage from '@/components/ui/ThumbImage'
 import Link from 'next/link'
 import { type Product, isProductOnSale } from '@/types/product'
 import { formatRupiah } from '@/lib/format'
+import { productPath } from '@/lib/product-url'
 
 // Menampilkan judul + grid kartu produk yang pernah dilihat.
 export default function CartRecentlyViewed({ products }: { products: Product[] }) {
@@ -37,7 +38,7 @@ function RecentCard({ product }: { product: Product }) {
 
   return (
     <Link
-      href={`/produk/${id}`}
+      href={productPath(id, name)}
       className="group flex h-full flex-col overflow-hidden rounded-xl border border-zinc-100 bg-white shadow-sm transition hover:shadow-md"
     >
       <div className="relative aspect-square w-full bg-zinc-50">

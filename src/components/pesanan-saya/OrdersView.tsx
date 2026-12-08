@@ -24,7 +24,7 @@ import { getGuestEmail } from '@/lib/guest-email'
 import { setActiveOrderCount } from '@/lib/guest-phone'
 import { setReviewPendingCount } from '@/lib/guest-order-badges'
 import { isValidEmail, normalizeEmail } from '@/lib/email'
-import { needsReview, splitBuyerOrders } from '@/lib/buyer-orders'
+import { reviewQueue, splitBuyerOrders } from '@/lib/buyer-orders'
 import type { PublicTrackOrder } from '@/types/public-order'
 import HoneypotField from '@/components/pesanan-saya/HoneypotField'
 import OrderCard from '@/components/pesanan-saya/OrderCard'
@@ -100,7 +100,8 @@ export default function OrdersView({
     () => splitBuyerOrders(orders ?? []),
     [orders],
   )
-  const reviewOrders = useMemo(() => finishedOrders.filter(needsReview), [finishedOrders])
+  // Ulas Pesanan dari SEMUA pesanan — paket yang sudah diterima bisa masih berstatus Dikirim (aktif).
+  const reviewOrders = useMemo(() => reviewQueue(orders ?? []), [orders])
   const perluDiulas = reviewOrders.length
 
   // Tab awal: Aktif bila ada yang berjalan; kalau semuanya final, langsung Selesai.

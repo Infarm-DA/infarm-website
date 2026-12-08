@@ -6,7 +6,7 @@
 // pembeli diminta mengulas pesanan yang ditolak server, atau tak pernah tahu ada yang menunggu.
 
 import { describe, expect, it } from 'vitest'
-import { fullyReviewed, needsReview, sortBuyerOrders, splitBuyerOrders, summarizeOrderReview } from '@/lib/buyer-orders'
+import { fullyReviewed, needsReview, reviewQueue, sortBuyerOrders, splitBuyerOrders, summarizeOrderReview } from '@/lib/buyer-orders'
 import type { PublicOrderReview } from '@/types/public-order'
 
 const items = [
@@ -101,5 +101,26 @@ describe('splitBuyerOrders', () => {
     ])
     expect(active.map((o) => o.status)).toEqual(['Menunggu Pembayaran', 'Diproses', 'Dikirim'])
     expect(finished.map((o) => o.status)).toEqual(['Selesai', 'Dibatalkan'])
+  })
+})
+
+// Bug 3 Des 2026: paket yang sudah diterima tetap berstatus Dikirim (aktif) sampai admin menandai
+// Selesai, dan daftar Ulas Pesanan dulu hanya menyaring tab Selesai — pesanan itu tak pernah muncul.
+describe('reviewQueue', () => {
+  it('memuat pesanan Dikirim yang sudah diterima, bukan hanya yang Selesai', () => {
+    const delivered = summarizeOrderReview(
+      { status: 'Dikirim', deliveredAt: '2026-10-08T05:00:00.000Z', items },
+      [],
+      NOW,
+    )
+    const orders = [
+      { orderId: 'TIBA', status: 'Dikirim', review: delivered },
+      { orderId: 'JALAN', status: 'Dikirim', review: summarizeOrderReview({ status: 'Dikirim', items }, [], NOW) },
+      { orderId: 'SELESAI', status: 'Selesai', review: summarizeOrderReview({ status: 'Selesai', items }, [], NOW) },
+      { orderId: 'DIULAS', status: 'Selesai', review: summarizeOrderReview({ status: 'Selesai', items }, ['p1', 'p2'], NOW) },
+    ]
+    expect(reviewQueue(orders).map((o) => o.orderId)).toEqual(['TIBA', 'SELESAI'])
+    // Pesanan TIBA tetap di tab Aktif — yang berubah hanya daftar Ulas Pesanan.
+    expect(splitBuyerOrders(orders).active.map((o) => o.orderId)).toContain('TIBA')
   })
 })

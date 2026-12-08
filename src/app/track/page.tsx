@@ -14,7 +14,7 @@ import { headers } from 'next/headers'
 import { RATE_LIMITS, RATE_LIMIT_MESSAGE, getClientIp, isOverLimit, recordAttempt } from '@/lib/rate-limit'
 import Link from 'next/link'
 import Image from 'next/image'
-import { Phone, MapPin, Package, Clock } from 'lucide-react'
+import { Phone, MapPin, Clock } from 'lucide-react'
 import TrackSearchForm from '@/components/track/TrackSearchForm'
 import PayNowButton from '@/components/payment/PayNowButton'
 import ShippingStepper from '@/components/track/ShippingStepper'
@@ -29,8 +29,9 @@ import {
   isOrderCancelled,
   resolveStepIndex,
 } from '@/lib/tracking'
+import { ARRIVED_LABEL } from '@/lib/order-arrival'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
-import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
+import { estimateArrivalForOrder, isArrivalOverdue } from '@/lib/delivery-estimate'
 import { toTitleCase } from '@/lib/mengantar'
 import { maskName, maskPhone, maskStreet } from '@/lib/mask'
 import type { Order } from '@/types/order'
@@ -149,10 +150,18 @@ async function TrackResult({ order }: { order: Order }) {
   // tanggalnya. `order_status` tidak disentuh sama sekali.
   if (isDeliveredByCourier(eventLabels)) await markOrderDelivered(order.orderId)
 
-  const currentStep = resolveStepIndex(order.status, eventLabels)
+  // delivered_at yang sudah tersimpan juga dihitung "sampai tujuan" — riwayat kurir bisa gagal
+  // dibaca (Mengantar down) sementara tanggal terimanya sudah terkunci sebelumnya.
+  const currentStep = cancelled
+    ? resolveStepIndex(order.status, eventLabels)
+    : Math.max(resolveStepIndex(order.status, eventLabels), order.deliveredAt ? DELIVERED_STEP : -1)
   // Badge memakai sumber yang SAMA dengan stepper, bukan `order.status` mentah — kalau tidak,
-  // keduanya bisa saling bertentangan di layar yang sama.
-  const badgeStatus = displayStatus(order.status, eventLabels)
+  // keduanya bisa saling bertentangan di layar yang sama. Paket sampai tapi admin belum menandai
+  // Selesai → "Tiba" (label tampilan saja, lihat lib/order-arrival.ts), bukan "Selesai".
+  const badgeStatus =
+    !cancelled && currentStep >= DELIVERED_STEP && order.status !== 'Selesai'
+      ? ARRIVED_LABEL
+      : displayStatus(order.status, eventLabels)
 
   // Estimasi tiba memakai rumus yang SAMA dengan halaman sukses (estimateArrivalForOrder). Hanya
   // untuk pesanan lunas yang paketnya belum sampai: sebelum lunas kurir belum dipesan (janji yang
@@ -161,6 +170,7 @@ async function TrackResult({ order }: { order: Order }) {
     !cancelled && order.paymentStatus === 'Lunas' && currentStep < DELIVERED_STEP
       ? estimateArrivalForOrder(order)
       : null
+  const arrivalOverdue = arrivalEstimate !== null && isArrivalOverdue(order)
 
   return (
     <div className="space-y-4">
@@ -197,7 +207,13 @@ async function TrackResult({ order }: { order: Order }) {
         <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
           <h2 className="mb-5 text-sm font-bold text-gray-900">Status Pengiriman</h2>
           <ShippingStepper currentIndex={currentStep} />
-          {arrivalEstimate && (
+          {arrivalEstimate && arrivalOverdue && (
+            <div className="mt-5 flex items-center gap-2 rounded-xl bg-orange-50 px-3 py-2.5 text-orange-700">
+              <Clock className="h-4 w-4 shrink-0" />
+              <p className="text-sm font-semibold">Pengiriman lebih lama dari perkiraan</p>
+            </div>
+          )}
+          {arrivalEstimate && !arrivalOverdue && (
             <div className="mt-5 flex items-center gap-2 rounded-xl bg-brand-surface px-3 py-2.5 text-brand-primary">
               <Clock className="h-4 w-4 shrink-0" />
               <p className="text-sm font-semibold">Estimasi Tiba: {arrivalEstimate}</p>
@@ -209,38 +225,16 @@ async function TrackResult({ order }: { order: Order }) {
       {/* 4 — Detail pelacakan (peristiwa REAL dari kurir, terbaru di atas).
               Menggantikan "Riwayat Perjalanan" yang isinya dikarang dari order_status +
               created_at — lihat catatan di lib/tracking.ts. */}
-      <TrackingDetail
-        events={trackingEvents}
-        failureReason={trackingFailure}
-        {...(order.trackingNumber ? { trackingNumber: order.trackingNumber } : {})}
-        {...(order.logistics?.courier ? { courierName: order.logistics.courier } : {})}
-      />
-
-      {/* 5 — Info kurir */}
-      <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand-surface text-brand-primary">
-              <Package className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">{order.logistics?.courier || 'Kurir belum ditentukan'}</p>
-              <p className="text-xs text-gray-500">
-                {order.trackingNumber ? `No. Resi: ${order.trackingNumber}` : 'No. resi belum tersedia'}
-              </p>
-            </div>
-          </div>
-          {/* Placeholder: kontak kurir belum terintegrasi */}
-          <button
-            type="button"
-            disabled
-            title="Fitur akan segera hadir"
-            className="cursor-not-allowed rounded-lg bg-gray-100 px-3 py-1.5 text-xs font-semibold text-gray-400"
-          >
-            Hubungi
-          </button>
-        </div>
-      </section>
+      {/* Kotak nomor resi + tombol Cek Resi ada DI DALAM komponen ini (kartu kurir terpisah dihapus
+          7 Des 2026 karena dobel). Pesanan batal dilewati: resinya sudah mati di kurir. */}
+      {!cancelled && (
+        <TrackingDetail
+          events={trackingEvents}
+          failureReason={trackingFailure}
+          {...(order.trackingNumber ? { trackingNumber: order.trackingNumber } : {})}
+          {...(order.logistics?.courier ? { courierName: order.logistics.courier } : {})}
+        />
+      )}
 
       {/* 5b — Pembayaran (hanya bila belum lunas) —— ringkas, satu blok kecil.
           Letaknya sengaja setelah info kurir/resi dan sebelum alamat: pembeli yang membuka halaman

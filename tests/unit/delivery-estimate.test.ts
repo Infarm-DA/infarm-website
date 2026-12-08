@@ -7,6 +7,7 @@ import {
   estimateArrivalForOrder,
   FALLBACK_ESTIMATE_DAYS,
   formatArrivalRange,
+  isArrivalOverdue,
   parseEstimateDays,
 } from '@/lib/delivery-estimate'
 
@@ -74,5 +75,22 @@ describe('estimateArrivalForOrder', () => {
 
   it('pesanan lama tanpa resi & estimasi → tanggal pesanan + 2–4 hari', () => {
     expect(estimateArrivalForOrder({ date: SABTU_SORE })).toBe('9 Nov – 11 Nov')
+  })
+})
+
+describe('isArrivalOverdue', () => {
+  // Dijemput 9 Nov, estimasi 2-3 hari → hari terakhir 12 Nov (WIB)
+  const order = { date: '2026-11-07T09:00:00.000Z', pickupDate: '2026-11-09', deliveryEstimate: '2-3 hari' }
+
+  it('hari terakhir estimasi belum dihitung lewat (23.59 WIB)', () => {
+    expect(isArrivalOverdue(order, new Date('2026-11-12T16:59:00.000Z'))).toBe(false)
+  })
+
+  it('lewat begitu masuk hari berikutnya (00.00 WIB)', () => {
+    expect(isArrivalOverdue(order, new Date('2026-11-12T17:00:00.000Z'))).toBe(true)
+  })
+
+  it('tanggal tak terbaca → tidak dianggap lewat', () => {
+    expect(isArrivalOverdue({ date: 'bukan-tanggal' }, new Date('2026-12-08T00:00:00.000Z'))).toBe(false)
   })
 })

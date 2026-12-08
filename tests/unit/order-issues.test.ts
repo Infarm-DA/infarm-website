@@ -45,6 +45,25 @@ describe('classifyOrderIssue', () => {
     ).toBe('penjemputan_belum_dihapus')
   })
 
+  it('booking gagal karena saldo Mengantar kurang dipisah dari booking gagal biasa (MGT-91)', () => {
+    expect(
+      classifyOrderIssue(
+        pesanan({ shipment_status: 'FAILED', no_tracking: null, shipment_error: 'unpaid-balance: pesanan X Belum Dibayar' }),
+        NOW,
+      ),
+    ).toBe('saldo_mengantar_kurang')
+    expect(
+      classifyOrderIssue(pesanan({ shipment_status: 'FAILED', no_tracking: null, shipment_error: 'no-awb: tanpa cnote_no' }), NOW),
+    ).toBe('booking_gagal')
+    // Pesanan batal tetap tak dilaporkan, apa pun alasannya
+    expect(
+      classifyOrderIssue(
+        pesanan({ order_status: 'CANCELLED', shipment_status: 'FAILED', shipment_error: 'unpaid-balance: x' }),
+        NOW,
+      ),
+    ).not.toBe('saldo_mengantar_kurang')
+  })
+
   it('booking gagal hanya untuk pesanan yang masih berjalan', () => {
     expect(classifyOrderIssue(pesanan({ shipment_status: 'FAILED', no_tracking: null }), NOW)).toBe('booking_gagal')
     // Sudah batal → tak butuh kurir lagi; jangan minta admin membooking pesanan yang batal.

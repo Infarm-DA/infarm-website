@@ -66,12 +66,31 @@ export function formatArrivalRange(
 // baru bergerak pada hari kerja berikutnya, dan menghitung dari waktu booking menjanjikan tanggal
 // tiba yang mustahil. Pesanan tanpa jadwal tercatat (dibooking sebelum kolomnya ada) jatuh ke
 // waktu resi terbit, lalu ke tanggal pesanan. Pesanan lama tanpa estimasi → perkiraan 2–4 hari.
-export function estimateArrivalForOrder(
-  order: Pick<Order, 'date' | 'shipmentBookedAt' | 'deliveryEstimate' | 'pickupDate'>,
-): string {
-  // 17.00 WIB = 10.00 UTC pada tanggal yang sama.
-  const start = order.pickupDate
+export function estimateArrivalForOrder(order: EstimateOrder): string {
+  return formatArrivalRange(estimateStart(order), parseEstimateDays(order.deliveryEstimate))
+}
+
+// true bila tanggal estimasi TERAKHIR sudah lewat (hari terakhir itu sendiri, menurut WIB, belum
+// dihitung lewat). Halaman lacak lalu berhenti menampilkan tanggal yang sudah tak mungkin ditepati.
+export function isArrivalOverdue(order: EstimateOrder, now: Date = new Date()): boolean {
+  const base = new Date(estimateStart(order))
+  if (Number.isNaN(base.getTime())) return false
+  const { max } = parseEstimateDays(order.deliveryEstimate) ?? FALLBACK_ESTIMATE_DAYS
+  // en-CA → "2026-12-08", jadi urutan teks = urutan tanggal
+  const wib = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
+  return wib.format(now) > wib.format(new Date(base.getTime() + max * MS_PER_DAY))
+}
+
+type EstimateOrder = Pick<Order, 'date' | 'shipmentBookedAt' | 'deliveryEstimate' | 'pickupDate'>
+
+// Titik awal hitungan estimasi. 17.00 WIB = 10.00 UTC pada tanggal yang sama.
+function estimateStart(order: EstimateOrder): string {
+  return order.pickupDate
     ? `${order.pickupDate}T10:00:00.000Z`
     : (order.shipmentBookedAt ?? order.date)
-  return formatArrivalRange(start, parseEstimateDays(order.deliveryEstimate))
 }

@@ -11,7 +11,8 @@
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useMediaQuery } from '@/hooks/use-media-query'
-import { addToCart, setCheckoutItems, showCartToast, CART_BUMP_EVENT } from '@/lib/cart-client'
+import { addToCart, getCart, setCheckoutItems, showCartToast, CART_BUMP_EVENT } from '@/lib/cart-client'
+import { quantityToAdd } from '@/lib/cart-lines'
 import { trackAddToCart } from '@/lib/analytics'
 import { formatRupiah } from '@/lib/format'
 import FlyToCart, { type FlyPoint } from '@/components/product/FlyToCart'
@@ -47,11 +48,11 @@ export default function StickyBuyBar({
   category: string
   sku?: string
   variants?: ProductVariant[] // varian produk (kosong = produk tak bervarian → perilaku lama)
-  minOrderQty?: number // minimum pembelian produk (1 = bebas) → jumlah awal saat masuk keranjang
+  minOrderQty?: number // minimum pembelian produk (1 = bebas) → jumlah awal saat masuk keranjang, berikutnya +1
 }) {
-  // Sekali klik menambahkan sebanyak minimum pembelian, bukan selalu 1 pcs. Produk murah
-  // (mis. Rp300) baru masuk akal dikirim dalam kelipatan tertentu — lihat store_settings.
-  const addQty = minOrderQty > 1 ? minOrderQty : 1
+  // Jumlah terkecil yang boleh dibeli. Klik pertama mengisi keranjang sampai jumlah ini, klik
+  // berikutnya +1 (quantityToAdd di lib/cart-lines.ts).
+  const minQty = minOrderQty > 1 ? minOrderQty : 1
   const router = useRouter()
   const addButtonRef = useRef<HTMLButtonElement>(null)
   const particleId = useRef(0) // penghasil id unik tiap partikel
@@ -101,20 +102,22 @@ export default function StickyBuyBar({
 
   // Menyimpan ke cookie + memicu efek pop pada ikon. Dipakai saat animasi tiba (atau fallback).
   const commitAdd = useCallback(() => {
+    // Dihitung saat commit (bukan saat klik) agar klik beruntun membaca isi keranjang terbaru
+    const quantity = quantityToAdd(getCart(), { productId, variantId: activeVariant?.variantId }, minQty)
     addToCart({
       productId,
-      quantity: addQty,
+      quantity,
       price: effectivePrice,
       variantId: activeVariant?.variantId,
       variantName: activeVariant?.name,
     })
     // GA4 add_to_cart: dikirim SETELAH item masuk cookie keranjang (bukan sebelum)
-    trackAddToCart({ id: productId, sku, name, category, price: effectivePrice }, addQty)
+    trackAddToCart({ id: productId, sku, name, category, price: effectivePrice }, quantity)
     window.dispatchEvent(new CustomEvent(CART_BUMP_EVENT)) // pop ikon keranjang
     showCartToast() // toast sukses
     setJustAdded(true)
     window.setTimeout(() => setJustAdded(false), 1500)
-  }, [productId, addQty, effectivePrice, activeVariant, sku, name, category])
+  }, [productId, minQty, effectivePrice, activeVariant, sku, name, category])
 
   // Klik "+ Keranjang": di mobile & produk bervarian → buka bottom-sheet pilih varian dulu.
   function handleAddToCart() {
@@ -168,12 +171,13 @@ export default function StickyBuyBar({
     if (outOfStock) return // varian terpilih habis → jangan lanjut
     const item = {
       productId,
-      quantity: addQty,
+      quantity: minQty,
       price: effectivePrice,
       variantId: activeVariant?.variantId,
       variantName: activeVariant?.name,
     }
-    addToCart(item)
+    // Checkout memakai minimal pembelian; keranjang mengikuti aturan tambah yang sama dengan + Keranjang
+    addToCart({ ...item, quantity: quantityToAdd(getCart(), item, minQty) })
     setCheckoutItems([item])
     router.push('/checkout')
   }
@@ -198,9 +202,9 @@ export default function StickyBuyBar({
       >
         {/* Info minimum pembelian — muncul tepat di atas tombol beli agar pembeli tahu sebelum
             menekan, bukan kaget saat melihat jumlah di keranjang. */}
-        {addQty > 1 && (
+        {minQty > 1 && (
           <p className="mx-auto max-w-6xl px-4 pt-2 text-xs text-orange-700 lg:mx-0 lg:max-w-none lg:px-0 lg:pt-0">
-            Min. beli {addQty} pcs — sekali tambah langsung {addQty} pcs.
+            Min. beli {minQty} pcs, selebihnya bisa ditambah satu per satu.
           </p>
         )}
         {/* max-w-6xl+mx-auto hanya relevan saat bilah selebar layar (mobile); di desktop bilah sudah

@@ -8,6 +8,8 @@ import {
   addCombo,
   addLooseItem,
   comboMultiplier,
+  findStockShortage,
+  quantityToAdd,
   removeLooseLine,
   setComboCount,
   updateLooseQuantity,
@@ -201,5 +203,50 @@ describe('kebutuhan stok dijumlahkan per produk', () => {
     ])
     expect(merged.find((m) => m.productId === 'A')?.quantity).toBe(3)
     expect(merged.find((m) => m.productId === 'B')?.quantity).toBe(2)
+  })
+})
+
+describe('quantityToAdd — minimal pembelian bukan kelipatan', () => {
+  it('min. 2: klik berturut-turut menghasilkan 2, 3, 4 (dulu 2, 4, 6)', () => {
+    let cart: CartItem[] = []
+    const jumlah: number[] = []
+    for (let i = 0; i < 3; i++) {
+      cart = addLooseItem(cart, { ...A_SATUAN, quantity: quantityToAdd(cart, { productId: 'A' }, 2) })
+      jumlah.push(cart[0].quantity)
+    }
+    expect(jumlah).toEqual([2, 3, 4])
+  })
+
+  it('tanpa minimal selalu +1; sisa di bawah minimal digenapkan', () => {
+    expect(quantityToAdd([], { productId: 'A' }, 1)).toBe(1)
+    expect(quantityToAdd([A_SATUAN], { productId: 'A' }, 5)).toBe(4)
+  })
+
+  it('isi paket dan varian lain tak dihitung sebagai pemenuhan minimal', () => {
+    const paket = addCombo([], PAKET, [{ productId: 'A', quantity: 3, price: 25000 }])
+    expect(quantityToAdd(paket, { productId: 'A' }, 2)).toBe(2)
+    expect(quantityToAdd([{ ...A_SATUAN, variantId: 'v1', quantity: 2 }], { productId: 'A', variantId: 'v2' }, 2)).toBe(2)
+  })
+})
+
+describe('findStockShortage', () => {
+  it('cukup → null; tepat sama dengan stok masih cukup', () => {
+    expect(findStockShortage([{ productId: 'a', quantity: 3, stock: 3 }])).toBeNull()
+  })
+
+  it('melebihi stok → baris itu', () => {
+    expect(findStockShortage([{ productId: 'a', quantity: 4, stock: 3 }])?.productId).toBe('a')
+  })
+
+  it('satuan + anggota paket produk yang sama dijumlahkan', () => {
+    const lines = [
+      { productId: 'a', quantity: 2, stock: 3 },
+      { productId: 'a', quantity: 2, stock: 3, comboId: 'p' },
+    ]
+    expect(findStockShortage(lines)).not.toBeNull()
+  })
+
+  it('stok belum diketahui → dilewati', () => {
+    expect(findStockShortage([{ productId: 'a', quantity: 99 }])).toBeNull()
   })
 })

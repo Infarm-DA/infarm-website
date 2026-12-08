@@ -12,7 +12,7 @@
 
 import Link from 'next/link'
 import ThumbImage from '@/components/ui/ThumbImage'
-import { X, Leaf, Clock, MapPin, Star, Ban, ShoppingBag } from 'lucide-react'
+import { X, Leaf, Clock, MapPin, Ban, ShoppingBag } from 'lucide-react'
 import { getOrderByOrderId } from '@/lib/mock-db/orders'
 import { cookies } from 'next/headers'
 import { ownerCancelToken } from '@/lib/order-token'
@@ -327,7 +327,7 @@ export default async function CheckoutSuccessPage({
           {/* ================= BLOK 3: aksi — HIERARKI BERTINGKAT =================
               Sebelumnya keempat tombol tampil identik (outline putih di dalam kartu hijau) sehingga
               tak ada yang menonjol. Sekarang: melacak pesanan = aksi paling relevan setelah bayar
-              → tombol utama solid; ulasan & belanja lagi = sekunder; membatalkan pesanan =
+              → tombol utama solid; belanja lagi = sekunder; membatalkan pesanan =
               destruktif, sengaja paling kecil supaya tak tertekan tanpa sengaja (rose mengikuti
               pengecualian aksi destruktif di CLAUDE.md).
               Mobile: blok TERAKHIR, setelah rincian pesanan. Desktop: kiri-bawah (baris 2 grid,
@@ -358,15 +358,9 @@ export default async function CheckoutSuccessPage({
               Lacak Pesanan
             </Link>
 
-            {/* Ulasan kini di dalam kartu pesanan di Pesanan Saya (tab Selesai); email auto-fill
-                dari cookie checkout sehingga daftar pesanannya langsung tampil. */}
-            <Link
-              href="/pesanan-saya?tab=selesai"
-              className="flex items-center justify-center gap-2 rounded-xl border border-brand-primary bg-white py-3 text-sm font-semibold text-brand-primary transition hover:bg-brand-surface active:scale-[0.99]"
-            >
-              <Star className="h-4 w-4" />
-              Beri Ulasan Produk
-            </Link>
+            {/* Tombol "Beri Ulasan Produk" SENGAJA tidak ada (dihapus 3 Des 2026): pesanan yang baru
+                dibayar belum tiba, jadi tak mungkin bisa diulas — tombolnya hanya membawa pembeli
+                ke daftar kosong. Ulasan dibuka lewat menu ☰ → Ulas Pesanan setelah paket tiba. */}
 
             <Link
               href="/"

@@ -54,6 +54,30 @@ export function addLooseItem(cart: CartItem[], item: CartItem): CartItem[] {
   return next
 }
 
+// Berapa pcs yang ditambahkan satu klik "+ Keranjang": klik pertama mengisi sampai minimal pembelian,
+// berikutnya +1. Minimal pembelian bukan kelipatan — pembeli min. 2 pcs tetap boleh membeli 3.
+export function quantityToAdd(
+  cart: CartItem[],
+  line: Pick<CartItem, 'productId' | 'variantId'>,
+  minOrderQty: number,
+): number {
+  const inCart =
+    cart.find((c) => sameLine(c, { productId: line.productId, variantId: line.variantId }))?.quantity ?? 0
+  return Math.max(1, minOrderQty - inCart)
+}
+
+// Baris pertama yang jumlahnya melebihi stok, atau null bila semua cukup. Jumlah dihitung per produk +
+// varian LINTAS baris: A di dalam paket dan A satuan mengambil dari stok yang sama. Baris tanpa
+// `stock` (produk belum termuat) dilewati — server tetap memeriksa saat pesanan dibuat.
+export function findStockShortage<
+  T extends { productId: string; variantId?: string; quantity: number; stock?: number },
+>(lines: T[]): T | null {
+  const key = (l: T) => `${l.productId}::${l.variantId ?? ''}`
+  const total = new Map<string, number>()
+  for (const l of lines) total.set(key(l), (total.get(key(l)) ?? 0) + l.quantity)
+  return lines.find((l) => l.stock !== undefined && (total.get(key(l)) ?? 0) > l.stock) ?? null
+}
+
 // Memasukkan SATU paket (N = 1). Baris lama paket yang sama diganti utuh — memasukkan paket yang
 // sama dua kali lewat checkbox tak boleh menghasilkan anggota yang separuh ×1 separuh ×2. Baris
 // satuan produk yang sama TIDAK disentuh.

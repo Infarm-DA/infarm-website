@@ -54,6 +54,9 @@ export function shouldRotateIdempotencyKey(reason: ShipmentFailureReason): boole
     case 'network':
     case 'server-error':
     case 'no-awb':
+    // Pesanan PASTI sudah ada (Belum Dibayar). Kunci tetap; Booking ulang pun diblokir — jalan
+    // keluarnya membayar di dashboard Mengantar lalu "Cek resi di Mengantar" (MGT-91).
+    case 'unpaid-balance':
     case 'idempotency-conflict':
     case 'not-configured':
     case 'blocked-environment':

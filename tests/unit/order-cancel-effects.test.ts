@@ -56,7 +56,7 @@ describe('applyCancellationEffects', () => {
   it('revalidate: produk ganda cukup sekali per halaman', async () => {
     const { revalidateAfterCancellation } = await import('@/lib/order-cancel-effects')
     revalidateAfterCancellation(['p1', 'p1', 'p2'])
-    expect(calls.filter((c) => c.startsWith('path:/produk/'))).toEqual(['path:/produk/p1', 'path:/produk/p2'])
+    expect(calls.filter((c) => c.startsWith('tag:produk:'))).toEqual(['tag:produk:p1', 'tag:produk:p2'])
     expect(calls).toContain('tag:products')
   })
 })

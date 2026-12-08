@@ -20,12 +20,15 @@
 
 import 'server-only'
 import { unstable_cache } from 'next/cache'
+import { productPageTag } from '@/lib/product-page-cache'
 import { readProducts, getProductById } from './products'
 import { getReviewsByProduct, getProductRatingSummary, getRatingSummaryByProduct } from './reviews'
 import { readActiveCombosPublic } from './combos'
 import { getSalesCountByProduct } from './orders'
-import { getVariantsByIds, getVariantsByProduct } from './variants'
+import { getVariantsByIds, getVariantsByProduct, readVariantSkus } from './variants'
 import { getMinOrderAmount } from './settings'
+import { mergeSoldCounts, type TerjualChannelLain } from '@/lib/sold-display'
+import terjualChannelLain from '@/data/terjual-channel-lain.json'
 import type { Product, CatalogCardProduct } from '@/types/product'
 import { tampilDiToko } from '@/lib/khusus-paket'
 
@@ -64,6 +67,28 @@ export const getCachedSalesCountByProduct = unstable_cache(
   { revalidate: REVALIDATE, tags: ['sales'] },
 )
 
+// Angka "N terjual" yang TAMPIL di kartu & detail produk: website, ditambah penjualan channel lain
+// bila saklar di src/data/terjual-channel-lain.json nyala (lib/sold-display.ts). JANGAN dipakai
+// untuk mengurutkan atau melaporkan — itu tetap getCachedSalesCountByProduct (website saja).
+// Datanya ikut ter-bundle di kode: berubah hanya lewat deploy, jadi tak perlu cache sendiri — cukup
+// menyusun dua bacaan yang sudah ber-cache.
+export async function getCachedDisplaySoldCounts(): Promise<Record<string, number>> {
+  const data = terjualChannelLain as TerjualChannelLain
+  if (data.tampilkan !== true) return getCachedSalesCountByProduct()
+  const [website, products, variants] = await Promise.all([
+    getCachedSalesCountByProduct(),
+    getCachedProducts(),
+    getCachedVariantSkus(),
+  ])
+  return mergeSoldCounts(website, data, products, variants)
+}
+
+// Pasangan (produk induk, SKU varian) untuk menjumlahkan angka channel lain per SKU varian.
+const getCachedVariantSkus = unstable_cache(readVariantSkus, ['storefront-variant-skus'], {
+  revalidate: REVALIDATE,
+  tags: ['variants'],
+})
+
 // Minimum total belanja (store_settings). Jarang berubah tapi dibaca di tiap kunjungan
 // keranjang/checkout → cache + tag 'settings' (di-invalidasi saat admin menyimpan pengaturan).
 export const getCachedMinOrderAmount = unstable_cache(
@@ -84,7 +109,7 @@ export const getCachedRatingSummaryByProduct = unstable_cache(
 export function getCachedProductById(id: string) {
   return unstable_cache(() => getProductById(id), ['storefront-product', id], {
     revalidate: PRODUCTS_REVALIDATE,
-    tags: ['products'],
+    tags: ['products', productPageTag(id)],
   })()
 }
 
@@ -93,7 +118,7 @@ export function getCachedProductById(id: string) {
 export function getCachedVariantsByProduct(id: string) {
   return unstable_cache(() => getVariantsByProduct(id), ['storefront-variants', id], {
     revalidate: REVALIDATE,
-    tags: ['variants'],
+    tags: ['variants', productPageTag(id)],
   })()
 }
 
@@ -114,7 +139,7 @@ export function getCachedVariantsByIds(ids: string[]) {
 export function getCachedReviewsByProduct(id: string) {
   return unstable_cache(() => getReviewsByProduct(id), ['storefront-reviews', id], {
     revalidate: REVALIDATE,
-    tags: ['reviews'],
+    tags: ['reviews', productPageTag(id)],
   })()
 }
 
@@ -122,7 +147,7 @@ export function getCachedReviewsByProduct(id: string) {
 export function getCachedRatingSummary(id: string) {
   return unstable_cache(() => getProductRatingSummary(id), ['storefront-rating', id], {
     revalidate: REVALIDATE,
-    tags: ['reviews'],
+    tags: ['reviews', productPageTag(id)],
   })()
 }
 
@@ -133,9 +158,11 @@ export async function getBestSellingCatalogPage(
   page: number,
   pageSize: number,
 ): Promise<{ products: CatalogCardProduct[]; hasMore: boolean; page: number }> {
-  const [all, sold, ratings] = await Promise.all([
+  // `sold` (website) menentukan URUTAN; `shown` hanya angka yang tampil di kartu.
+  const [all, sold, shown, ratings] = await Promise.all([
     getCachedProducts(),
     getCachedSalesCountByProduct(),
+    getCachedDisplaySoldCounts(),
     getCachedRatingSummaryByProduct(),
   ])
   const active = all.filter(tampilDiToko)
@@ -157,7 +184,7 @@ export async function getBestSellingCatalogPage(
     imageUrl: p.imageUrl,
     category: p.category,
     badge: p.badge,
-    soldCount: sold[p.id] ?? 0,
+    soldCount: shown[p.id] ?? 0,
     rating: ratings[p.id]?.rating ?? 0,
     reviewCount: ratings[p.id]?.reviewCount ?? 0,
   }))

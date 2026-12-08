@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { Check } from 'lucide-react'
 import type { CartLineItem } from '@/types/cart'
 import { formatRupiah } from '@/lib/format'
+import { productPath } from '@/lib/product-url'
 
 // Menampilkan satu item keranjang beserta kontrol pilih/hapus/atur jumlah.
 export default function CartItemRow({
@@ -75,7 +76,7 @@ export default function CartItemRow({
 
       {/* Foto produk — klik menuju halaman detail produk */}
       <Link
-        href={`/produk/${productId}`}
+        href={productPath(productId, name)}
         aria-label={`Lihat detail produk ${name}`}
         className="relative h-24 w-24 shrink-0 overflow-hidden rounded-lg border border-zinc-100 bg-zinc-50 transition hover:opacity-80"
       >
@@ -87,7 +88,7 @@ export default function CartItemRow({
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Nama produk — klik menuju halaman detail produk */}
         <Link
-          href={`/produk/${productId}`}
+          href={productPath(productId, name)}
           aria-label={`Lihat detail produk ${name}`}
           className="w-fit transition hover:text-brand-primary"
         >

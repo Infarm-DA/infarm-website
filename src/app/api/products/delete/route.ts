@@ -5,6 +5,7 @@
 import { NextResponse } from 'next/server'
 import { requireAdmin } from '@/lib/oms-guard'
 import { revalidatePath, revalidateTag } from 'next/cache'
+import { revalidateProductPage } from '@/lib/product-page-cache'
 import { deleteProduct, getProductById, PRODUCT_IN_USE_MESSAGE } from '@/lib/mock-db/products'
 import { logAdminActivity } from '@/lib/admin-activity'
 
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
 
   revalidatePath('/')
   revalidatePath('/products')
-  revalidatePath(`/produk/${body.id}`)
+  revalidateProductPage(body.id)
   // Invalidasi cache baca storefront (cached-reads) agar produk terhapus langsung hilang
   revalidateTag('products', 'max')
 

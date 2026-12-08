@@ -38,6 +38,8 @@ export type PublicTrackOrder = {
   trackingNumber: string | null
   courier: string | null
   date: string
+  // Tanggal paket diterima menurut kurir (orders.delivered_at, ISO). Dasar label "Tiba".
+  deliveredAt?: string
   customerNameMasked: string
   items: PublicOrderItem[]
   review: PublicOrderReview

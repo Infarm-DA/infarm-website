@@ -50,9 +50,16 @@ export default function ProductInfo({
 
       {/* === Rating ringkas: bintang + angka rata-rata + jumlah ulasan === */}
       <div className="mt-2 flex items-center gap-2">
-        <StarRating rating={rating} size={16} />
-        <span className="text-sm font-semibold text-zinc-700">{rating.toFixed(1)}</span>
-        <span className="text-sm text-zinc-400">({reviewCount} ulasan)</span>
+        {/* Tanpa ulasan, bintang kosong + "0.0" terbaca seperti nilai jelek */}
+        {reviewCount > 0 ? (
+          <>
+            <StarRating rating={rating} size={16} />
+            <span className="text-sm font-semibold text-zinc-700">{rating.toFixed(1)}</span>
+            <span className="text-sm text-zinc-400">({reviewCount} ulasan)</span>
+          </>
+        ) : (
+          <span className="text-sm text-zinc-400">Belum ada ulasan</span>
+        )}
         {/* Jumlah terjual (dari data order) — tampil hanya bila ada penjualan */}
         {soldCount > 0 && (
           <>

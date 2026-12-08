@@ -112,7 +112,15 @@ export async function bookShipmentForPaidOrder(
     // Tanpa penandaan ini satu-satunya jejak adalah no_tracking kosong, yang tak bisa dibedakan
     // dari pesanan yang memang belum waktunya dibooking.
     console.error(`${logPrefix} invoice=${invoice} BOOKING GAGAL: ${result.reason} ${result.detail}`)
-    await updateShipment(invoice, { booked: false, error: `${result.reason}: ${result.detail}` })
+    await updateShipment(invoice, {
+      booked: false,
+      error: `${result.reason}: ${result.detail}`,
+      ...(result.pickupDate ? { pickupDate: result.pickupDate } : {}),
+      ...(result.pickupTimeId ? { pickupTimeId: result.pickupTimeId } : {}),
+      ...(result.mengantarObjectId ? { mengantarObjectId: result.mengantarObjectId } : {}),
+      ...(result.mengantarOrderId ? { mengantarOrderId: result.mengantarOrderId } : {}),
+      ...(result.mengantarBatchId ? { mengantarBatchId: result.mengantarBatchId } : {}),
+    })
     revalidatePath('/oms/dashboard/orders')
     return { status: 'FAILED', reason: result.reason, detail: result.detail }
   }
