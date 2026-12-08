@@ -31,7 +31,7 @@ import {
 } from '@/lib/tracking'
 import { ARRIVED_LABEL } from '@/lib/order-arrival'
 import { fetchTrackingDetail, trackingLabelsOf } from '@/lib/mengantar-tracking'
-import { estimateArrivalForOrder } from '@/lib/delivery-estimate'
+import { estimateArrivalForOrder, isArrivalOverdue } from '@/lib/delivery-estimate'
 import { toTitleCase } from '@/lib/mengantar'
 import { maskName, maskPhone, maskStreet } from '@/lib/mask'
 import type { Order } from '@/types/order'
@@ -170,6 +170,7 @@ async function TrackResult({ order }: { order: Order }) {
     !cancelled && order.paymentStatus === 'Lunas' && currentStep < DELIVERED_STEP
       ? estimateArrivalForOrder(order)
       : null
+  const arrivalOverdue = arrivalEstimate !== null && isArrivalOverdue(order)
 
   return (
     <div className="space-y-4">
@@ -206,7 +207,13 @@ async function TrackResult({ order }: { order: Order }) {
         <section className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
           <h2 className="mb-5 text-sm font-bold text-gray-900">Status Pengiriman</h2>
           <ShippingStepper currentIndex={currentStep} />
-          {arrivalEstimate && (
+          {arrivalEstimate && arrivalOverdue && (
+            <div className="mt-5 flex items-center gap-2 rounded-xl bg-orange-50 px-3 py-2.5 text-orange-700">
+              <Clock className="h-4 w-4 shrink-0" />
+              <p className="text-sm font-semibold">Pengiriman lebih lama dari perkiraan</p>
+            </div>
+          )}
+          {arrivalEstimate && !arrivalOverdue && (
             <div className="mt-5 flex items-center gap-2 rounded-xl bg-brand-surface px-3 py-2.5 text-brand-primary">
               <Clock className="h-4 w-4 shrink-0" />
               <p className="text-sm font-semibold">Estimasi Tiba: {arrivalEstimate}</p>
