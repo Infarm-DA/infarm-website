@@ -1,5 +1,5 @@
 // src/components/business/PartnerGallerySlider.tsx
-// Slider "Cerita Mitra" model coverflow (slide tengah besar, kiri-kanan miring & meredup) untuk
+// Slider "Dokumentasi" kemitraan model coverflow (slide tengah besar, kiri-kanan miring & meredup) untuk
 // halaman Business & Partnership. Mendukung foto dan video pendek.
 //
 // Geser: panah, titik, klik slide samping, swipe jari/mouse, usapan dua jari touchpad, tombol ←/→.
@@ -158,7 +158,7 @@ export default function PartnerGallerySlider({ items }: { items: PartnerGalleryI
       }}
       role="region"
       aria-roledescription="carousel"
-      aria-label="Cerita mitra infarm"
+      aria-label="Dokumentasi kemitraan infarm"
       tabIndex={0}
     >
       {/* Panggung coverflow */}

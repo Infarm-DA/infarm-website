@@ -6,17 +6,17 @@ import { isValidPhone, normalizePhone } from '@/lib/phone'
 
 // Nomor telepon tim sales, format lokal '08…' (boleh bertanda hubung/spasi, mis. '0812-3456-7890').
 //
-// KOSONG = belum dikonfigurasi: kartu nomor itu tampil "Segera tersedia" tanpa tombol. Jangan isi
+// KOSONG = belum dikonfigurasi: admin itu tampil "Segera tersedia" tanpa tombol. Jangan isi
 // dengan nomor contoh — nomor dummy yang terlihat asli akan dihubungi calon mitra sungguhan.
 export const SALES_PHONES: { label: string; nomor: string }[] = [
-  { label: 'Hubungi Kami', nomor: '081216444934' },
-  { label: 'Hubungi Kami', nomor: '' },
+  { label: 'Admin 1', nomor: '081216444934' },
+  { label: 'Admin 2', nomor: '' },
 ]
 
 // Pesan pembuka WhatsApp — calon mitra tinggal melengkapi, tim sales langsung tahu konteksnya.
 const WA_PESAN_MITRA =
   'Halo Tim Infarm, saya tertarik bermitra dengan infarm.\n\n' +
-  'Nama:\nKota:\nJenis kemitraan (Reseller / Corporate / Pembelian partai besar):\n\n' +
+  'Nama:\nKota:\nJenis kemitraan (Reseller/Mitra atau Corporate/Pembelian Partai Besar):\n\n' +
   'Terima kasih.'
 
 export type SalesPhoneLinks = {

@@ -275,12 +275,12 @@ mengambang. Jangan menambah lapis baru tanpa memperbarui tabel ini.
   yang dulu tak bisa diklik, 30 Nov 2026). Server Component statis di `(store)/business-partnership/`,
   tanpa baca DB; footer ikut dipasang di bawahnya TANPA blok Our Achievements & Bersertifikat
   (`<Footer showAchievements={false} />`, 4 Des 2026 — beranda tetap menampilkannya).
-- Isi (urut, sejak 4 Des 2026): hero + kolase foto kategori, tiga jalur (Reseller, Corporate,
-  Pembelian Partai Besar), keuntungan reseller, slider **Cerita Mitra**
+- Isi (urut, sejak 4 Des 2026): hero + kolase foto kategori, dua jalur (Reseller/Mitra dan Corporate/
+  Pembelian Partai Besar, digabung 8 Des 2026; rincian reseller dilebur ke kartunya 8 Des 2026), slider **Dokumentasi**
   (`components/business/PartnerGallerySlider.tsx`, isi di `lib/data/partner-gallery.ts` — testimoni
-  reseller + foto/video bongkar muat; isi sekarang masih CONTOH), lalu **Hubungi Tim Kami** (`#kontak`,
-  latar hijau muda) tepat sebelum footer. Kartu Corporate & Partai Besar menuju `#kontak`; rincian
-  keduanya dan "empat langkah bermitra" dihapus atas permintaan pemilik. Video slider hanya diunduh
+  reseller + foto/video bongkar muat; tiga foto + satu video, 8 Des 2026), lalu **Hubungi Tim Kami** (`#kontak`,
+  latar hijau muda) tepat sebelum footer. Tiap kartu memuat empat poin berikon, tanpa tautan; rincian
+  Corporate & Partai Besar dan "empat langkah bermitra" dihapus atas permintaan pemilik. Video slider hanya diunduh
   untuk slide aktif yang terlihat, mulai bisu (tombol speaker untuk suara); aturan berkas di komentar
   berkas data.
 - Kontak tim sales di **`src/lib/data/business-contact.ts`** (`SALES_PHONES` dua nomor format

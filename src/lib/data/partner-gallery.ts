@@ -1,5 +1,5 @@
 // src/lib/data/partner-gallery.ts
-// Isi slider "Cerita Mitra" di halaman Business & Partnership: testimoni reseller dan dokumentasi
+// Isi slider "Dokumentasi" kemitraan di halaman Business & Partnership: testimoni reseller dan dokumentasi
 // (bongkar muat, pengiriman partai besar). Satu sumber — mengganti foto/video cukup di sini.
 //
 // Aturan berkas (dijaga demi kecepatan halaman):
@@ -41,28 +41,27 @@ export type PartnerGalleryItem =
       quote?: string
     }
 
-// Foto & video asli; urutan ditentukan pemilik (7 Des 2026). Video di Storage folder mitra/.
+// Foto & video asli; urutan ditentukan pemilik (8 Des 2026). Video di Storage folder mitra/.
 export const PARTNER_GALLERY: PartnerGalleryItem[] = [
   {
     type: 'image',
     src: '/images/mitra/mitra-06-v2.webp',
-    title: 'Pengiriman media tanam dengan packing jumbo bag',
+    title: 'Pengiriman aman menggunakan jumbo bag',
   },
   {
     type: 'image',
     src: '/images/mitra/mitra-04.webp',
-    title: 'Pengiriman media tanam dengan packing jumbo bag',
+    title: 'Pengiriman aman menggunakan jumbo bag',
   },
   {
-    type: 'video',
-    src: mitraMediaUrl('mitra-03-potong.mp4'),
-    poster: '/images/mitra/mitra-03-potong-poster.webp',
-    title: 'Menyediakan media tanam dan kohe',
+    type: 'image',
+    src: '/images/mitra/mitra-08.webp',
+    title: 'Menyediakan media tanam dan pupuk dalam skala besar',
   },
   {
     type: 'video',
     src: mitraMediaUrl('mitra-07-bisu.mp4'),
     poster: '/images/mitra/mitra-07-bisu-poster.webp',
-    title: 'Proses bongkar muat di pelabuhan',
+    title: 'Pengiriman end to end',
   },
 ]

@@ -1,6 +1,6 @@
 // src/app/(store)/business-partnership/page.tsx
-// Halaman Business & Partnership — landing page kemitraan: Reseller, Corporate, dan Pembelian
-// Partai Besar, ditutup kontak tim sales. Server Component statis (tanpa data DB), dibuka dari
+// Halaman Business & Partnership — landing page kemitraan: Reseller/Mitra dan Corporate/
+// Pembelian Partai Besar, ditutup kontak tim sales. Server Component statis (tanpa data DB), dibuka dari
 // footer beranda.
 
 import type { Metadata } from 'next'
@@ -9,19 +9,17 @@ import Link from 'next/link'
 import type { LucideIcon } from 'lucide-react'
 import {
   ArrowRight,
+  Award,
   BadgeCheck,
   Building2,
+  ClipboardList,
+  FileText,
   Handshake,
-  Headset,
   Megaphone,
-  MessageCircle,
-  Package,
-  Phone,
-  Sprout,
   Store,
   Tags,
-  Truck,
 } from 'lucide-react'
+import WhatsAppIcon from '@/components/ui/WhatsAppIcon'
 import Footer from '@/components/home/Footer'
 import { CATEGORY_IMAGES } from '@/lib/home-images'
 import { PARTNER_GALLERY } from '@/lib/data/partner-gallery'
@@ -41,73 +39,43 @@ export const metadata: Metadata = {
 
 // === Konten ===
 
-// Tiga jalur kemitraan (kartu informasi, tanpa tautan — permintaan 7 Des 2026)
+// Satu keuntungan di dalam kartu; ikonnya mewakili isi kalimatnya
+type SegmentPoint = { Icon: LucideIcon; title: string; desc: string }
+
+// Dua jalur kemitraan (kartu informasi, tanpa tautan — permintaan 7 Des 2026). Rincian program
+// reseller dilebur ke kartu Reseller; section terpisahnya dihapus, dan
+// Corporate digabung dengan Pembelian Partai Besar (8 Des 2026).
 const SEGMENTS: {
   Icon: LucideIcon
   title: string
+  photo: string // latar kepala kartu
   desc: string
-  points: string[]
+  points: SegmentPoint[]
 }[] = [
   {
     Icon: Store,
-    title: 'Reseller',
-    desc: 'Jual kembali produk infarm di toko, kios, atau toko online Anda dengan harga khusus mitra.',
-    points: ['Harga khusus reseller', 'Materi promosi siap pakai', 'Pendampingan tim ahli'],
+    title: 'Reseller/Mitra',
+    photo: '/images/mitra/jumbo-bag-truk-latar.webp',
+    desc: 'Untuk toko pertanian, florist, nursery, komunitas berkebun, dan penjual online.',
+    points: [
+      { Icon: Tags, title: 'Harga khusus mitra', desc: 'Membuka peluang kerja sama bagi reseller dan mitra.' },
+      { Icon: BadgeCheck, title: 'Produk lengkap bersertifikat', desc: 'Produk resmi berizin edar.' },
+      { Icon: Award, title: 'Brand yang sudah dikenal', desc: 'Brand Choice Awards 2025 dan dikenal lebih dari 1,6 juta pengikut.' },
+      { Icon: Megaphone, title: 'Dukungan penjualan', desc: 'Materi promosi siap pakai dan pendampingan tim ahli.' },
+    ],
   },
   {
     Icon: Building2,
-    title: 'Corporate',
-    desc: 'Kebutuhan berkebun untuk perusahaan, instansi, sekolah, dan program CSR.',
-    points: ['Program CSR dan kebun kantor', 'Hampers dan corporate gift', 'Dokumen pengadaan lengkap'],
+    title: 'Corporate/Pembelian Partai Besar',
+    photo: '/images/mitra/jumbo-bag-latar-v3.webp',
+    desc: 'Memenuhi kebutuhan revitalisasi lahan, program berkebun perusahaan, instansi, dan sekolah.',
+    points: [
+      { Icon: Handshake, title: 'Harga negotiable', desc: 'Penawaran harga bisa didiskusikan langsung dengan tim kami.' },
+      { Icon: FileText, title: 'Dokumen pengadaan lengkap', desc: 'Memastikan produk yang diterima buyer aman.' },
+      { Icon: BadgeCheck, title: 'Produk bersertifikat', desc: 'Produk resmi berizin edar.' },
+      { Icon: ClipboardList, title: 'Produk Custom', desc: 'Jenis, spesifikasi, hingga jumlah menyesuaikan kebutuhan dan permintaan Anda.' },
+    ],
   },
-  {
-    Icon: Truck,
-    title: 'Pembelian partai besar',
-    desc: 'Pasokan media tanam dan produk berkebun untuk revitalisasi lahan, kelompok tani, kebun, dan proyek lanskap.',
-    points: ['Harga sesuai jumlah pembelian', 'Packing jumbo bag untuk media tanam', 'Pengiriman terjadwal'],
-  },
-]
-
-// Keuntungan menjadi reseller
-const RESELLER_BENEFITS: { Icon: LucideIcon; title: string; desc: string }[] = [
-  {
-    Icon: Tags,
-    title: 'Harga khusus mitra',
-    desc: 'Harga reseller yang memberi ruang margin untuk usaha Anda, disesuaikan dengan volume pembelian.',
-  },
-  {
-    Icon: BadgeCheck,
-    title: 'Produk bersertifikat',
-    desc: 'Pupuk dan benih terdaftar resmi atas nama PT Kayuan Infarm Indonesia — mudah dipercaya pembeli.',
-  },
-  {
-    Icon: Megaphone,
-    title: 'Materi promosi siap pakai',
-    desc: 'Foto produk, deskripsi, dan konten edukasi berkebun untuk mempercepat jualan Anda.',
-  },
-  {
-    Icon: Headset,
-    title: 'Pendampingan tim ahli',
-    desc: 'Tim kami membantu pemilihan produk, pengaturan stok, hingga tips penjualan.',
-  },
-  {
-    Icon: Sprout,
-    title: 'Brand yang sudah dikenal',
-    desc: 'infarm meraih Brand Choice Awards 2025 dan TikTok Most Wanted Brand — produk yang dicari pembeli.',
-  },
-  {
-    Icon: Package,
-    title: 'Produk lengkap satu pintu',
-    desc: 'Pupuk, benih, media tanam, pot, hidroponik, dan alat berkebun — cukup satu pemasok.',
-  },
-]
-
-// Siapa yang cocok menjadi reseller
-const RESELLER_FIT = [
-  'Toko pertanian & saprotan',
-  'Florist, nursery, dan garden center',
-  'Penjual online di marketplace & media sosial',
-  'Komunitas dan penggiat berkebun',
 ]
 
 // Foto kolase hero: empat kategori yang paling mewakili produk mitra
@@ -146,7 +114,7 @@ export default function BusinessPartnershipPage() {
               Tumbuh Bersama infarm
             </h1>
             <p className="mt-4 max-w-xl text-base leading-relaxed text-white/90 sm:text-lg">
-              Kami melayani <strong>reseller</strong>, <strong>corporate</strong>, dan{' '}
+              Kami melayani <strong>reseller/mitra</strong>, <strong>corporate</strong>, dan{' '}
               <strong>pembelian dalam jumlah besar</strong> dengan produk berkebun bersertifikat,
               harga khusus mitra, dan pendampingan langsung dari tim ahli.
             </p>
@@ -192,25 +160,40 @@ export default function BusinessPartnershipPage() {
         </div>
       </section>
 
-      {/* === Tiga jalur kemitraan === */}
+      {/* === Dua jalur kemitraan === */}
       <section className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-        <SectionHeading
-          eyebrow="Siapa yang kami layani"
-          title="Satu mitra untuk berbagai kebutuhan bisnis"
-          desc="Pilih jenis kemitraan yang sesuai, lalu kami siapkan penawarannya."
-        />
-        <ul className="mt-10 grid gap-5 md:grid-cols-3">
+        <SectionHeading title="Jenis Kemitraan" />
+        <ul className="mx-auto mt-10 grid max-w-4xl gap-5 md:grid-cols-2">
           {SEGMENTS.map((s) => (
             <li key={s.title}>
-              <div className="flex h-full flex-col rounded-2xl border border-brand-light/60 bg-white p-6 shadow-sm">
-                <IconBadge Icon={s.Icon} />
-                <h3 className="mt-4 text-xl font-bold text-zinc-900">{s.title}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-zinc-600">{s.desc}</p>
-                <ul className="mt-4 space-y-2 text-sm text-zinc-700">
+              <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-brand-light/60 bg-white shadow-sm">
+                {/* Kepala kartu berlatar foto jumbo bag yang dipudarkan (8 Des 2026) */}
+                <div className="relative border-b border-brand-light/60 p-6 pb-5">
+                  <Image
+                    src={s.photo}
+                    alt=""
+                    fill
+                    sizes="(min-width: 768px) 880px, 100vw"
+                    className="object-cover object-bottom opacity-55"
+                  />
+                  <div className="relative [text-shadow:0_0_3px_white,0_0_6px_white,0_0_10px_white]">
+                    {/* Alas putih: lencana aslinya tembus pandang dan akan tenggelam di atas foto */}
+                    <div className="w-fit rounded-xl bg-white">
+                      <IconBadge Icon={s.Icon} />
+                    </div>
+                    <h3 className="mt-4 text-xl font-bold text-zinc-900">{s.title}</h3>
+                    {/* Tinggi minimum agar daftar kedua kartu mulai di garis yang sama */}
+                    <p className="mt-2 text-sm leading-relaxed font-semibold text-zinc-900 md:min-h-12">{s.desc}</p>
+                  </div>
+                </div>
+                <ul className="space-y-4 p-6 pt-5">
                   {s.points.map((p) => (
-                    <li key={p} className="flex items-start gap-2">
-                      <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-primary" aria-hidden />
-                      {p}
+                    <li key={p.title} className="flex items-start gap-3">
+                      <IconBadge Icon={p.Icon} small />
+                      <div>
+                        <h4 className="text-sm font-bold text-zinc-900">{p.title}</h4>
+                        <p className="mt-0.5 text-sm leading-snug text-zinc-600">{p.desc}</p>
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -220,91 +203,41 @@ export default function BusinessPartnershipPage() {
         </ul>
       </section>
 
-      {/* === Rincian Reseller === */}
-      <section id="reseller" className="scroll-mt-20 bg-white">
+      {/* === Dokumentasi kemitraan === (menggantikan "Produk yang tersedia untuk mitra", 4 Des 2026) */}
+      <section className="bg-white">
         <div className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-          <SectionHeading
-            eyebrow="Program Reseller"
-            title="Jadi reseller infarm, jualan lebih tenang"
-            desc="Program reseller kami melayani pelaku usaha yang ingin menjual kembali produk infarm — offline maupun online."
-          />
-          <div className="mt-10 grid gap-8 lg:grid-cols-3">
-            <ul className="grid gap-4 sm:grid-cols-2 lg:col-span-2">
-              {RESELLER_BENEFITS.map((b) => (
-                <li key={b.title} className="flex gap-4 rounded-2xl bg-brand-surface p-5">
-                  <IconBadge Icon={b.Icon} small />
-                  <div>
-                    <h3 className="font-bold text-zinc-900">{b.title}</h3>
-                    <p className="mt-1 text-sm leading-relaxed text-zinc-600">{b.desc}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <aside className="flex flex-col rounded-2xl bg-brand-primary p-6 text-white shadow-lg">
-              <h3 className="text-lg font-bold">Cocok untuk</h3>
-              <ul className="mt-4 space-y-3">
-                {RESELLER_FIT.map((f) => (
-                  <li key={f} className="flex items-start gap-2 text-sm">
-                    <BadgeCheck className="mt-0.5 h-4 w-4 shrink-0 text-brand-light" aria-hidden />
-                    {f}
-                  </li>
-                ))}
-              </ul>
-              <a
-                href="#kontak"
-                className="mt-auto inline-flex items-center justify-center gap-2 rounded-full bg-white px-5 py-3 pt-3 font-heading text-sm font-bold text-brand-primary transition hover:brightness-95 lg:mt-8"
-              >
-                Daftar Jadi Reseller
-                <ArrowRight className="h-4 w-4" aria-hidden />
-              </a>
-            </aside>
+          <SectionHeading title="Dokumentasi" />
+          <div className="mt-10">
+            <PartnerGallerySlider items={PARTNER_GALLERY} />
           </div>
         </div>
       </section>
 
-      {/* === Cerita mitra === (menggantikan "Produk yang tersedia untuk mitra", 4 Des 2026) */}
-      <section className="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8">
-        <SectionHeading
-          eyebrow="Cerita Mitra"
-          title="Bersama mitra infarm di lapangan"
-          desc="Dokumentasi pengiriman pesanan partai besar ke mitra kami."
-        />
-        <div className="mt-10">
-          <PartnerGallerySlider items={PARTNER_GALLERY} />
-        </div>
-      </section>
-
-      {/* === Hubungi tim kami === (paling bawah, setelah Cerita Mitra, sebelum footer — 4 Des 2026; latar hijau muda) */}
+      {/* === Hubungi tim kami === (paling bawah, setelah Dokumentasi, sebelum footer — 4 Des 2026; latar hijau muda) */}
       <section id="kontak" className="scroll-mt-20 bg-brand-light/30">
         <div className="mx-auto w-full max-w-6xl px-4 py-16 sm:px-6 lg:px-8">
-          <div className="text-center">
-            <p className="text-sm font-semibold uppercase tracking-wider text-brand-primary">Hubungi Tim Kami</p>
-            <h2 className="mt-2 text-3xl font-extrabold text-zinc-900 sm:text-4xl">Siap bermitra dengan infarm?</h2>
-            <p className="mx-auto mt-3 max-w-2xl text-zinc-600">
-              Tim kami siap membantu menyusun penawaran terbaik untuk usaha Anda.
-            </p>
-          </div>
+          <SectionHeading title="Hubungi Tim Kami" />
 
-          <ul className="mx-auto mt-10 grid max-w-3xl gap-5 md:grid-cols-2">
-            {phones.map((p, i) => (
-              <li key={i} className="flex flex-col rounded-2xl bg-white p-6 text-zinc-900 shadow-sm ring-1 ring-brand-light/60">
-                <IconBadge Icon={Phone} />
-                <p className="mt-4 text-sm font-semibold text-zinc-500">{p.label}</p>
+          {/* Tanpa kartu: nama admin, nomor, lalu logo WhatsApp sebagai tombolnya (8 Des 2026) */}
+          <ul className="mt-10 flex flex-col items-center justify-center gap-10 sm:flex-row sm:items-start sm:gap-24">
+            {phones.map((p) => (
+              <li key={p.label} className="flex flex-col items-center text-center text-zinc-900">
+                <p className="text-base font-semibold text-zinc-600">{p.label}</p>
                 {p.links ? (
                   <>
-                    <p className="mt-1 font-mono text-xl font-bold">{p.links.tampil}</p>
+                    <p className="mt-1 text-xl font-bold tabular-nums sm:text-2xl">{p.links.tampil}</p>
                     <a
                       href={p.links.wa}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-5 inline-flex items-center justify-center gap-1.5 rounded-full bg-brand-primary px-4 py-2.5 text-sm font-bold text-white transition hover:brightness-90"
+                      aria-label={`WhatsApp ${p.label}`}
+                      className="mt-4 flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-md transition hover:brightness-95 active:scale-95"
                     >
-                      <MessageCircle className="h-4 w-4" aria-hidden />
-                      WhatsApp
+                      <WhatsAppIcon size={32} />
                     </a>
                   </>
                 ) : (
-                  <p className="mt-1 text-lg font-semibold text-zinc-400">Segera tersedia</p>
+                  <p className="mt-1 text-base font-semibold text-zinc-500 sm:text-lg">Segera tersedia</p>
                 )}
               </li>
             ))}
@@ -331,14 +264,10 @@ export default function BusinessPartnershipPage() {
 
 // === Sub-komponen ===
 
-// Judul section: eyebrow kecil + judul + deskripsi opsional, rata tengah
-function SectionHeading({ eyebrow, title, desc }: { eyebrow: string; title: string; desc?: string }) {
+// Judul section: satu baris hijau, rata tengah
+function SectionHeading({ title }: { title: string }) {
   return (
-    <div className="mx-auto max-w-2xl text-center">
-      <p className="text-sm font-semibold uppercase tracking-wider text-brand-primary">{eyebrow}</p>
-      <h2 className="mt-2 text-2xl font-extrabold text-zinc-900 sm:text-3xl">{title}</h2>
-      {desc && <p className="mt-3 text-zinc-600">{desc}</p>}
-    </div>
+    <h2 className="text-center text-2xl font-extrabold text-brand-primary sm:text-3xl">{title}</h2>
   )
 }
 
