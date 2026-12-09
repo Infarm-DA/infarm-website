@@ -22,7 +22,7 @@ const CERTIFICATION_IMAGE = {
   src: '/images/achievements/bersertifikat.webp',
   alt: 'Produk infarm bersertifikat: POC Buah (No. Pendaftaran 02.02.2023.1245), Miracle Powder (No. Pendaftaran 04.08.2023.1229), Pupuk Padat INFARM (No. Pendaftaran 02.07.2025.173), dan Benih Premium Infarm (SKPBH 0035/BADAN HUKUM/JTM/VIII/2024) — atas nama PT. Kayuan Infarm Indonesia, Surabaya',
   width: 2000,
-  height: 1083,
+  height: 1086,
 }
 
 // Tautan dokumen legal (rute dari @/lib/data/legal agar tak salah tulis di beberapa tempat)
@@ -102,14 +102,16 @@ export default function Footer() {
         <section className="mt-10 text-center">
           <h2 className="sr-only">Bersertifikat</h2>
           {/* Satu panel berisi nomor pendaftaran — selebar layar di mobile supaya teksnya terbaca,
-              dibatasi 896px di desktop (sebelumnya 672px; dinilai pembeli terlalu kecil). */}
+              dibatasi 768px di desktop (sebelumnya 672px; dinilai pembeli terlalu kecil).
+              clip-path memotong 2px tepi kiri-kanan: saat foto dikecilkan, kolom pinggirnya jadi
+              sedikit lebih terang dan tampak seperti garis di atas latar hijau footer. */}
           <Image
             src={CERTIFICATION_IMAGE.src}
             alt={CERTIFICATION_IMAGE.alt}
             width={CERTIFICATION_IMAGE.width}
             height={CERTIFICATION_IMAGE.height}
-            sizes="(min-width: 768px) 896px, 100vw"
-            className="mx-auto h-auto w-full rounded-lg object-contain md:max-w-4xl"
+            sizes="(min-width: 768px) 768px, 100vw"
+            className="mx-auto h-auto w-full object-contain [clip-path:inset(0_2px)] md:max-w-3xl"
           />
         </section>
 
