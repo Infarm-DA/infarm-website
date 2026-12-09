@@ -16,12 +16,13 @@ const ACHIEVEMENTS = [
   { src: '/images/achievements/no-1-poc-shopee.png', alt: '#1 Pupuk Organik Cair di Shopee', width: 2154, height: 1364 },
 ]
 
-// Panel nomor pendaftaran produk (satu gambar berisi seluruh produk bersertifikat)
+// Panel nomor pendaftaran produk (satu gambar berisi seluruh produk bersertifikat).
+// Judul "BERSERTIFIKAT" sudah tercetak di gambarnya, jadi judul teks di bawah hanya untuk pembaca layar.
 const CERTIFICATION_IMAGE = {
-  src: '/images/achievements/bersertifikat.png',
-  alt: 'Produk infarm bersertifikat: POC Sayur, POC Cabai, POC Bunga, POC Buah, Miracle Powder, Pupuk Padat, Nutripod, dan Benih Premium — terdaftar atas nama PT. Kayuan Infarm Indonesia',
+  src: '/images/achievements/bersertifikat.webp',
+  alt: 'Produk infarm bersertifikat: POC Buah (No. Pendaftaran 02.02.2023.1245), Miracle Powder (No. Pendaftaran 04.08.2023.1229), Pupuk Padat INFARM (No. Pendaftaran 02.07.2025.173), dan Benih Premium Infarm (SKPBH 0035/BADAN HUKUM/JTM/VIII/2024) — atas nama PT. Kayuan Infarm Indonesia, Surabaya',
   width: 2000,
-  height: 736,
+  height: 1083,
 }
 
 // Tautan dokumen legal (rute dari @/lib/data/legal agar tak salah tulis di beberapa tempat)
@@ -99,18 +100,16 @@ export default function Footer() {
 
         {/* === Bersertifikasi === */}
         <section className="mt-10 text-center">
-          <h2 className="inline-block rounded-md bg-black/15 px-5 py-2 text-base font-bold uppercase tracking-wide">
-            Bersertifikat
-          </h2>
-          {/* Satu panel lebar berisi nomor pendaftaran — dibatasi di desktop agar tak mendominasi
-              footer, selebar layar di mobile supaya teksnya tetap terbaca. */}
+          <h2 className="sr-only">Bersertifikat</h2>
+          {/* Satu panel berisi nomor pendaftaran — selebar layar di mobile supaya teksnya terbaca,
+              dibatasi 896px di desktop (sebelumnya 672px; dinilai pembeli terlalu kecil). */}
           <Image
             src={CERTIFICATION_IMAGE.src}
             alt={CERTIFICATION_IMAGE.alt}
             width={CERTIFICATION_IMAGE.width}
             height={CERTIFICATION_IMAGE.height}
-            sizes="(min-width: 768px) 672px, 100vw"
-            className="mx-auto mt-6 h-auto w-full object-contain md:max-w-2xl"
+            sizes="(min-width: 768px) 896px, 100vw"
+            className="mx-auto h-auto w-full rounded-lg object-contain md:max-w-4xl"
           />
         </section>
 
