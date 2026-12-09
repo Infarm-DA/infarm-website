@@ -17,12 +17,12 @@ const ACHIEVEMENTS = [
 ]
 
 // Panel nomor pendaftaran produk (satu gambar berisi seluruh produk bersertifikat).
-// Judul "BERSERTIFIKAT" sudah tercetak di gambarnya, jadi judul teks di bawah hanya untuk pembaca layar.
+// Judul "BERSERTIFIKAT" dari desain sengaja dipotong dari gambar; judulnya teks agar seragam dengan Our Achievements.
 const CERTIFICATION_IMAGE = {
-  src: '/images/achievements/bersertifikat.webp',
+  src: '/images/achievements/sertifikat-produk.webp',
   alt: 'Produk infarm bersertifikat: POC Buah (No. Pendaftaran 02.02.2023.1245), Miracle Powder (No. Pendaftaran 04.08.2023.1229), Pupuk Padat INFARM (No. Pendaftaran 02.07.2025.173), dan Benih Premium Infarm (SKPBH 0035/BADAN HUKUM/JTM/VIII/2024) — atas nama PT. Kayuan Infarm Indonesia, Surabaya',
   width: 2000,
-  height: 1086,
+  height: 920,
 }
 
 // Tautan dokumen legal (rute dari @/lib/data/legal agar tak salah tulis di beberapa tempat)
@@ -100,7 +100,9 @@ export default function Footer() {
 
         {/* === Bersertifikasi === */}
         <section className="mt-10 text-center">
-          <h2 className="sr-only">Bersertifikat</h2>
+          <h2 className="inline-block rounded-md bg-black/15 px-5 py-2 text-base font-bold uppercase tracking-wide">
+            Bersertifikat
+          </h2>
           {/* Satu panel berisi nomor pendaftaran — selebar layar di mobile supaya teksnya terbaca,
               dibatasi 768px di desktop (sebelumnya 672px; dinilai pembeli terlalu kecil).
               clip-path memotong 2px tepi kiri-kanan: saat foto dikecilkan, kolom pinggirnya jadi
@@ -111,7 +113,7 @@ export default function Footer() {
             width={CERTIFICATION_IMAGE.width}
             height={CERTIFICATION_IMAGE.height}
             sizes="(min-width: 768px) 768px, 100vw"
-            className="mx-auto h-auto w-full object-contain [clip-path:inset(0_2px)] md:max-w-3xl"
+            className="mx-auto mt-6 h-auto w-full object-contain [clip-path:inset(0_2px)] md:max-w-3xl"
           />
         </section>
 
