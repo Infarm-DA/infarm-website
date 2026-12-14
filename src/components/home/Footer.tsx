@@ -38,13 +38,16 @@ const LEGAL_LINKS = [
 // jadi pembeli yang mengkliknya mendarat di 404. Begitu halamannya dibuat, cukup isi `href`-nya
 // di sini.
 //
+// "Reseller" diganti "Business & Partnership" (30 Nov 2026): satu halaman yang melayani reseller,
+// corporate, dan pembelian partai besar.
+//
 // Products menunjuk /products (katalog). Dulu /produk — rute itu hanya punya halaman detail
 // /produk/[id], sehingga /produk sendiri 404.
 const SITEMAP: { label: string; href: string | null }[] = [
   { label: 'Home', href: '/' },
   { label: 'Products', href: '/products' },
   { label: 'Affiliate', href: null },
-  { label: 'Reseller', href: null },
+  { label: 'Business & Partnership', href: '/business-partnership' },
   { label: 'Career', href: null },
 ]
 
@@ -65,60 +68,70 @@ const SOCIAL = [
 ]
 
 // Menampilkan footer homepage dengan achievement, sertifikasi, sitemap, dan sosial media.
-export default function Footer() {
+// `showAchievements={false}` menyembunyikan blok Our Achievements & Bersertifikat (dipakai halaman
+// Business & Partnership); bawaannya tampil, jadi beranda tak berubah.
+export default function Footer({ showAchievements = true }: { showAchievements?: boolean }) {
   // Tahun copyright dihitung otomatis
   const year = new Date().getFullYear()
 
   return (
     <footer className="mt-auto w-full bg-brand-primary text-white">
       <div className="mx-auto w-full max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
-        {/* === Our Achievements === */}
-        <section className="text-center">
-          <h2 className="inline-block rounded-md bg-black/15 px-5 py-2 text-base font-bold uppercase tracking-wide">
-            Our Achievements
-          </h2>
-          {/* Mobile: 2 kolom (badge ketiga di tengah baris kedua). Desktop: satu baris.
-              Tiap PNG punya ruang transparan ±17% di kiri-kanan dan ±13% di bawah laurel. Gambar
-              dilebarkan 134% dengan margin negatif agar laurelnya mengisi lebar kolom — tanpa itu
-              badge tampak kecil dengan celah lebar. Aman karena bagian yang meluber transparan;
-              overflow-x-clip memotongnya agar tak memicu scroll horizontal di layar sempit. */}
-          <ul className="mt-6 flex flex-wrap justify-center gap-x-2 gap-y-4 overflow-x-clip md:gap-x-10">
-            {ACHIEVEMENTS.map((badge) => (
-              <li key={badge.src} className="w-[calc(50%-0.25rem)] max-w-[150px] md:w-44 md:max-w-none">
-                <Image
-                  src={badge.src}
-                  alt={badge.alt}
-                  width={badge.width}
-                  height={badge.height}
-                  sizes="(min-width: 768px) 236px, 67vw"
-                  className="-mx-[17%] -mb-[11%] h-auto w-[134%] max-w-none object-contain"
-                />
-              </li>
-            ))}
-          </ul>
-        </section>
+        {showAchievements && (
+          <>
+            {/* === Our Achievements === */}
+            <section className="text-center">
+              <h2 className="inline-block rounded-md bg-black/15 px-5 py-2 text-base font-bold uppercase tracking-wide">
+                Our Achievements
+              </h2>
+              {/* Mobile: 2 kolom (badge ketiga di tengah baris kedua). Desktop: satu baris.
+                  Tiap PNG punya ruang transparan ±17% di kiri-kanan dan ±13% di bawah laurel. Gambar
+                  dilebarkan 134% dengan margin negatif agar laurelnya mengisi lebar kolom — tanpa itu
+                  badge tampak kecil dengan celah lebar. Aman karena bagian yang meluber transparan;
+                  overflow-x-clip memotongnya agar tak memicu scroll horizontal di layar sempit. */}
+              <ul className="mt-6 flex flex-wrap justify-center gap-x-2 gap-y-4 overflow-x-clip md:gap-x-10">
+                {ACHIEVEMENTS.map((badge) => (
+                  <li key={badge.src} className="w-[calc(50%-0.25rem)] max-w-[150px] md:w-44 md:max-w-none">
+                    <Image
+                      src={badge.src}
+                      alt={badge.alt}
+                      width={badge.width}
+                      height={badge.height}
+                      sizes="(min-width: 768px) 236px, 67vw"
+                      className="-mx-[17%] -mb-[11%] h-auto w-[134%] max-w-none object-contain"
+                    />
+                  </li>
+                ))}
+              </ul>
+            </section>
 
-        {/* === Bersertifikasi === */}
-        <section className="mt-10 text-center">
-          <h2 className="inline-block rounded-md bg-black/15 px-5 py-2 text-base font-bold uppercase tracking-wide">
-            Bersertifikat
-          </h2>
-          {/* Satu panel berisi nomor pendaftaran — selebar layar di mobile supaya teksnya terbaca,
-              dibatasi 768px di desktop (sebelumnya 672px; dinilai pembeli terlalu kecil).
-              clip-path memotong 2px tepi kiri-kanan: saat foto dikecilkan, kolom pinggirnya jadi
-              sedikit lebih terang dan tampak seperti garis di atas latar hijau footer. */}
-          <Image
-            src={CERTIFICATION_IMAGE.src}
-            alt={CERTIFICATION_IMAGE.alt}
-            width={CERTIFICATION_IMAGE.width}
-            height={CERTIFICATION_IMAGE.height}
-            sizes="(min-width: 768px) 768px, 100vw"
-            className="mx-auto mt-6 h-auto w-full object-contain [clip-path:inset(0_2px)] md:max-w-3xl"
-          />
-        </section>
+            {/* === Bersertifikasi === */}
+            <section className="mt-10 text-center">
+              <h2 className="inline-block rounded-md bg-black/15 px-5 py-2 text-base font-bold uppercase tracking-wide">
+                Bersertifikat
+              </h2>
+              {/* Satu panel berisi nomor pendaftaran — selebar layar di mobile supaya teksnya terbaca,
+                  dibatasi 768px di desktop (sebelumnya 672px; dinilai pembeli terlalu kecil).
+                  clip-path memotong 2px tepi kiri-kanan: saat foto dikecilkan, kolom pinggirnya jadi
+                  sedikit lebih terang dan tampak seperti garis di atas latar hijau footer. */}
+              <Image
+                src={CERTIFICATION_IMAGE.src}
+                alt={CERTIFICATION_IMAGE.alt}
+                width={CERTIFICATION_IMAGE.width}
+                height={CERTIFICATION_IMAGE.height}
+                sizes="(min-width: 768px) 768px, 100vw"
+                className="mx-auto mt-6 h-auto w-full object-contain [clip-path:inset(0_2px)] md:max-w-3xl"
+              />
+            </section>
+          </>
+        )}
 
-        {/* === Brand, sitemap & sosmed === */}
-        <div className="mt-10 grid grid-cols-1 gap-8 border-t border-white/20 pt-8 sm:grid-cols-2">
+        {/* === Brand, sitemap & sosmed === (tanpa achievement: tanpa jarak & garis atas) */}
+        <div
+          className={`grid grid-cols-1 gap-8 sm:grid-cols-2 ${
+            showAchievements ? 'mt-10 border-t border-white/20 pt-8' : ''
+          }`}
+        >
           {/* Brand + deskripsi + sosmed */}
           <div>
             {/* Wordmark → font merek (bukan font teks isi) */}
