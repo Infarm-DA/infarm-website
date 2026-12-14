@@ -1,0 +1,21 @@
+// tests/unit/business-contact.test.ts
+// Tautan kontak tim sales halaman Business & Partnership: nomor kosong atau tak valid wajib
+// menghasilkan null (kartu "Segera tersedia"), bukan tautan ke nomor yang salah.
+
+import { describe, expect, it } from 'vitest'
+import { salesPhoneLinks } from '@/lib/data/business-contact'
+
+describe('salesPhoneLinks', () => {
+  it('menyusun tampilan tanpa strip dan wa.me dari nomor lokal bertanda hubung', () => {
+    const l = salesPhoneLinks('0812-3456-7890')
+    expect(l).not.toBeNull()
+    expect(l!.tampil).toBe('081234567890')
+    expect(l!.wa.startsWith('https://wa.me/6281234567890?text=')).toBe(true)
+  })
+
+  it('null untuk nomor kosong atau tak diawali 08', () => {
+    expect(salesPhoneLinks('')).toBeNull()
+    expect(salesPhoneLinks('6281234567890')).toBeNull()
+    expect(salesPhoneLinks('0812')).toBeNull()
+  })
+})
