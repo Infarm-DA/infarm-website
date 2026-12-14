@@ -11,12 +11,10 @@ import {
   ArrowRight,
   Award,
   BadgeCheck,
-  Building2,
   ClipboardList,
   FileText,
   Handshake,
   Megaphone,
-  Store,
   Tags,
 } from 'lucide-react'
 import WhatsAppIcon from '@/components/ui/WhatsAppIcon'
@@ -46,16 +44,16 @@ type SegmentPoint = { Icon: LucideIcon; title: string; desc: string }
 // reseller dilebur ke kartu Reseller; section terpisahnya dihapus, dan
 // Corporate digabung dengan Pembelian Partai Besar (8 Des 2026).
 const SEGMENTS: {
-  Icon: LucideIcon
   title: string
   photo: string // latar kepala kartu
+  photoPosition: string // bagian foto yang dipertahankan saat dipotong object-cover
   desc: string
   points: SegmentPoint[]
 }[] = [
   {
-    Icon: Store,
     title: 'Reseller/Mitra',
-    photo: '/images/mitra/jumbo-bag-truk-latar.webp',
+    photo: '/images/mitra/toko-mitra-latar-v6.webp',
+    photoPosition: 'object-center', // foto toko mitra + sisi latar buram, agar papan nama & rak sama-sama terlihat
     desc: 'Untuk toko pertanian, florist, nursery, komunitas berkebun, dan penjual online',
     points: [
       { Icon: Tags, title: 'Harga khusus mitra', desc: 'Membuka peluang kerja sama bagi reseller dan mitra' },
@@ -65,9 +63,9 @@ const SEGMENTS: {
     ],
   },
   {
-    Icon: Building2,
     title: 'Corporate/Pembelian Partai Besar',
     photo: '/images/mitra/jumbo-bag-latar-v3.webp',
+    photoPosition: 'object-bottom',
     desc: 'Memenuhi kebutuhan revitalisasi lahan, program berkebun perusahaan, instansi, dan sekolah',
     points: [
       { Icon: Handshake, title: 'Harga negotiable', desc: 'Penawaran harga bisa didiskusikan langsung dengan tim kami' },
@@ -167,21 +165,18 @@ export default function BusinessPartnershipPage() {
           {SEGMENTS.map((s) => (
             <li key={s.title}>
               <div className="flex h-full flex-col overflow-hidden rounded-2xl border border-brand-light/60 bg-white shadow-sm">
-                {/* Kepala kartu berlatar foto jumbo bag yang dipudarkan (8 Des 2026) */}
-                <div className="relative border-b border-brand-light/60 p-6 pb-5">
+                {/* Kepala kartu berlatar foto yang dipudarkan (8 Des 2026; Reseller = foto toko mitra, 9 Des) */}
+                {/* pt-22 = ruang bekas lencana ikon (48px + jarak 16px) agar tinggi kepala kartu tetap seperti semula */}
+                <div className="relative border-b border-brand-light/60 p-6 pt-22 pb-5">
                   <Image
                     src={s.photo}
                     alt=""
                     fill
                     sizes="(min-width: 768px) 880px, 100vw"
-                    className="object-cover object-bottom opacity-55"
+                    className={`object-cover ${s.photoPosition} opacity-55`}
                   />
                   <div className="relative [text-shadow:0_0_3px_white,0_0_6px_white,0_0_10px_white]">
-                    {/* Alas putih: lencana aslinya tembus pandang dan akan tenggelam di atas foto */}
-                    <div className="w-fit rounded-xl bg-white">
-                      <IconBadge Icon={s.Icon} />
-                    </div>
-                    <h3 className="mt-4 text-xl font-bold text-zinc-900">{s.title}</h3>
+                    <h3 className="text-xl font-bold text-zinc-900">{s.title}</h3>
                     {/* Tinggi minimum agar daftar kedua kartu mulai di garis yang sama */}
                     <p className="mt-2 text-sm leading-relaxed font-semibold text-zinc-900 md:min-h-12">{s.desc}</p>
                   </div>
