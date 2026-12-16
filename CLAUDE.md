@@ -899,9 +899,58 @@ ada di tempat aslinya; ROADMAP.md adalah indeks + penunjuknya.
   tak bisa memasang *branch protection* / *rulesets* (butuh GitHub Pro; dicek 19 Nov 2026 — itu
   sebabnya notifikasi "Protect your branch" terus muncul). Satu-satunya pagar adalah kebiasaan ini,
   jadi perlakukan sebagai aturan keras. Bila kelak pindah ke GitHub Pro/Team, pasang branch
-  protection untuk `master`: wajib PR + status check CI hijau.
+  protection untuk `master` dan `staging`: wajib PR + status check CI hijau.
 
-### Jalur Uji & PR — Hemat Build Vercel (keputusan pemilik 2026-11-06)
+### Alur Branch: fitur → staging → master (keputusan pemilik 2026-12-16)
+
+```
+feat/… fix/… chore/…  ──PR 1──►  staging  ──PR 2──►  master
+                             (preview, link tetap)   (production)
+```
+
+| PR | base (tujuan) | compare (asal) | Akibat merge |
+|---|---|---|---|
+| PR 1 | `staging` | branch fitur | Masuk preview staging; production tak berubah |
+| PR 2 | `master` | `staging` | Rilis ke production |
+
+- **Baca base sebelum membuat dan menekan Merge.** GitHub mengisi base dengan `master` secara bawaan;
+  PR 1 wajib diganti ke `staging` (`gh pr create --base staging`). PR yang terlanjur salah: Edit di
+  samping judul → ganti base.
+- Branch kerja dibuat dari `master` terbaru, bukan dari `staging`, supaya tak ikut membawa fitur lain.
+- **Satu fitur satu branch dan satu PR.** Hanya fitur yang sudah disetujui untuk dirilis yang boleh
+  masuk `staging`, karena PR 2 membawa SELURUH isinya. Yang masih menunggu keputusan diperlihatkan
+  lewat localhost atau screenshot dulu.
+- Semua merge memakai "Create a merge commit", bukan squash. Jangan hapus branch `staging` setelah
+  PR 2, dan jangan force-push ke `staging`.
+- **Perbaikan mendesak (Jalur C)** boleh PR langsung ke `master`. Sesudahnya buat PR `master` →
+  `staging` supaya staging tak tertinggal.
+- **Migration**: jalankan di database preview sebelum uji staging, dan di production sebelum merge PR 2.
+- Staging memakai env **Preview** Vercel (database preview, kunci sandbox). Jadwal cron tak berjalan
+  di sana (uji cron dengan memanggil endpoint-nya manual), dan konfigurasi production tak ikut teruji.
+
+**Mengeluarkan fitur yang batal dari staging (revert)**
+
+1. Buka PR fitur yang sudah di-merge → **Revert** → pastikan base `staging` → merge PR revert itu.
+   Revert menambah commit kebalikannya; riwayat lama tetap ada dan perubahan lain tak terganggu.
+2. Migration tak ikut batal: bersihkan database preview terpisah, dan jangan jalankan di production.
+3. Bila fitur itu kelak jadi dipakai, **revert PR revert-nya** lebih dulu, baru lanjutkan. Merge ulang
+   branch lama saja tak mengembalikan kodenya, karena Git menganggapnya sudah pernah masuk.
+
+Fitur yang hanya perlu diperbaiki tidak di-revert: perbaiki di branch yang sama, lalu PR baru ke `staging`.
+
+**Langkah uji sebelum rilis**
+
+1. Lokal: `npm run lint`, `npm run typecheck`, `npm run test:unit`, lalu cek tampilan di localhost.
+2. PR 1 ke `staging`: CI hijau → merge → tunggu deployment staging Ready.
+3. Di link staging: cek fitur yang berubah di HP dan desktop, lalu alur inti (beranda → produk →
+   keranjang → checkout, dan login OMS). Bila menyentuh uang, stok, atau kurir: satu pesanan sandbox
+   sampai Lunas dan resi terbit. Booking sandbox tetap ikut aturan "Panggilan API Berbayar".
+4. Tim terkait menyetujui lewat link staging. Ada koreksi → kembali ke langkah 1.
+5. PR 2 ke `master`: baca daftar commit-nya, pastikan tak ada fitur yang belum disetujui, migration
+   production sudah jalan, dan CI hijau → merge.
+6. Setelah production Ready: ulangi cek singkat di toko asli tanpa membayar, lalu catat di Notion.
+
+### Jalur Uji & PR — Hemat Build Vercel (keputusan pemilik 2026-11-06, disesuaikan 2026-12-16)
 
 **Sebelum mengerjakan perubahan apa pun, tentukan jalurnya dan sebutkan ke pemilik**: termasuk uji
 yang mana, dan perlu PR sendiri atau tidak.
@@ -909,17 +958,20 @@ yang mana, dan perlu PR sendiri atau tidak.
 | Jalur | Berlaku untuk | Cara |
 |---|---|---|
 | **A. Localhost** | Tampilan, teks, data yang hanya dibaca dari DB, logika yang tercakup unit test | Commit lokal, uji di localhost + database preview. Belum perlu PR. |
-| **B. Preview PR gabungan** | Pembelian sandbox, webhook, cron, cache/ISR/CDN, booking & riwayat kurir Mengantar | Kumpulkan commit lokal sampai 3–5 commit yang tak saling bergantung, baru satu PR. |
-| **C. PR sendiri** | Perbaikan mendesak terkait uang atau keamanan | Tak menunggu digabung. |
+| **B. Staging** | Pembelian sandbox, webhook, cron, cache/ISR/CDN, booking & riwayat kurir Mengantar | PR per fitur ke `staging`, diuji di link staging; beberapa fitur dirilis bersama lewat satu PR `staging` → `master`. |
+| **C. Langsung ke `master`** | Perbaikan mendesak terkait uang atau keamanan | PR sendiri ke `master`, lalu samakan `staging`. |
 
-- Satu perbaikan satu commit. Perubahan jalur A yang sudah lolos localhost ikut PR gabungan berikutnya.
-- **Yang memicu build adalah push**: tiap push ke branch ber-PR = satu build preview, tiap merge ke
-  master = satu build production. Selesaikan semua koreksi di lokal dulu. Push dan PR hanya bila
+- Satu perbaikan satu commit. Perubahan jalur A yang sudah lolos localhost masuk `staging` bersama
+  rilis berikutnya.
+- **Yang memicu build adalah push**: tiap push ke branch mana pun dan tiap merge ke `staging` = satu
+  build preview, tiap merge ke `master` = satu build production. Selesaikan semua koreksi di lokal
+  dulu. Push dan PR hanya bila
   pemilik meminta.
 - Localhost WAJIB memakai `.env.development.local` (database preview), jangan `.env.local`
   (production). Di worktree: salin file itu dari folder utama dan jalankan `next dev --webpack`.
   `next dev` menulis ulang `AGENTS.md` — kembalikan dengan `git checkout -- AGENTS.md`, jangan ikut di-commit.
-- Hasil uji localhost dicatat di Notion Daily Report; statusnya tetap In Progress dan baru Done setelah merge.
+- Hasil uji localhost dicatat di Notion Daily Report; statusnya tetap In Progress dan baru Done setelah
+  masuk `master`.
 
 ---
 
