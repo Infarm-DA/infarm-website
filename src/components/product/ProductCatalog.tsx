@@ -6,27 +6,33 @@
 //   - Mobile: baris kontrol (Filter, Urutkan, chip kategori aktif) → bottom-sheet untuk filter & sort.
 //   - Sort (Terbaru / harga terendah / tertinggi) berlaku instan; filter kategori & harga staged
 //     (baru berlaku saat "Terapkan"). Chip kategori aktif bisa dihapus (langsung berlaku).
+//   - Hasil pencarian (?q= dari header): daftar disaring & diurutkan "Paling Sesuai", bisa digabung
+//     dengan filter kategori/harga. Aturan cocoknya di src/lib/product-search.ts.
 // Data HANYA produk asli OMS (Supabase) — tanpa dummy. Palet mengikuti brand.
 // Daftar produk dikirim server bersama halaman (initialProducts, src/lib/catalog-items.ts), jadi
 // kartu langsung tampil tanpa menunggu fetch /api/products/list di browser.
 
 import { useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
 import { Listbox, ListboxButton, ListboxOptions, ListboxOption } from '@headlessui/react'
 import { Filter, ArrowUpDown, X, ChevronDown, Check } from 'lucide-react'
 import type { Product } from '@/types/product'
 import { CATALOG_PRIORITY_COUNT, type CatalogItem } from '@/lib/catalog-items'
 import { PRODUCT_CATEGORIES, getCategoryLabel } from '@/lib/data/categories'
+import { catalogPath, cleanSearchTerm, searchProducts } from '@/lib/product-search'
 import ProductCard from '@/components/product/ProductCard'
 import BottomSheet from '@/components/checkout/BottomSheet'
 
 // Opsi pengurutan katalog
-type SortKey = 'terbaru' | 'termurah' | 'termahal'
-const SORTS: { value: SortKey; label: string }[] = [
+type SortKey = 'relevan' | 'terbaru' | 'termurah' | 'termahal'
+const BASE_SORTS: { value: SortKey; label: string }[] = [
   { value: 'terbaru', label: 'Terbaru' },
   { value: 'termurah', label: 'Harga Terendah' },
   { value: 'termahal', label: 'Harga Tertinggi' },
 ]
+// "Paling Sesuai" hanya bermakna saat ada kata kunci
+const SEARCH_SORTS: typeof BASE_SORTS = [{ value: 'relevan', label: 'Paling Sesuai' }, ...BASE_SORTS]
 
 // Jumlah kartu yang dirender per "Muat lebih banyak". Daftar produknya tetap diambil LENGKAP
 // (JSON ±20 KB, murah) supaya filter/sort tetap instan di client; yang dibatasi hanya berapa KARTU
@@ -46,6 +52,9 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
   // MenuDrawer) maupun saat syncUrl di bawah mengganti URL (Next 14.1+ menyelaraskan replaceState).
   const urlCategoryParam = searchParams.get('category') ?? ''
 
+  // Kata kunci pencarian: URL satu-satunya sumber, jadi tombol kembali & tautan yang dibagikan benar.
+  const term = cleanSearchTerm(searchParams.get('q'))
+
   // === Data produk OMS ===
   const products = initialProducts
 
@@ -53,7 +62,10 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
   const [categories, setCategories] = useState<string[]>(() => parseCategoryParam(urlCategoryParam))
   const [minPrice, setMinPrice] = useState('')
   const [maxPrice, setMaxPrice] = useState('')
-  const [sort, setSort] = useState<SortKey>('terbaru')
+  // null = belum dipilih pembeli → bawaan: Paling Sesuai saat mencari, Terbaru selain itu
+  const [chosenSort, setSort] = useState<SortKey | null>(null)
+  const SORTS = term ? SEARCH_SORTS : BASE_SORTS
+  const sort: SortKey = chosenSort ?? (term ? 'relevan' : 'terbaru')
 
   // === Draft filter (diedit di sidebar/sheet, berlaku saat "Terapkan") ===
   const [draftCategories, setDraftCategories] = useState<string[]>(() =>
@@ -76,6 +88,20 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
     setDraftCategories(parseCategoryParam(urlCategoryParam))
   }
 
+  // Pencarian baru dimulai bersih: rentang harga & urutan dari pencarian sebelumnya akan diam-diam
+  // menyembunyikan hasil. (Kategori ikut URL lewat blok di atas.)
+  const [syncedTerm, setSyncedTerm] = useState(term)
+  if (term !== syncedTerm) {
+    setSyncedTerm(term)
+    setSort(null)
+    if (term) {
+      setMinPrice('')
+      setMaxPrice('')
+      setDraftMin('')
+      setDraftMax('')
+    }
+  }
+
   // Sinkron URL tanpa memicu navigasi Next (tanpa fetch/Suspense yang mengganggu animasi tutup
   // bottom-sheet). URL tetap shareable/deep-link.
   //
@@ -87,9 +113,8 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
   // pilih 2 kategori + Terapkan → hanya kategori sebelumnya yang tersisa (bug 27 Okt 2026).
   // Tracker kini hanya diperbarui oleh blok di atas saat Next melaporkan URL baru; nilainya sama
   // dengan filter yang baru diterapkan, jadi penyesuaian itu tak mengubah apa pun.
-  function syncUrl(cats: string[]) {
-    const href = cats.length ? `/products?category=${cats.join(',')}` : '/products'
-    window.history.replaceState(null, '', href)
+  function syncUrl(cats: string[], nextTerm = term) {
+    window.history.replaceState(null, '', catalogPath({ term: nextTerm, categories: cats }))
   }
 
   // === State sheet mobile ===
@@ -139,16 +164,20 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
     setFilterOpen(true)
   }
 
+  // === Produk yang cocok kata kunci (urut paling sesuai), sebelum filter lain ===
+  const matched = useMemo(() => (term ? searchProducts(products, term) : products), [products, term])
+
   // === Produk hasil filter + sort ===
   const visible = useMemo(() => {
     const min = minPrice ? Number(minPrice) : undefined
     const max = maxPrice ? Number(maxPrice) : undefined
-    let list = products.filter((p) => {
+    let list = matched.filter((p) => {
       if (categories.length && !categories.includes(p.category)) return false
       if (min !== undefined && p.promoPrice < min) return false
       if (max !== undefined && p.promoPrice > max) return false
       return true
     })
+    if (sort === 'relevan') return list as Product[]
     list = [...list].sort((a, b) => {
       if (sort === 'termurah') return a.promoPrice - b.promoPrice
       if (sort === 'termahal') return b.promoPrice - a.promoPrice
@@ -156,12 +185,12 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
       return (b.createdAt ?? '').localeCompare(a.createdAt ?? '')
     })
     return list as Product[]
-  }, [products, categories, minPrice, maxPrice, sort])
+  }, [matched, categories, minPrice, maxPrice, sort])
 
   // === Batas kartu yang dirender ===
   // Kembali ke PAGE_SIZE setiap filter/sort berubah — pola "setState saat render" yang sama dengan
   // syncedCategoryParam di atas, supaya tak ada kedipan daftar panjang sebelum terpotong.
-  const filterKey = `${categories.join(',')}|${minPrice}|${maxPrice}|${sort}`
+  const filterKey = `${term}|${categories.join(',')}|${minPrice}|${maxPrice}|${sort}`
   const [shownFor, setShownFor] = useState(filterKey)
   const [shown, setShown] = useState(PAGE_SIZE)
   if (filterKey !== shownFor) {
@@ -171,8 +200,11 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
   const rendered = visible.slice(0, shown)
   const hasMore = visible.length > rendered.length
 
-  const heading =
-    categories.length === 1 ? getCategoryLabel(categories[0]) ?? 'Semua Produk' : 'Semua Produk'
+  const heading = term
+    ? `Hasil pencarian “${term}”`
+    : categories.length === 1
+      ? getCategoryLabel(categories[0]) ?? 'Semua Produk'
+      : 'Semua Produk'
 
   return (
     <div className="mx-auto flex w-full max-w-6xl gap-6 px-4 py-6 sm:px-6 lg:px-8">
@@ -209,16 +241,17 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
           >
             <ArrowUpDown className="h-4 w-4" /> Urutkan
           </button>
+          {term && <FilterChip label={`“${term}”`} onRemove={() => syncUrl(categories, '')} />}
           {/* Chip kategori aktif (bisa dihapus) */}
           {categories.map((slug) => (
-            <CategoryChip key={slug} slug={slug} onRemove={() => removeCategory(slug)} />
+            <FilterChip key={slug} label={getCategoryLabel(slug) ?? slug} onRemove={() => removeCategory(slug)} />
           ))}
         </div>
 
         {/* Judul + jumlah + sort dropdown (desktop) */}
         <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-brand-primary sm:text-3xl">{heading}</h1>
+          <div className="min-w-0">
+            <h1 className="break-words text-2xl font-bold text-brand-primary sm:text-3xl">{heading}</h1>
             <p className="mt-1 text-sm text-zinc-500">
               {/* "{n} produk" + " · {Kategori}" bila TEPAT satu kategori aktif (label rapi, bukan slug).
                   Multi-kategori/filter lain cukup terlihat dari state UI filter → tak ditambah ke label. */}
@@ -261,11 +294,12 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
           </div>
         </div>
 
-        {/* Chip kategori aktif (desktop, di bawah judul) */}
-        {categories.length > 0 && (
+        {/* Chip kata kunci & kategori aktif (desktop, di bawah judul) */}
+        {(term || categories.length > 0) && (
           <div className="mt-3 hidden flex-wrap gap-2 lg:flex">
+            {term && <FilterChip label={`“${term}”`} onRemove={() => syncUrl(categories, '')} />}
             {categories.map((slug) => (
-              <CategoryChip key={slug} slug={slug} onRemove={() => removeCategory(slug)} />
+              <FilterChip key={slug} label={getCategoryLabel(slug) ?? slug} onRemove={() => removeCategory(slug)} />
             ))}
           </div>
         )}
@@ -297,6 +331,8 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
               </div>
             )}
           </>
+        ) : term && matched.length === 0 ? (
+          <SearchEmpty term={term} />
         ) : (
           <p className="py-16 text-center text-sm text-zinc-400">
             Tidak ada produk yang cocok dengan filter.
@@ -458,12 +494,42 @@ function FilterBody({
   )
 }
 
-// Chip kategori aktif dengan tombol hapus (×)
-function CategoryChip({ slug, onRemove }: { slug: string; onRemove: () => void }) {
+// Pencarian tanpa hasil: beri jalan lanjut, bukan halaman buntu
+function SearchEmpty({ term }: { term: string }) {
+  return (
+    <div className="py-12 text-center" aria-live="polite">
+      <p className="break-words text-base font-semibold text-zinc-800">Produk “{term}” tidak ditemukan.</p>
+      <p className="mt-1 text-sm text-zinc-500">
+        Coba kata yang lebih pendek atau periksa ejaannya, atau pilih kategori di bawah ini.
+      </p>
+      <ul className="mt-5 flex flex-wrap justify-center gap-2">
+        {PRODUCT_CATEGORIES.map((cat) => (
+          <li key={cat.slug}>
+            <Link
+              href={catalogPath({ categories: [cat.slug] })}
+              className="inline-flex rounded-full border border-brand-primary bg-white px-3 py-1.5 text-sm font-semibold text-brand-primary transition hover:bg-brand-surface"
+            >
+              {cat.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <Link
+        href="/products"
+        className="mt-6 inline-flex rounded-xl bg-brand-primary px-6 py-2.5 text-sm font-bold text-white transition hover:brightness-90"
+      >
+        Lihat semua produk
+      </Link>
+    </div>
+  )
+}
+
+// Chip filter aktif (kata kunci / kategori) dengan tombol hapus (×)
+function FilterChip({ label, onRemove }: { label: string; onRemove: () => void }) {
   return (
     <span className="inline-flex items-center gap-1.5 rounded-full border border-brand-primary bg-brand-surface px-3 py-1.5 text-sm font-semibold text-brand-primary">
-      {getCategoryLabel(slug) ?? slug}
-      <button type="button" aria-label={`Hapus filter ${getCategoryLabel(slug) ?? slug}`} onClick={onRemove} className="transition hover:opacity-70">
+      {label}
+      <button type="button" aria-label={`Hapus filter ${label}`} onClick={onRemove} className="transition hover:opacity-70">
         <X className="h-3.5 w-3.5" />
       </button>
     </span>

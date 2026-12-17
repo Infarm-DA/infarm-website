@@ -4,6 +4,8 @@
 // Search bar autocomplete PERSISTEN di header (dulu di hero). Muncul di semua halaman store.
 // Desktop (sm+): input inline penuh di tengah header. Mobile: hanya ikon kaca pembesar → tap
 // membuka overlay full-width menutupi baris header (tombol kembali + input + dropdown).
+// Enter / ikon cari → halaman hasil /products?q=…; klik saran (atau sorot dengan panah lalu Enter)
+// → langsung ke detail produk.
 // Saran diambil on-type dari server (GET /api/products/search) — payload ringan. Client Component
 // (state, debounce, keyboard, klik-luar, toggle overlay mobile).
 
@@ -15,6 +17,7 @@ import { ArrowLeft, Loader2, Search, X } from 'lucide-react'
 import type { Product } from '@/types/product'
 import { formatRupiah } from '@/lib/format'
 import { productPath } from '@/lib/product-url'
+import { catalogPath, cleanSearchTerm } from '@/lib/product-search'
 import { useDebounce } from '@/hooks/use-debounce'
 import { trackSearch } from '@/lib/analytics'
 
@@ -37,7 +40,9 @@ export default function HeaderSearch() {
   const [query, setQuery] = useState('')
   const [open, setOpen] = useState(false) // dropdown saran terbuka
   const [expanded, setExpanded] = useState(false) // overlay search mobile terbuka
-  const [activeIndex, setActiveIndex] = useState(-1) // saran tersorot (keyboard)
+  // Saran tersorot lewat PANAH saja. Sorotan mouse cukup CSS: kalau ikut mengisi ini, kursor yang
+  // kebetulan diam di atas dropdown membuat Enter membuka produk yang tak pernah dipilih pembeli.
+  const [activeIndex, setActiveIndex] = useState(-1)
   const [suggestions, setSuggestions] = useState<Product[]>([])
   const [fetching, setFetching] = useState(false)
   // Kata kunci yang `suggestions` saat ini BENAR-BENAR milik. Tanpa ini, pelaporan ke analytics
@@ -133,39 +138,53 @@ export default function HeaderSearch() {
     setOpen(false)
   }
 
-  // Navigasi keyboard: panah sorot, Enter pilih, Escape tutup
+  // Buka halaman hasil untuk kata yang sedang diketik (Enter tanpa sorotan, ikon cari, "Lihat semua").
+  function goToResults() {
+    const term = cleanSearchTerm(query)
+    if (!term) return
+    // Saran untuk kata ini belum tiba → jumlah hasilnya belum diketahui; biarkan jalur 1 (timer)
+    // yang melaporkan, header tetap terpasang selama berpindah antar halaman toko.
+    if (suggestionsTerm.current === query.trim()) reportSearch(suggestionsTerm.current, suggestions)
+    setOpen(false)
+    setExpanded(false)
+    router.push(catalogPath({ term }))
+  }
+
+  // Enter (desktop) / tombol Cari di keyboard HP / ikon kaca pembesar
+  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const chosen = showDropdown && !isSearching ? suggestions[activeIndex] : undefined
+    if (chosen) {
+      goToProduct(chosen)
+      return
+    }
+    event.currentTarget.querySelector('input')?.blur()
+    goToResults()
+  }
+
+  // Navigasi keyboard: panah sorot, Escape tutup. Enter ditangani handleSubmit.
   function handleKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Escape') {
       setOpen(false)
       if (expanded) closeOverlay()
       return
     }
-    if (!suggestions.length) {
-      // Enter pada pencarian tanpa hasil: pembeli sudah menyerah pada kata ini — justru data yang
-      // paling berharga (produk yang dicari tapi tak dijual), jangan tunggu timer.
-      if (event.key === 'Enter' && !fetching && debouncedQuery && suggestionsTerm.current === debouncedQuery) {
-        reportSearch(debouncedQuery, [])
-      }
-      return
-    }
+    if (!showDropdown || isSearching || !suggestions.length) return
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setActiveIndex((index) => (index + 1) % suggestions.length)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
       setActiveIndex((index) => (index <= 0 ? suggestions.length - 1 : index - 1))
-    } else if (event.key === 'Enter') {
-      const chosen = suggestions[activeIndex] ?? suggestions[0]
-      if (chosen) {
-        event.preventDefault()
-        goToProduct(chosen)
-      }
     }
   }
 
   // Props input yang dipakai bersama oleh varian desktop & overlay mobile
   const commonInputProps = {
     type: 'text' as const,
+    name: 'q',
+    autoComplete: 'off',
+    enterKeyHint: 'search' as const, // keyboard HP menampilkan tombol "Cari"
     value: query,
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => {
       setQuery(event.target.value)
@@ -180,12 +199,6 @@ export default function HeaderSearch() {
     'aria-expanded': showDropdown,
     'aria-controls': listboxId,
     'aria-autocomplete': 'list' as const,
-  }
-
-  // Trigger pencarian dari ikon kanan (desktop): buka/pilih saran teratas bila ada.
-  function triggerSearch() {
-    if (suggestions[0]) goToProduct(suggestions[0])
-    else setOpen(true)
   }
 
   // Ikon kanan kontekstual: spinner / hapus / kaca pembesar
@@ -231,33 +244,45 @@ export default function HeaderSearch() {
             Produk yang Anda cari tidak ditemukan.
           </div>
         ) : (
-          <ul id={listboxId} role="listbox" className="max-h-80 overflow-auto py-1">
-            {suggestions.map((product, index) => (
-              <li key={product.id} role="option" aria-selected={index === activeIndex}>
-                <Link
-                  href={productPath(product.id, product.name)}
-                  onClick={() => {
-                    // Klik saran = kata kunci final (jalur 2), sama seperti Enter/ikon cari
-                    reportSearch(suggestionsTerm.current, suggestions)
-                    setOpen(false)
-                    setExpanded(false)
-                  }}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  className={`flex items-center gap-3 px-3 py-2 transition ${
-                    index === activeIndex ? 'bg-brand-surface' : 'hover:bg-brand-surface'
-                  }`}
-                >
-                  <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-50">
-                    <ThumbImage src={product.imageUrl} alt="" fill unoptimized sizes="44px" className="object-cover" />
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="line-clamp-1 text-sm font-medium text-zinc-800">{product.name}</span>
-                    <span className="text-sm font-bold text-brand-primary">{formatRupiah(product.promoPrice)}</span>
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <>
+            <ul id={listboxId} role="listbox" className="max-h-80 overflow-auto py-1">
+              {suggestions.map((product, index) => (
+                <li key={product.id} role="option" aria-selected={index === activeIndex}>
+                  <Link
+                    href={productPath(product.id, product.name)}
+                    onClick={() => {
+                      // Klik saran = kata kunci final (jalur 2), sama seperti Enter/ikon cari
+                      reportSearch(suggestionsTerm.current, suggestions)
+                      setOpen(false)
+                      setExpanded(false)
+                    }}
+                    className={`flex items-center gap-3 px-3 py-2 transition ${
+                      index === activeIndex ? 'bg-brand-surface' : 'hover:bg-brand-surface'
+                    }`}
+                  >
+                    <span className="relative h-11 w-11 shrink-0 overflow-hidden rounded-lg bg-zinc-50">
+                      <ThumbImage src={product.imageUrl} alt="" fill unoptimized sizes="44px" className="object-cover" />
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col">
+                      <span className="line-clamp-1 text-sm font-medium text-zinc-800">{product.name}</span>
+                      <span className="text-sm font-bold text-brand-primary">{formatRupiah(product.promoPrice)}</span>
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            {/* Saran dibatasi 8; ini jalan ke seluruh hasil */}
+            <Link
+              href={catalogPath({ term: query })}
+              onClick={(event) => {
+                event.preventDefault()
+                goToResults()
+              }}
+              className="block border-t border-zinc-100 px-4 py-3 text-center text-sm font-semibold text-brand-primary transition hover:bg-brand-surface"
+            >
+              <span className="line-clamp-1">Lihat semua hasil untuk “{cleanSearchTerm(query)}”</span>
+            </Link>
+          </>
         )}
       </div>
     )
@@ -269,7 +294,13 @@ export default function HeaderSearch() {
       {/* bg putih transparan (white/15) tanpa border → menyatu dgn header hijau. Teks putih.
           Placeholder rata kiri; ikon search di KANAN (trigger). Padding 8px/14px, pill radius 20px. */}
       <div className="relative hidden w-full max-w-[320px] sm:ml-auto sm:block">
-        <div className="flex items-center justify-between gap-2 rounded-[20px] bg-white/15 px-3.5 py-2">
+        {/* action/name: Enter tetap sampai ke halaman hasil walau JavaScript belum siap */}
+        <form
+          role="search"
+          action="/products"
+          onSubmit={handleSubmit}
+          className="flex items-center justify-between gap-2 rounded-[20px] bg-white/15 px-3.5 py-2"
+        >
           <input
             {...commonInputProps}
             className="w-full bg-transparent text-sm text-white caret-white placeholder:text-white/85 focus:outline-none"
@@ -279,15 +310,14 @@ export default function HeaderSearch() {
             <Loader2 className="h-4 w-4 shrink-0 animate-spin text-white/90" aria-label="Mencari" />
           ) : (
             <button
-              type="button"
-              onClick={triggerSearch}
+              type="submit"
               aria-label="Cari"
               className="shrink-0 text-white transition active:scale-90"
             >
               <Search className="h-4 w-4" />
             </button>
           )}
-        </div>
+        </form>
         {Dropdown()}
       </div>
 
@@ -316,14 +346,19 @@ export default function HeaderSearch() {
               <ArrowLeft className="h-6 w-6" />
             </button>
             <div className="relative flex-1">
-              <div className="flex items-center gap-2 rounded-full border border-black/10 bg-white px-4 py-2 shadow-sm">
+              <form
+                role="search"
+                action="/products"
+                onSubmit={handleSubmit}
+                className="flex items-center gap-2 rounded-full border border-black/10 bg-white px-4 py-2 shadow-sm"
+              >
                 <input
                   {...commonInputProps}
                   ref={overlayInputRef}
                   className="w-full bg-transparent text-sm text-zinc-700 placeholder:text-zinc-500 focus:outline-none"
                 />
                 {TrailingIcon()}
-              </div>
+              </form>
               {Dropdown()}
             </div>
           </div>
