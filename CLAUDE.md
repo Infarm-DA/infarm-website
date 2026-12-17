@@ -612,9 +612,13 @@ header yang sama — tanpa itu stok pesanan tak dibayar tak pernah kembali dan s
 
 | Path | Jadwal (UTC) | WIB | Tugas |
 |---|---|---|---|
-| `/api/cron/mengantar-pickup` | `0 23 * * 0-5` | 06.00 Senin–Sabtu | Buat slot penjemputan Mengantar hari itu, satu per alamat jemput |
-| `/api/cron/expire-orders` | `0 * * * *` | tiap jam, menit ke-00 | Tutup pesanan lewat tenggat bayar + kembalikan stok; rapikan status bayar pesanan batal; ulangi stok yang gagal kembali. Midtrans dibaca statusnya dulu |
+| `/api/cron/mengantar-pickup` | `0 23 * * 0-5` | 06.00 Senin–Sabtu | Buat slot penjemputan Mengantar hari itu, satu per alamat jemput; lalu booking pesanan `DEFERRED` yang sudah masuk jendela jemput (memakai saldo Mengantar) |
+| `/api/cron/expire-orders` | `0 17 * * *` | 00.00 tiap hari | Tutup pesanan lewat tenggat bayar + kembalikan stok; rapikan status bayar pesanan batal; ulangi stok yang gagal kembali. Midtrans dibaca statusnya dulu |
 | `/api/cron/sync-delivered` | `0 2 * * *` | 09.00 tiap hari | Tanya kurir paket mana yang sudah sampai → isi `orders.delivered_at` (hak ulasan 14 hari) |
+
+**Paket Hobby**: tiap cron maksimal sekali sehari (jadwal lebih sering membuat deployment GAGAL) dan jamnya
+bisa meleset sampai 59 menit. Karena itu `expire-orders` harian, bukan tiap jam; kembalikan ke `0 * * * *`
+hanya bila akun sudah Pro.
 
 `expire-orders` dan `sync-delivered` menerima `?dryRun=1` (laporan saja, tanpa menulis) — aman untuk
 memeriksa penjadwal baru. `mengantar-pickup` TIDAK punya dry run dan membuat slot sungguhan.
