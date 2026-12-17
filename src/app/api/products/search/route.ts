@@ -8,7 +8,7 @@
 import { NextResponse } from 'next/server'
 import { getCachedProducts } from '@/lib/mock-db/cached-reads'
 import { tampilDiToko } from '@/lib/khusus-paket'
-import { getCategoryLabel } from '@/lib/data/categories'
+import { searchProducts } from '@/lib/product-search'
 import type { Product } from '@/types/product'
 import { publicCacheHeaders } from '@/lib/cdn-cache'
 
@@ -16,7 +16,8 @@ export const runtime = 'nodejs'
 
 const MAX_RESULTS = 8
 
-// GET ?q=keyword → { products: Product[] } (kartu ringan untuk dropdown saran)
+// GET ?q=keyword → { products, correctedTerm } (kartu ringan untuk dropdown saran; correctedTerm =
+// ejaan yang dipakai bila kata aslinya tak menemukan apa pun, selain itu null)
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const q = (searchParams.get('q') || '').trim().toLowerCase()
@@ -35,18 +36,11 @@ export async function GET(request: Request) {
       badge: p.badge,
     }))
 
-  // Cocokkan nama, slug kategori ("garden-tools" → "garden tools"), DAN nama tampilan kategori
-  // ("Alat Berkebun") — slug tak lagi sama dengan nama yang dilihat pembeli sejak 2026-12-03.
-  const products = pool
-    .filter((p) => {
-      const name = p.name.toLowerCase()
-      const cat = p.category.toLowerCase()
-      const label = (getCategoryLabel(p.category) ?? '').toLowerCase()
-      return (
-        name.includes(q) || cat.includes(q) || cat.replace(/-/g, ' ').includes(q) || label.includes(q)
-      )
-    })
-    .slice(0, MAX_RESULTS)
+  // Paling sesuai lebih dulu; aturan yang sama dengan halaman hasil /products?q= (lib/product-search.ts)
+  const { products, correctedTerm } = searchProducts(pool, q)
 
-  return NextResponse.json({ products }, { headers: publicCacheHeaders(request) })
+  return NextResponse.json(
+    { products: products.slice(0, MAX_RESULTS), correctedTerm },
+    { headers: publicCacheHeaders(request) },
+  )
 }
