@@ -104,7 +104,9 @@
   - Saran on-type via `GET /api/products/search` (debounce). Logika autocomplete sama dgn versi hero lama.
   - **Enter / ikon cari / "Lihat semua hasil" → `/products?q=…`** (`ProductCatalog`), BUKAN ke produk pertama
     (diubah 17 Des 2026). Ke detail produk hanya bila saran diklik, atau disorot dengan panah lalu Enter.
-  - Aturan cocok & urutan ada SATU di `lib/product-search.ts`, dipakai saran dan halaman hasil.
+  - Aturan cocok & urutan ada SATU di `lib/product-search.ts`, dipakai saran dan halaman hasil:
+    kata kunci utuh → semua kata ada (urutan bebas) → padanan → perbaikan ejaan (hanya bila hasil nol).
+  - Menambah padanan kata (mis. dari tim Sales atau kata ber-hasil 0 di GA4): `lib/search-synonyms.ts`, satu arah.
   - Analytics `search` (GA4 + Meta `Search`) HANYA untuk kata kunci final: saran dipilih, halaman hasil
     dibuka, atau diam 1,5 dtk setelah saran tiba. Kata yang sama tak dilaporkan dua kali selama
     komponen hidup. Payload: `search_term`, `results_count` (0 = dicari tapi tak ada), item hasil.

@@ -16,7 +16,8 @@ export const runtime = 'nodejs'
 
 const MAX_RESULTS = 8
 
-// GET ?q=keyword → { products: Product[] } (kartu ringan untuk dropdown saran)
+// GET ?q=keyword → { products, correctedTerm } (kartu ringan untuk dropdown saran; correctedTerm =
+// ejaan yang dipakai bila kata aslinya tak menemukan apa pun, selain itu null)
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
   const q = (searchParams.get('q') || '').trim().toLowerCase()
@@ -36,7 +37,10 @@ export async function GET(request: Request) {
     }))
 
   // Paling sesuai lebih dulu; aturan yang sama dengan halaman hasil /products?q= (lib/product-search.ts)
-  const products = searchProducts(pool, q).slice(0, MAX_RESULTS)
+  const { products, correctedTerm } = searchProducts(pool, q)
 
-  return NextResponse.json({ products }, { headers: publicCacheHeaders(request) })
+  return NextResponse.json(
+    { products: products.slice(0, MAX_RESULTS), correctedTerm },
+    { headers: publicCacheHeaders(request) },
+  )
 }

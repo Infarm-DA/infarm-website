@@ -165,7 +165,10 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
   }
 
   // === Produk yang cocok kata kunci (urut paling sesuai), sebelum filter lain ===
-  const matched = useMemo(() => (term ? searchProducts(products, term) : products), [products, term])
+  const { products: matched, correctedTerm } = useMemo(
+    () => (term ? searchProducts(products, term) : { products, correctedTerm: null }),
+    [products, term],
+  )
 
   // === Produk hasil filter + sort ===
   const visible = useMemo(() => {
@@ -259,6 +262,13 @@ export default function ProductCatalog({ initialProducts }: { initialProducts: C
                 categories.length === 1 ? ` · ${getCategoryLabel(categories[0]) ?? ''}` : ''
               }`}
             </p>
+            {/* Ejaan diperbaiki otomatis → pembeli wajib tahu hasilnya bukan untuk kata aslinya */}
+            {correctedTerm && (
+              <p className="mt-1 break-words text-sm text-zinc-700" aria-live="polite">
+                “{term}” tidak ditemukan. Menampilkan hasil untuk{' '}
+                <span className="font-semibold">“{correctedTerm}”</span>.
+              </p>
+            )}
           </div>
           {/* Sort dropdown — hanya desktop (mobile pakai tombol Urutkan). Custom Listbox (Headless UI)
               agar highlight opsi ikut tema hijau, bukan biru native <select>. */}

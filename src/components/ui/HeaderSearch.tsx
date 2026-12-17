@@ -44,6 +44,7 @@ export default function HeaderSearch() {
   // kebetulan diam di atas dropdown membuat Enter membuka produk yang tak pernah dipilih pembeli.
   const [activeIndex, setActiveIndex] = useState(-1)
   const [suggestions, setSuggestions] = useState<Product[]>([])
+  const [correctedTerm, setCorrectedTerm] = useState<string | null>(null) // ejaan yang dipakai server
   const [fetching, setFetching] = useState(false)
   // Kata kunci yang `suggestions` saat ini BENAR-BENAR milik. Tanpa ini, pelaporan ke analytics
   // bisa memasangkan kata baru dengan saran lama yang belum tergantikan (fetch lambat / dibatalkan).
@@ -65,8 +66,9 @@ export default function HeaderSearch() {
     setFetching(true)
     fetch(`/api/products/search?q=${encodeURIComponent(debouncedQuery)}`, { signal: controller.signal })
       .then((res) => res.json())
-      .then((data: { products?: Product[] }) => {
+      .then((data: { products?: Product[]; correctedTerm?: string | null }) => {
         setSuggestions(data.products ?? [])
+        setCorrectedTerm(data.correctedTerm ?? null)
         suggestionsTerm.current = debouncedQuery
         setActiveIndex(-1)
       })
@@ -245,6 +247,11 @@ export default function HeaderSearch() {
           </div>
         ) : (
           <>
+            {correctedTerm && (
+              <p className="border-b border-zinc-100 px-4 py-2.5 text-xs text-zinc-500">
+                Menampilkan hasil untuk <span className="font-semibold text-zinc-800">“{correctedTerm}”</span>
+              </p>
+            )}
             <ul id={listboxId} role="listbox" className="max-h-80 overflow-auto py-1">
               {suggestions.map((product, index) => (
                 <li key={product.id} role="option" aria-selected={index === activeIndex}>
